@@ -2731,6 +2731,7 @@ img.dv-sh { object-fit: fill; }
 .jp-opts, .jp-nav { display:flex; flex-wrap:wrap; gap:10px 24px; padding:12px 24px; align-items:center; }
 .jp-nav { padding-top:0; gap:8px; }
 .jp-nav select { flex:1; min-width:150px; }
+.jp [data-save-layout][aria-disabled="true"] { opacity:.45; cursor:not-allowed; transform:none; box-shadow:none; }
 .jp-scroll { background:#e4e9f1; overflow:auto; flex:1; color:#111; padding:18px; }
 .jp-scroll table { border-collapse:collapse; table-layout:fixed; color:#111; background:white; }
 .jp-scroll :is(th,td) { padding:3px 6px; white-space:pre-wrap; overflow-wrap:anywhere; border:1px solid #999; vertical-align:top; }

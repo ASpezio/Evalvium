@@ -10889,14 +10889,14 @@ function showSavedKey(path, note = "Храните файл ключа в над
 
 /** Окно хода долгой операции: что делается, полоса, время; в конце — «Открыть» / ошибка.
  *  fn(step) — step(сообщение, доля 0–1 или null). События ядра «busy» тоже двигают полосу. */
-async function withProgress(title, fn, openPath) {
+async function withProgress(title, fn, openPath, {opener} = {}) {
   const m = document.createElement("div");
   m.className = "modal-veil pg-veil";
   m.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-live="polite"><div class="modal-head"><h2>${esc(title)}</h2></div>
     <div class="modal-body"><div id="pgBody"><div class="pg-msg" id="pgMsg">Начинаю…</div><div class="pg-bar ind" id="pgBar"><i></i></div><div class="pg-time" id="pgTime">0 с</div></div></div>
     <div class="modal-foot" id="pgFoot"><span style="flex:1"></span></div></div>`;
   let finished = false;
-  const close = mountKeyboardDialog(m, {onEscape: () => close(), canEscape: () => finished});
+  const close = mountKeyboardDialog(m, {onEscape: () => close(), canEscape: () => finished, opener});
   const t0 = Date.now();
   const tick = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); const x = $("#pgTime", m); if (x) x.textContent = s < 60 ? `${s} с` : `${Math.floor(s / 60)} мин ${s % 60} с`; }, 500);
   const step = (msg, frac) => {

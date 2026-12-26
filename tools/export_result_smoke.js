@@ -5,7 +5,7 @@ const assert=require("node:assert/strict"), fs=require("node:fs"), os=require("n
 const { chromium }=require("playwright"), servers=require("./audit_smoke_server")();
 (async()=>{
   const temp=fs.mkdtempSync(path.join(os.tmpdir(),"export-result-"));
-  const browser=await chromium.launch();
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined});
   try {
     const {api,base}=await servers.server(path.join(temp,"profile"));
     await api("set_settings",{settings:{onboarded:true,sound:false,animations:false,updates:{mode:"manual"}}});
@@ -69,10 +69,43 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
       await page.click('[data-layout="'+fmt+'"]');
       const file=target("Из предпросмотра."+fmt);
       const button=page.locator('[data-save-layout="'+fmt+'"]');
-      saveTo(file);await button.click();await result(file);
-      await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
-      assert.ok(await page.locator(".jp").isVisible(),"Escape не должен закрыть предпросмотр");
-      assert.ok(await button.evaluate(b=>b===document.activeElement),"Фокус не вернулся к кнопке скачивания");
+      // До запроса записи можно отменить выбор пути: фокус остаётся в предпросмотре.
+      saveTo(null);await button.click();
+      await page.waitForFunction(fmt=>{
+        const b=document.querySelector('[data-save-layout="'+fmt+'"]');
+        return b===document.activeElement&&!b.disabled&&b.getAttribute("aria-disabled")!=="true";
+      },fmt);
+      assert.equal(await dialog.count(),0);
+      // Сохранение файла закончено, однако актуализация итоговой таблицы ещё
+      // может идти. Проверяем фокус именно при таком порядке событий.
+      let resume;
+      const gate=new Promise(resolve=>{resume=resolve;});
+      const isRefresh=r=>r.url()===base+"/api/journal"&&Object.hasOwn(r.postDataJSON()||{},"final_round");
+      const waitRefresh=page.waitForRequest(isRefresh);
+      const intercept=async r=>{if(isRefresh(r.request()))await gate;await r.continue();};
+      await page.route("**/api/journal",intercept);
+      try {
+        saveTo(file);await button.click();await result(file);await waitRefresh;
+        await page.keyboard.press("Escape");await dialog.waitFor({state:"detached"});
+        assert.ok(await page.locator(".jp").isVisible(),"Escape не должен закрыть предпросмотр");
+        assert.ok(await button.evaluate(b=>b===document.activeElement),"Фокус не вернулся к кнопке скачивания");
+        assert.ok(await button.isDisabled(),"Повторная запись не должна начинаться до обновления журнала");
+        assert.equal(await button.evaluate(b=>b.disabled),false,"Кнопка должна сохранять возможность получить фокус");
+        let prompts=0,exports=0;
+        const unexpected=d=>{prompts++;d.dismiss();};
+        const another=r=>{if(r.url()===base+"/api/journal_export")exports++;};
+        page.on("dialog",unexpected);page.on("request",another);
+        try {
+          await page.keyboard.press("Enter");await page.keyboard.press("Space");await button.evaluate(b=>b.click());
+          assert.equal(prompts,0,"Повторное действие открыло выбор файла");
+          assert.equal(exports,0,"Выполнена повторная запись журнала");
+        } finally { page.off("dialog",unexpected);page.off("request",another); }
+      } finally { resume();await page.unroute("**/api/journal",intercept); }
+      await page.waitForFunction(fmt=>{
+        const b=document.querySelector('[data-save-layout="'+fmt+'"]');
+        return b&&!b.disabled&&b.getAttribute("aria-disabled")!=="true";
+      },fmt);
+      assert.ok(await button.evaluate(b=>b===document.activeElement),"Обновление таблицы отняло фокус");
     }
     // Эти действия раньше завершались одним исчезающим уведомлением.
     const saveAndClose = async (selector,name) => {
@@ -95,10 +128,43 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
     assert.ok(fs.readdirSync(target("profile/backups")).length);
     await close();
     const external = target("Внешние копии");fs.mkdirSync(external);
+    assert.ok(!await page.locator("#bkExtOff").isVisible());
     saveTo(external);await page.click("#bkExtPick");
     await backup.getByText("Локальный снимок и внешний файл резервной копии сохранены.").waitFor();
     const output = fs.readdirSync(external).find(f=>f.endsWith(".proverka"));
     assert.ok(output);await result(path.join(external,output));await close();
+    // Исходный профиль, дата и все экспорты временные. Останавливаемся между
+    // публикацией снимка и очисткой его предшественника, затем повторяем кнопкой.
+    const manual = path.join(external,"Проверка заданий 000-архив семестра.proverka");
+    fs.copyFileSync(path.join(external,output), manual);
+    const dated = Array.from({length:5}, (_,i)=>path.join(external,`Проверка заданий 2000-01-0${i+1}.proverka`));
+    for (const f of dated) fs.copyFileSync(manual,f);
+    const keepSaved = page.waitForResponse(r=>r.url()===base+"/api/set_settings");
+    await page.selectOption("#bkKeep","5"); await keepSaved;
+    const day = /^Проверка заданий (\d{4}-\d{2}-\d{2})\.proverka$/u.exec(output)[1];
+    const previous = target("profile/backups/."+day+"-previous");
+    fs.cpSync(target("profile/backups/"+day),previous,{recursive:true});
+    await page.click("#bkNow");
+    await backup.getByText("Локальный снимок и внешний файл резервной копии сохранены.").waitFor();
+    assert.ok(fs.statSync(manual).size>0,"Удалён именованный экспорт");
+    assert.ok(!fs.existsSync(dated[0]) && dated.slice(1).every(f=>fs.existsSync(f)));
+    assert.ok(!fs.existsSync(previous));
+    await result(path.join(external,output)); await close();
+    const off = page.getByRole("button",{name:"Не копировать",exact:true});
+    await off.waitFor();
+    // Если запись настроек отвергнута, ни UI, ни копирование не переключаются.
+    const rejected = target("Отклонённая папка");
+    let attempted = 0;
+    const countBackup=req=>{if(req.url()===base+"/api/backup_now")attempted++;};
+    page.on("request",countBackup);
+    await page.route("**/api/set_settings",route=>route.fulfill({status:400,json:{error:"Тестовый отказ записи настроек"}}),{times:1});
+    saveTo(rejected); await page.click("#bkExtPick");
+    await page.getByText("Тестовый отказ записи настроек",{exact:false}).first().waitFor();
+    assert.equal(await page.inputValue("#bkExt"),external); assert.equal(attempted,0);
+    page.off("request",countBackup);
+    await off.click(); await off.waitFor({state:"hidden"});
+    assert.equal(await page.inputValue("#bkExt"),"");
+    assert.equal((await api("state")).settings.backup.dir,"");
     await api("set_settings",{settings:{backup:{dir:target("несуществующая папка")}}});
     await page.click("#bkNow");
     await backup.getByText("Сохранено с предупреждением",{exact:true}).waitFor();

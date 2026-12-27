@@ -141,7 +141,10 @@ pub(super) fn read(bytes: &[u8]) -> Option<Json> {
             Tok::Tag(t) => match t.name.rsplit(':').next()? {
                 "property" => {
                     owner = !t.closing
-                        && matches!(t.attr("name").as_deref(), Some("Evalvium.Journal.Presentation" | "Proverka.Journal.Presentation"));
+                        && matches!(
+                            t.attr("name").as_deref(),
+                            Some("Evalvium.Journal.Presentation" | "Proverka.Journal.Presentation")
+                        );
                     text = false;
                 }
                 "lpwstr" => {
@@ -212,9 +215,15 @@ mod tests {
         let mut legacy = super::super::zip::ZipWriter::new();
         for name in zip.names() {
             if name == "docProps/custom.xml" {
-                legacy.add_str(&name, &property.replace("Evalvium.Journal.Presentation", "Proverka.Journal.Presentation"));
+                legacy.add_str(
+                    name,
+                    &property.replace(
+                        "Evalvium.Journal.Presentation",
+                        "Proverka.Journal.Presentation",
+                    ),
+                );
             } else {
-                legacy.add(&name, &zip.read_exact(&name).unwrap());
+                legacy.add(name, &zip.read_exact(name).unwrap());
             }
         }
         assert_eq!(read(&legacy.finish()), read(&doc));

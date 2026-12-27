@@ -16,8 +16,10 @@ struct Local {
     enabled: Mutex<bool>,
 }
 pub(super) fn local_entry(name: &std::ffi::OsStr) -> bool {
-    super::enterprise::local_entry(name) || name.to_str()
-        .is_some_and(|s| matches!(s, CONSENT | PANIC | PARSE))
+    super::enterprise::local_entry(name)
+        || name
+            .to_str()
+            .is_some_and(|s| matches!(s, CONSENT | PANIC | PARSE))
 }
 
 // The envelope is local state only. It is not part of the report.
@@ -102,7 +104,9 @@ impl Local {
     }
     fn note(&self, name: &str) {
         // Never block a panic hook on an application-held lock.
-        if !super::enterprise::diagnostics_allowed() { return; }
+        if !super::enterprise::diagnostics_allowed() {
+            return;
+        }
         if let Ok(flag) = self.enabled.try_lock() {
             if *flag {
                 let _ = touch(&self.dir, name);

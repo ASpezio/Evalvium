@@ -4535,7 +4535,7 @@ mod data_dir_tests {
         }
         let custom = root.path().join("custom");
         std::fs::create_dir(&custom).unwrap();
-        std::fs::write(&old.join("moved_to.txt"), custom.to_str().unwrap()).unwrap();
+        std::fs::write(old.join("moved_to.txt"), custom.to_str().unwrap()).unwrap();
         assert_eq!(moved_dir(&choose_standard_profile(&candidates)), Some(custom.clone()));
         std::fs::remove_dir(&custom).unwrap();
         assert_eq!(moved_dir(&choose_standard_profile(&candidates)), None);

@@ -28,11 +28,7 @@ pub fn title(en: bool) -> &'static str {
 
 #[cfg(not(feature = "journal-only"))]
 pub fn chat_title(en: bool) -> &'static str {
-    text(
-        en,
-        "Evalvium — Диалог с ИИ",
-        "Evalvium — AI Chat",
-    )
+    text(en, "Evalvium — Диалог с ИИ", "Evalvium — AI Chat")
 }
 
 pub fn localize_windows(app: &tauri::AppHandle) {

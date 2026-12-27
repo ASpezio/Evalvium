@@ -114,7 +114,9 @@ pub(super) fn set_execution_policy(core: &Core, p: &Json) -> Result<Json, String
     let Json::Bool(enabled) = p.get("enabled") else {
         return Err("Для разрешения запуска требуется логическое значение.".into());
     };
-    if *enabled && !super::enterprise::subject_allowed() { return Err("Запуск кода отключён административной политикой или portable.".into()); }
+    if *enabled && !super::enterprise::subject_allowed() {
+        return Err("Запуск кода отключён административной политикой или portable.".into());
+    }
     if *enabled && !native_student_host() {
         return Err(
             "Запуск студенческого Python разрешается только в настольном приложении Windows x64."
@@ -143,7 +145,10 @@ pub fn status(core: &Core) -> Json {
     Json::obj()
         .with("supported", cfg!(all(windows, target_arch = "x86_64")))
         .with("installed", ready(core))
-        .with("student_supported", native_student_host() && super::enterprise::subject_allowed())
+        .with(
+            "student_supported",
+            native_student_host() && super::enterprise::subject_allowed(),
+        )
         .with("student_enabled", student_enabled(core))
         .with("odbc", has_odbc(core))
         .with("path", home(core).to_string_lossy().to_string())

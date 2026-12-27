@@ -285,7 +285,7 @@ pub(super) fn validate_portable(j: &Json) -> Result<(), String> {
             }
             size += text(row.get("text"), MAX_TEXT)?.chars().count();
         }
-        if size < 30 || size > MAX_TEXT {
+        if !(30..=MAX_TEXT).contains(&size) {
             return Err(invalid());
         }
     }
@@ -658,7 +658,7 @@ fn handle_inner(core: &Core, method: &str, p: &Json) -> Result<Json, String> {
                 let content = row.get("text").str_or("");
                 size += content.chars().count();
                 let page = row.get("page").i64_or(-1);
-                if page < 0 || page > 300 || !seen.insert(page) || size > MAX_TEXT {
+                if !(0..=300).contains(&page) || !seen.insert(page) || size > MAX_TEXT {
                     return Err("Invalid or oversized course material".into());
                 }
                 if !content.trim().is_empty() {

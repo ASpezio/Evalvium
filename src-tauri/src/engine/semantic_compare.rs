@@ -74,11 +74,25 @@ fn reserve(core: &Core) -> Result<Lease<'_>, String> {
     Ok(Lease(core))
 }
 /// Other explicitly requested local model helpers use the same per-profile lane.
-pub(super) fn exclusive<T>(core:&Core,f:impl FnOnce(&AtomicBool)->Result<T,String>)->Result<T,String>{
-    let _lease=reserve(core).map_err(|e|localized(core,e))?;
-    let token=registry().lock().unwrap_or_else(|e|e.into_inner()).get(&core.data_dir).cloned().ok_or("Comparison cancelled")?;
-    let result=f(&token);
-    if token.load(std::sync::atomic::Ordering::Acquire)||core.ensure_loaded().is_err(){return Err(language(core,"Локальный запрос отменён.","Local request cancelled."))}
+pub(super) fn exclusive<T>(
+    core: &Core,
+    f: impl FnOnce(&AtomicBool) -> Result<T, String>,
+) -> Result<T, String> {
+    let _lease = reserve(core).map_err(|e| localized(core, e))?;
+    let token = registry()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&core.data_dir)
+        .cloned()
+        .ok_or("Comparison cancelled")?;
+    let result = f(&token);
+    if token.load(std::sync::atomic::Ordering::Acquire) || core.ensure_loaded().is_err() {
+        return Err(language(
+            core,
+            "Локальный запрос отменён.",
+            "Local request cancelled.",
+        ));
+    }
     result
 }
 /// Select a single localized message. Inputs to this helper are application
@@ -858,7 +872,13 @@ mod tests {
             #[cfg(not(feature = "checking-only"))]
             assert!(invoke("journal_storage_status", Json::obj()).is_ok());
             #[cfg(feature = "checking-only")]
-            assert!(invoke("journal_roster", Json::obj().with("group", "QA").with("names", vec!["Synthetic Student".to_owned()])).is_ok());
+            assert!(invoke(
+                "journal_roster",
+                Json::obj()
+                    .with("group", "QA")
+                    .with("names", vec!["Synthetic Student".to_owned()])
+            )
+            .is_ok());
             let token = registry().lock().unwrap().get(&c.data_dir).unwrap().clone();
             invalidate(&c);
             assert!(token.load(std::sync::atomic::Ordering::Acquire));

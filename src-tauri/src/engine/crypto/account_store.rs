@@ -26,7 +26,11 @@ fn store_id() -> Option<[u8; ID_LEN]> {
     // stay stable so previously encrypted profiles remain decryptable.
     let current = base.join("evalvium-system-store");
     let legacy = base.join("proverka-system-store");
-    let dir = if !current.join("slot").try_exists().ok()? && legacy.try_exists().ok()? { legacy } else { current };
+    let dir = if !current.join("slot").try_exists().ok()? && legacy.try_exists().ok()? {
+        legacy
+    } else {
+        current
+    };
     let path = dir.join("slot");
     match fs::read(&path) {
         Ok(b) => return b.try_into().ok(),
@@ -93,7 +97,9 @@ mod os {
         // Distributions such as Nix may bind the system helper at build
         // time. Never use an inherited runtime PATH to find a key custodian.
         let helper = option_env!("PROVERKA_LIBSECRET_TOOL").unwrap_or("/usr/bin/secret-tool");
-        if !std::path::Path::new(helper).is_absolute() { return None; }
+        if !std::path::Path::new(helper).is_absolute() {
+            return None;
+        }
         let mut cmd = Command::new(helper);
         if key.is_some() {
             cmd.args(["store", "--label=Evalvium: local profile protection"])

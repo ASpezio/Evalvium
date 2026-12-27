@@ -227,9 +227,15 @@ fn merge_policies(legacy: Option<&str>, current: Option<&str>) -> Result<Policy,
 #[allow(dead_code, reason = "Only the native desktop host reads system policy")]
 fn system_policy() -> Result<Policy, String> {
     #[cfg(windows)]
-    let (old, new) = (r"SOFTWARE\Policies\Spezio\Proverka", r"SOFTWARE\Policies\Spezio\Evalvium");
+    let (old, new) = (
+        r"SOFTWARE\Policies\Spezio\Proverka",
+        r"SOFTWARE\Policies\Spezio\Evalvium",
+    );
     #[cfg(target_os = "macos")]
-    let (old, new) = ("/Library/Preferences/com.spezio.proverka.policy.json", "/Library/Preferences/com.spezio.evalvium.policy.json");
+    let (old, new) = (
+        "/Library/Preferences/com.spezio.proverka.policy.json",
+        "/Library/Preferences/com.spezio.evalvium.policy.json",
+    );
     #[cfg(all(unix, not(target_os = "macos")))]
     let (old, new) = ("/etc/proverka/policy.json", "/etc/evalvium/policy.json");
     let a = system_policy_at(old)?;
@@ -309,11 +315,12 @@ fn checked_dir(path: &Path) -> Result<(), String> {
     Ok(())
 }
 fn overlap(a: &Path, b: &Path) -> bool {
-    if a.starts_with(b) || b.starts_with(a) {
-        return true;
-    }
+    let direct_overlap = a.starts_with(b) || b.starts_with(a);
     #[cfg(windows)]
     {
+        if direct_overlap {
+            return true;
+        }
         let p = |v: &Path| {
             v.to_string_lossy()
                 .trim_start_matches(r"\\?\")
@@ -326,7 +333,7 @@ fn overlap(a: &Path, b: &Path) -> bool {
         return a == b || a.starts_with(&(b.clone() + "\\")) || b.starts_with(&(a + "\\"));
     }
     #[cfg(not(windows))]
-    false
+    direct_overlap
 }
 fn verify_tree(root: &Path) -> Result<(), String> {
     let mut pending = vec![root.to_owned()];
@@ -462,7 +469,8 @@ fn request(args: &[String], exe: &Path) -> Result<Option<PathBuf>, String> {
                     let doc = json::parse(&read_limited(&marker, 1024)?)?;
                     if doc.get("schema").as_f64() != Some(1.0)
                         || doc.get("directory").as_str() != Some("PortableData")
-                        || doc.as_obj().len() != 2 {
+                        || doc.as_obj().len() != 2
+                    {
                         return Err("Некорректный файл конфигурации portable".into());
                     }
                     choice = Some(parent.join("PortableData"));
@@ -774,15 +782,24 @@ mod tests {
         let new = dir.path().join("evalvium-portable.json");
         let old = dir.path().join("proverka-portable.json");
         let text = br#"{"schema":1,"directory":"PortableData"}"#;
-        fs::write(&new,text).unwrap();
-        assert_eq!(request(&args,&exe).unwrap(), Some(dir.path().join("PortableData")));
-        fs::write(&old,text).unwrap();
-        assert_eq!(request(&args,&exe).unwrap(), Some(dir.path().join("PortableData")));
-        fs::write(&old,b"bad").unwrap();
-        assert!(request(&args,&exe).is_err());
-        fs::write(&old,text).unwrap();
+        fs::write(&new, text).unwrap();
+        assert_eq!(
+            request(&args, &exe).unwrap(),
+            Some(dir.path().join("PortableData"))
+        );
+        fs::write(&old, text).unwrap();
+        assert_eq!(
+            request(&args, &exe).unwrap(),
+            Some(dir.path().join("PortableData"))
+        );
+        fs::write(&old, b"bad").unwrap();
+        assert!(request(&args, &exe).is_err());
+        fs::write(&old, text).unwrap();
         fs::remove_file(new).unwrap();
-        assert_eq!(request(&args,&exe).unwrap(), Some(dir.path().join("PortableData")));
+        assert_eq!(
+            request(&args, &exe).unwrap(),
+            Some(dir.path().join("PortableData"))
+        );
     }
     #[test]
     fn portable_does_not_touch_existing_profiles() {
@@ -790,14 +807,14 @@ mod tests {
         let old = temp.path().join("installed");
         fs::create_dir(&old).unwrap();
         fs::write(old.join("settings.json"), b"original").unwrap();
-        assert!(prepare(&old, &[old.clone()]).is_err());
-        assert!(prepare(temp.path(), &[old.clone()]).is_err());
+        assert!(prepare(&old, std::slice::from_ref(&old)).is_err());
+        assert!(prepare(temp.path(), std::slice::from_ref(&old)).is_err());
         let root = temp.path().join("isolated");
-        let p = prepare(&root, &[old.clone()]).unwrap();
+        let p = prepare(&root, std::slice::from_ref(&old)).unwrap();
         assert!(p.root.join("profile").is_dir() && p.root.join("browser").is_dir());
-        assert!(prepare(&root, &[old.clone()]).is_err());
+        assert!(prepare(&root, std::slice::from_ref(&old)).is_err());
         drop(p);
-        assert!(prepare(&root, &[old.clone()]).is_ok());
+        assert!(prepare(&root, std::slice::from_ref(&old)).is_ok());
         assert_eq!(fs::read(old.join("settings.json")).unwrap(), b"original");
     }
     #[cfg(unix)]

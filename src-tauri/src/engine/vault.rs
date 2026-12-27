@@ -1103,7 +1103,7 @@ pub fn plain_path(path: &str) -> Result<String, String> {
         let ext=Path::new(path).extension().unwrap_or_default().to_string_lossy();
         let mut f=tempfile::Builder::new().prefix("pv-view-").suffix(&format!(".{ext}")).tempfile_in(&dir).map_err(|e|e.to_string())?;
         f.write_all(&plain).map_err(|e|e.to_string())?;
-        return f.keep().map(|(_,p)|p.to_string_lossy().into_owned()).map_err(|e|e.to_string());
+        f.keep().map(|(_,p)|p.to_string_lossy().into_owned()).map_err(|e|e.to_string())
     }
     #[cfg(not(unix))]
     {

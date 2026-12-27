@@ -544,7 +544,7 @@ fn change(
         .unwrap_or_else(|e| e.into_inner())
         .clone();
     let result = fn_(&mut next)?;
-    super::journal_versions::capture(core,"bulk")?;
+    super::journal_versions::capture(core, "bulk")?;
     core.snapshot_journal(label)?;
     let mut current = core.journal.lock().unwrap_or_else(|e| e.into_inner());
     next.legacy_digest = current.legacy_digest;
@@ -732,7 +732,7 @@ pub(super) fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, S
             if !history(core)?.get("undo").bool_or(false) {
                 return Err(STALE.into());
             }
-            super::journal_versions::capture(core,"restore")?;
+            super::journal_versions::capture(core, "restore")?;
             core.undo().map(|what| Json::obj().with("what", what))
         }
         "journal_workbench_redo" => redo(core),
@@ -782,7 +782,7 @@ fn redo(core: &Core) -> Result<Json, String> {
     Journal::validate_document(doc)?;
     let old = core.journal_undo_token();
     let what = record.get("what").str_or("");
-    super::journal_versions::capture(core,"restore")?;
+    super::journal_versions::capture(core, "restore")?;
     core.snapshot_journal(&what)?;
     {
         let mut j = core.journal.lock().unwrap_or_else(|e| e.into_inner());

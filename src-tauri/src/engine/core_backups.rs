@@ -27,20 +27,39 @@ impl Core {
 
     const SAVED_FILES: [&'static str; 3] = ["session.json", "journal.json", "settings.json"];
 
-    fn snapshot_course_assist(&self,dest:&Path,record_absent:bool)->Result<(),String>{
-        if self.data_dir.join("course-assist.json").try_exists().map_err(|e|e.to_string())? {
-            copy_component(&self.data_dir,dest,"course-assist.json").map_err(|e|e.to_string())?;
-        }else if record_absent{
-            std::fs::write(dest.join("course-assist-absent-v1"),b"").map_err(|e|e.to_string())?;
-        }Ok(())
+    fn snapshot_course_assist(&self, dest: &Path, record_absent: bool) -> Result<(), String> {
+        if self
+            .data_dir
+            .join("course-assist.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            copy_component(&self.data_dir, dest, "course-assist.json")
+                .map_err(|e| e.to_string())?;
+        } else if record_absent {
+            std::fs::write(dest.join("course-assist-absent-v1"), b"").map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
-    fn restore_course_assist(&self,source:&Path)->Result<(),String>{
-        if cfg!(feature="journal-only"){return Ok(())}
-        if source.join("course-assist.json").try_exists().map_err(|e|e.to_string())?{
-            self.restore_component(source,"course-assist.json")
-        }else if source.join("course-assist-absent-v1").is_file(){
-            match std::fs::remove_file(self.data_dir.join("course-assist.json")){Ok(())=>Ok(()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(()),Err(e)=>Err(e.to_string())}
-        }else{Ok(())} // Older snapshots did not record this optional component.
+    fn restore_course_assist(&self, source: &Path) -> Result<(), String> {
+        if cfg!(feature = "journal-only") {
+            return Ok(());
+        }
+        if source
+            .join("course-assist.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            self.restore_component(source, "course-assist.json")
+        } else if source.join("course-assist-absent-v1").is_file() {
+            match std::fs::remove_file(self.data_dir.join("course-assist.json")) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        } else {
+            Ok(())
+        } // Older snapshots did not record this optional component.
     }
     fn backup_day(name: &str) -> bool {
         let iso = name.len() == 10
@@ -74,8 +93,13 @@ impl Core {
     // Exact automatically-generated names only, allowing retention to span
     // the rename. Sort by date rather than brand or extension.
     fn backup_archive_day(name: &str) -> Option<&str> {
-        let day = name.strip_prefix("Evalvium ").and_then(|n| n.strip_suffix(".evalvium"))
-            .or_else(|| name.strip_prefix("Проверка заданий ").and_then(|n| n.strip_suffix(".proverka")))?;
+        let day = name
+            .strip_prefix("Evalvium ")
+            .and_then(|n| n.strip_suffix(".evalvium"))
+            .or_else(|| {
+                name.strip_prefix("Проверка заданий ")
+                    .and_then(|n| n.strip_suffix(".proverka"))
+            })?;
         Self::backup_day(day).then_some(day)
     }
 
@@ -179,7 +203,7 @@ impl Core {
                 copy_component(&self.data_dir, &staging, name)
                     .map_err(|e| format!("Не удалось скопировать {name}: {e}"))?;
             }
-            self.snapshot_course_assist(&staging,false)?;
+            self.snapshot_course_assist(&staging, false)?;
             crate::engine::vault::write_sealed_atomic(&staging.join("complete"), b"1")
                 .map_err(err)?;
             Self::backup_counts(&staging)?;
@@ -287,7 +311,10 @@ impl Core {
                 rd.flatten()
                     .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
                     .filter(|e| {
-                        e.file_name().to_str().and_then(Self::backup_archive_day).is_some()
+                        e.file_name()
+                            .to_str()
+                            .and_then(Self::backup_archive_day)
+                            .is_some()
                     })
                     .map(|e| e.path())
                     .filter(|p| p != &dest)
@@ -297,8 +324,12 @@ impl Core {
         old.sort_by(|a, b| {
             let an = a.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            Self::backup_archive_day(an).cmp(&Self::backup_archive_day(bn))
-                .then_with(|| an.starts_with("Evalvium ").cmp(&bn.starts_with("Evalvium ")))
+            Self::backup_archive_day(an)
+                .cmp(&Self::backup_archive_day(bn))
+                .then_with(|| {
+                    an.starts_with("Evalvium ")
+                        .cmp(&bn.starts_with("Evalvium "))
+                })
         });
         for path in old.iter().take(old.len().saturating_sub(keep - 1)) {
             let _ = std::fs::remove_file(path);
@@ -345,8 +376,7 @@ impl Core {
                 .unwrap_or(Json::Null);
             settings::open_disk_settings(disk)
         });
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) =
-            settings::merge_profile(&saved);
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings::merge_profile(&saved);
         *self.journal.lock().unwrap_or_else(|e| e.into_inner()) = Journal::load(&self.data_dir);
         *self.ws.lock().unwrap_or_else(|e| e.into_inner()) = Workspace::default();
         self.load_session();
@@ -595,7 +625,9 @@ impl Core {
                         .map_err(|e| format!("Не удалось сделать копию {name} для отмены: {e}"))?;
                 }
             }
-            if !journal_only {self.snapshot_course_assist(&stage,true)?;}
+            if !journal_only {
+                self.snapshot_course_assist(&stage, true)?;
+            }
             if journal_only {
                 let token = format!(
                     "{}:{}",
@@ -626,8 +658,10 @@ impl Core {
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&stage);
         }
-        #[cfg(not(feature="checking-only"))]
-        if result.is_ok() {crate::engine::journal_workbench::clear_redo(self);}
+        #[cfg(not(feature = "checking-only"))]
+        if result.is_ok() {
+            crate::engine::journal_workbench::clear_redo(self);
+        }
         result
     }
 
@@ -664,8 +698,13 @@ impl Core {
                 return Err("Журнал изменён другим окном или последующей операцией. Отмена могла бы затереть новые оценки или посещаемость.".into());
             }
             let path = self.data_dir.join("journal.json");
-            #[cfg(not(feature="checking-only"))]
-            crate::engine::journal_workbench::redo_record(self,&j.checked_document()?,&doc,&what)?;
+            #[cfg(not(feature = "checking-only"))]
+            crate::engine::journal_workbench::redo_record(
+                self,
+                &j.checked_document()?,
+                &doc,
+                &what,
+            )?;
             journal_store::save_typed(&path, &doc, j.storage_revision, j.legacy_digest)?;
             *j = Journal::load(&self.data_dir);
             j.ensure_readable()?;
@@ -675,7 +714,7 @@ impl Core {
         #[cfg(not(feature = "journal-only"))]
         crate::engine::chat::store::check_undo(self)?;
         #[cfg(not(feature = "journal-only"))]
-        crate::engine::review_drafts::check_import_undo(self,&dir)?;
+        crate::engine::review_drafts::check_import_undo(self, &dir)?;
         for f in ["journal.json", "session.json", "settings.json"] {
             self.restore_component(&dir, f)?;
         }
@@ -691,7 +730,7 @@ impl Core {
         #[cfg(not(feature = "journal-only"))]
         crate::engine::chat::store::restore_undo(self)?;
         #[cfg(not(feature = "journal-only"))]
-        crate::engine::review_drafts::restore_import_undo(self,&dir)?;
+        crate::engine::review_drafts::restore_import_undo(self, &dir)?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok(what)
     }
@@ -748,7 +787,11 @@ mod backup_rotation_tests {
         assert!(!old.exists());
         assert!(!current_older.exists());
         assert_eq!(fs::read(current_named).unwrap(), b"example");
-        assert!(Path::new(result.get("external").as_str().unwrap()).file_name().unwrap().to_string_lossy().starts_with("Evalvium "));
+        assert!(Path::new(result.get("external").as_str().unwrap())
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Evalvium "));
         assert_eq!(fs::read(manual).unwrap(), b"example");
         assert_eq!(fs::read(bad_date).unwrap(), b"example");
         #[cfg(unix)]

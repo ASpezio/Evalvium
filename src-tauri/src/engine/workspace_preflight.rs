@@ -13,10 +13,10 @@ use std::{
 const KEEP: usize = 30;
 const MAX_BYTES: u64 = 512 << 20;
 fn valid_name(s: &str) -> bool {
-    let Some(s) = s
-        .strip_prefix("before-")
-        .and_then(|s| s.strip_suffix(".evalvium").or_else(|| s.strip_suffix(".proverka")))
-    else {
+    let Some(s) = s.strip_prefix("before-").and_then(|s| {
+        s.strip_suffix(".evalvium")
+            .or_else(|| s.strip_suffix(".proverka"))
+    }) else {
         return false;
     };
     let Some((a, b)) = s.split_once('-') else {
@@ -220,7 +220,10 @@ mod tests {
         assert_eq!(list.get("list").as_arr().len(), 1);
         let before = PathBuf::from(list.get("dir").str_or(""))
             .join(list.get("list").idx(0).get("name").str_or(""));
-        assert_eq!(before.extension().and_then(|e| e.to_str()), Some("evalvium"));
+        assert_eq!(
+            before.extension().and_then(|e| e.to_str()),
+            Some("evalvium")
+        );
         let legacy = before.with_extension("proverka");
         fs::rename(&before, &legacy).unwrap(); // historical package, same archive format
         let manifest = transfer::inspect(&legacy.to_string_lossy(), || {
@@ -248,7 +251,12 @@ mod tests {
             2
         );
         assert!(exported.is_file());
-        let names=call(&c, "workspace_backup_list", Json::obj()).get("list").as_arr().iter().map(|e| e.get("name").str_or("")).collect::<Vec<_>>();
+        let names = call(&c, "workspace_backup_list", Json::obj())
+            .get("list")
+            .as_arr()
+            .iter()
+            .map(|e| e.get("name").str_or(""))
+            .collect::<Vec<_>>();
         assert!(names.iter().any(|n| n.ends_with(".proverka")));
         assert!(names.iter().any(|n| n.ends_with(".evalvium")));
     }

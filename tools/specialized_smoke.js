@@ -172,13 +172,17 @@ const { chromium } = require("playwright");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined });
     for (const name of ["checking", "journal"]) {
       const fresh = await start(name, path.join(temp, name + "-data"));
-      // Транспорт devserver файлы не скачивает. Свой EXE доходит до
-      // транспорта, чужой отбрасывается ещё до попытки скачивания.
+      // 2.x direct updates remain an edition-pinned channel. Use a valid future
+      // 2.x tag and plausible size so the wrong-edition test actually reaches
+      // the edition/URL guard. The devserver transport NEVER downloads files.
       const own = name === "checking" ? "Proverka-Checking.exe" : "Proverka-Journal.exe";
+      const version = "2.9.9", size = 600_000;
+      const urlFor = asset => "https://github.com/ASpezio/Proverka-Zadaniy/releases/download/v" + version + "/" + asset;
+      await assert.rejects(fresh.api("update_download", {url:urlFor(own), version, size:0}), /некорректная версия или размер файла обновления/i);
+      await assert.rejects(fresh.api("update_download", {url:urlFor(own), version:"2.9.9-beta", size}), /некорректный номер версии/i);
       for (const asset of ["ProverkaZadaniy.exe", "Proverka-Journal.exe", "Proverka-Checking.exe"]) {
-        const url = "https://github.com/ASpezio/Proverka-Zadaniy/releases/download/v99.0.0/" + asset;
-        await assert.rejects(fresh.api("update_download", { url, version: "99.0.0" }),
-          asset === own ? /скачивание файлов здесь недоступно/i : /другой файл обновления/i);
+        await assert.rejects(fresh.api("update_download", {url:urlFor(asset), version, size}),
+          asset === own ? /скачивание файлов здесь недоступно/i : /для этой сборки нужен файл обновления с официальной страницы соответствующей версии/i);
       }
       const page = await open(fresh, name, true);
       await page.close();

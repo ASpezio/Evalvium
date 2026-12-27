@@ -11493,14 +11493,22 @@ function showUpdateResult(r,auto,check=null,fromCheck=false) {
   const m = document.createElement("div");
   m.className = "modal-veil upd-veil";
   const notes = String(r.notes || "").trim();
+  const bridge = r.bridge === true, manual = bridge && r.manual === true;
+  const intro = !bridge ? "Работы, журнал и настройки при обновлении сохранятся."
+    : manual ? (r.portable
+      ? "«Проверка заданий» становится Evalvium. Это переносимая копия: установщик автоматически не запустится. Сделайте резервную копию папки программы и данных, закройте приложение, скачайте переносимый EXE своей редакции со страницы выпуска (если он доступен). Не перемещайте профиль и не удаляйте прежнюю программу, пока не убедитесь, что всё открывается. Ключи, защищённые Windows, могут быть привязаны к этому ПК и пользователю."
+      : "«Проверка заданий» становится Evalvium. Не удалось однозначно определить место или область старой установки. Сделайте резервную копию и установите ту же редакцию вручную в прежнюю папку. Автоматический установщик не запустится.")
+    : "«Проверка заданий» становится Evalvium. Будет скачан и проверен установщик вашей редакции. После сохранения данных приложение закроется и запустится мастер установки в прежней папке " +
+      (r.all_users ? "для всех пользователей (Windows запросит разрешение администратора)." : "для текущего пользователя.") +
+      " Место хранения работ, журнала и настроек останется прежним. При отмене запуска сохраните старую программу.";
   m.innerHTML = `<div class="modal upd-modal" role="dialog" aria-modal="true">
-    <div class="modal-head"><h2>Вышла версия ${esc(r.version)}</h2></div>
+    <div class="modal-head"><h2>${bridge ? "Переход на Evalvium" : "Вышла версия"} ${esc(r.version)}</h2></div>
     <div class="modal-body" tabindex="0" role="region" aria-label="Сведения об обновлении">
-      <p class="small muted upd-intro">Сейчас установлена ${esc(r.current)}. Работы, журнал и настройки при обновлении сохранятся.</p>
+      <p class="small muted upd-intro">Сейчас установлена ${esc(r.current)}. ${esc(intro)}${manual && r.portable && r.manual_exe ? " Файл: " + esc(r.manual_exe) + "." : ""}</p>
       ${notes ? `<section class="upd-notes" aria-labelledby="updNotesTitle"><h3 id="updNotesTitle">Что изменилось</h3><div class="upd-text">${formatReleaseNotes(notes, esc, 4096)}</div></section>` : ""}
     </div>
     <div id="updOut"></div>
-    <div class="modal-foot"><button class="btn ghost" id="updSkip">Пропустить эту версию</button><button class="btn ghost" id="updLater">Позже</button><button class="btn primary" id="updGo">${ICON.down}<span>Обновить</span></button></div></div>`;
+    <div class="modal-foot"><button class="btn ghost" id="updSkip">Пропустить эту версию</button><button class="btn ghost" id="updLater">Позже</button><button class="btn primary" id="updGo">${ICON.down}<span>${manual ? "Открыть выпуск" : bridge ? "Скачать установщик" : "Обновить"}</span></button></div></div>`;
   let working = false;
   const close = mountKeyboardDialog(m, {initial:"#updLater",
     opener:fromCheck && document.activeElement === document.body ? check : document.activeElement,
@@ -11516,6 +11524,11 @@ function showUpdateResult(r,auto,check=null,fromCheck=false) {
   };
   $("#updGo", m).onclick = async () => {
     if (working) return;
+    if (manual) {
+      // Only a release page supplied by the backend, never an installer launch.
+      try { await api("open_url", { url: r.page }); } catch(err) { toast(String(err),"err"); }
+      return;
+    }
     if (S.run.running) { toast("Дождитесь окончания проверки — потом обновитесь", "err"); return; }
     busy(true);
     const out = $("#updOut", m), label = $("#updGo span", m);
@@ -11537,9 +11550,9 @@ function showUpdateResult(r,auto,check=null,fromCheck=false) {
       const d = await api("update_download", { url: r.url, version: r.version, size: r.size, digest: r.digest });
       releaseDownloadProgress = null;
       bar.value = 100;
-      label.textContent = "Перезапуск…";
+      label.textContent = bridge ? "Запуск установщика…" : "Перезапуск…";
       line.setAttribute("role","status");
-      line.textContent = "Файл проверен. Подготавливаю перезапуск…";
+      line.textContent = bridge ? "Размер и SHA-256 проверены. Сохраняю данные и готовлю запуск установщика…" : "Файл проверен. Подготавливаю перезапуск…";
       await api("update_apply", { script: d.script });
     } catch (e) {
       releaseDownloadProgress = null;

@@ -432,6 +432,8 @@ pub struct Core {
     pub running: AtomicBool,
     pub run_transition: Mutex<()>,
     pub validation: Mutex<Json>,
+    pub(super) update_exiting: AtomicBool,
+    pub(super) update_prepared: Mutex<Option<super::updater::Prepared>>,
     pub cancel: AtomicBool,
     pub llama_cancel: AtomicBool,
     /// «Пауза»: новые работы из очереди не берутся, начатые доделываются
@@ -1088,6 +1090,8 @@ impl Core {
             running: AtomicBool::new(false),
             run_transition: Mutex::new(()),
             validation: Mutex::new(Json::obj()),
+            update_exiting: AtomicBool::new(false),
+            update_prepared: Mutex::new(None),
             #[cfg(not(feature = "journal-only"))]
             queue: Mutex::new(super::grader::RunQueue::default()),
             run_id: AtomicU64::new(0),

@@ -232,6 +232,7 @@ fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
         "set_work_tag" | "review_preset" | "start_check" | "check_privacy" | "resume_check" | "trial_start" | "enqueue" | "journal_retry" | "set_settings" |
         "vault_lock" | "vault_presence" | "vault_disable" | "vault_password" | "vault_enable"
     )).then(|| core.run_transition.lock().unwrap_or_else(|e| e.into_inner()));
+    if core.update_exiting.load(Ordering::SeqCst) { return Err("Приложение завершает работу для обновления.".into()); }
     // До снимка отмены, в том числе для обёрнутых массовых команд.
     let (target, args) = if matches!(method, "operation_preview" | "operation_apply") {
         (p.get("target").as_str().unwrap_or(""), p.get("params"))

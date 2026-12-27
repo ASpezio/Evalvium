@@ -543,6 +543,8 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // The journal-only binary deliberately has no MCP client.
+    #[cfg(not(feature = "journal-only"))]
     #[test]
     fn learning_without_points_and_bulk_undo() {
         use engine::{api, http::StdHttp, json, mcp::McpClient};
@@ -611,6 +613,8 @@ mod tests {
     }
 
     #[cfg(unix)]
+    // The journal-only binary deliberately has no MCP client.
+    #[cfg(not(feature = "journal-only"))]
     #[test]
     fn local_mcp_plugin_protocol_and_grade() {
         use engine::{api, http::StdHttp, json, mcp::McpClient};
@@ -684,6 +688,8 @@ esac"#).unwrap();
         std::fs::remove_dir_all(root).unwrap();
     }
 
+    // The journal-only binary deliberately has no MCP client.
+    #[cfg(not(feature = "journal-only"))]
     #[test]
     fn subject_checks_apply_on_submit_recalculation_and_recheck() {
         use engine::{api, http::StdHttp, mcp::McpClient, zip::ZipWriter};

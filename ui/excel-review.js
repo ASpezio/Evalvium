@@ -56,7 +56,7 @@ const ExcelReview = (() => {
     let scanned=0;
     let limited=false, unknown=false;
     const text=formula.slice(0,16384).replace(/"(?:[^"]|"")*(?:"|$)/g, '""');
-    if (/[\[\]]/.test(text)) return {refs,note:"Внешние и структурированные ссылки не раскрываются."};
+    if (/[\[\]]/.test(text)) return {refs,note:uiTextExcelReview("Внешние и структурированные ссылки не раскрываются.", "External and structured references are not expanded.")};
     if (text.includes("#ССЫЛКА!") || text.includes("#REF!")) unknown=true;
     const token=/(?:^|[=+\-*/^&<>,:;%(\s@])(?:'((?:[^']|'')+)'!|([\p{L}\d_.]+)!)?(\$?[a-z]{1,3}\$?[1-9]\d{0,6}(?:\s*:\s*\$?[a-z]{1,3}\$?[1-9]\d{0,6})?)(?![\p{L}\d_.$!:]|\s*\()/giu;
     for (const match of text.matchAll(token)) {
@@ -79,9 +79,9 @@ const ExcelReview = (() => {
         }
       }
     }
-    const note = [limited || formula.length>16384 ? "Показаны первые ссылки." : "",
-      unknown ? "Часть ссылок не распознана." : "",
-      !refs.length && !unknown ? "Прямых ссылок A1 не найдено." : ""].filter(Boolean).join(" ");
+    const note = [limited || formula.length>16384 ? uiTextExcelReview("Показаны первые ссылки.", "Showing the first references.") : "",
+      unknown ? uiTextExcelReview("Часть ссылок не распознана.", "Some references were not recognized.") : "",
+      !refs.length && !unknown ? uiTextExcelReview("Прямых ссылок A1 не найдено.", "No direct A1 references found.") : ""].filter(Boolean).join(" ");
     return {refs,ranges,note};
   }
 
@@ -96,34 +96,34 @@ const ExcelReview = (() => {
     const isFormula=draft!=null ? draft.startsWith("=") : !!cell?.f;
     const spill=arrayMap(sheet)?.[toKey(xlPos(ref))];
     const value = draft ?? result(cell);
-    const kind = draft != null ? "Правка" : spill===unknownArray ? "Значение" : spill ? "Результат массива" :
-      !value ? "Пустая ячейка" : hasNumber(cell) ? "Число" :
-      ({boolean:"Логическое значение",error:"Ошибка Excel",date:"Дата"})[cell.valueType] || "Текст";
+    const kind = draft != null ? uiTextExcelReview("Правка", "Edit") : spill===unknownArray ? uiTextExcelReview("Значение", "Value") : spill ? uiTextExcelReview("Результат массива", "Array result") :
+      !value ? uiTextExcelReview("Пустая ячейка", "Empty cell") : hasNumber(cell) ? uiTextExcelReview("Число", "Number") :
+      ({boolean:uiTextExcelReview("Логическое значение", "Boolean"),error:uiTextExcelReview("Ошибка Excel", "Excel error"),date:uiTextExcelReview("Дата", "Date")})[cell.valueType] || uiTextExcelReview("Текст", "Text");
     const text = v => `<span class="xr-text" title="${esc(short(v,800))}">${esc(short(v,160))}</span>`;
-    const parts = back ? ['<button type="button" class="btn sm" data-xr-back>← Назад</button>'] : [];
+    const parts = back ? [`<button type="button" class="btn sm" data-xr-back>${uiTextExcelReview("← Назад", "← Back")}</button>`] : [];
     if (!go) parts.push(`<b>${ref}</b>`);
     if (isFormula) {
-      parts.push(`<strong>${cell?.shared && draft==null ? "Общая формула" : "Формула"}</strong>`);
-      if (!go || !raw) parts.push(`<code>${esc(raw || "Текст формулы недоступен")}</code>`);
-      parts.push(draft!=null ? "Правка без пересчёта" :
-        value ? "Сохранённый результат: " + text(value) : "Нет сохранённого результата");
+      parts.push(`<strong>${cell?.shared && draft==null ? uiTextExcelReview("Общая формула", "Shared formula") : uiTextExcelReview("Формула", "Formula")}</strong>`);
+      if (!go || !raw) parts.push(`<code>${esc(raw || uiTextExcelReview("Текст формулы недоступен", "Formula text unavailable"))}</code>`);
+      parts.push(draft!=null ? uiTextExcelReview("Правка без пересчёта", "Edited without recalculation") :
+        value ? uiTextExcelReview("Сохранённый результат: ", "Cached result: ") + text(value) : uiTextExcelReview("Нет сохранённого результата", "No cached result"));
     } else {
       parts.push(`<strong>${kind}</strong>`);
       if (value) parts.push(text(value));
       if (spill && spill!==unknownArray && draft==null) {
         const anchor=fromKey(spill-1), expr=formulaText(sheet.cells[anchor]);
-        if (expr) parts.push("Источник: "+text(anchor+" · "+expr));
+        if (expr) parts.push(uiTextExcelReview("Источник: ", "Source: ")+text(anchor+" · "+expr));
       }
     }
-    if (draft==null && hasNumber(cell) && numberText(cell)!==value) parts.push("Исходное число: "+text(numberText(cell)));
+    if (draft==null && hasNumber(cell) && numberText(cell)!==value) parts.push(uiTextExcelReview("Исходное число: ", "Original number: ")+text(numberText(cell)));
     if (isFormula && raw) {
       const {refs,ranges,note}=sources(book,index,raw);
-      if (refs.length) parts.push("Источники"+(ranges?.length?" ("+esc(ranges.join(", "))+")":"")+":");
+      if (refs.length) parts.push(uiTextExcelReview("Источники", "Sources")+(ranges?.length?" ("+esc(ranges.join(", "))+")":"")+":");
       for (const {i,ref:addr,c,r,label} of refs) {
         const sh=book.sheets[i], source=sh.cells[addr];
         const outside=r>maxRows || c>=maxCols;
-        const val=outside ? "за пределами просмотра" :
-          (drafts?.[i]?.[addr] ?? display(source)) || "пусто";
+        const val=outside ? uiTextExcelReview("за пределами просмотра", "outside preview") :
+          (drafts?.[i]?.[addr] ?? display(source)) || uiTextExcelReview("пусто", "empty");
         const caption=esc(short(label,65)+" · "+short(val,42));
         const title=esc(short(label+" · "+val,400));
         parts.push(go && !outside && r<=sh.rows && c<sh.cols && sh.heights[r]!==0 ?
@@ -137,12 +137,12 @@ const ExcelReview = (() => {
 
   function attach(body,st,drawSheet) {
     const bar=$(".dv-fbar",body);
-    bar.insertAdjacentHTML("beforeend",'<button type="button" class="btn sm lock-ok" id="xlCompare">Сравнить Excel</button>');
+    bar.insertAdjacentHTML("beforeend",`<button type="button" class="btn sm lock-ok" id="xlCompare">${uiTextExcelReview("Сравнить Excel", "Compare Excel files")}</button>`);
     bar.insertAdjacentHTML("afterend",'<div class="xr-inspector" aria-live="polite"></div>');
     const info=$(".xr-inspector",body), history=(st.xlHistory ||= []);
     $("#xlCompare",bar).onclick = () => {
       if (Object.values(st.cells).some(ch=>Object.keys(ch).length))
-        return toast("Сначала сохраните правки или откройте копию: сравниваются файлы с диска.");
+        return toast(uiTextExcelReview("Сначала сохраните правки или откройте копию: сравниваются файлы с диска.", "Save your edits first or open a copy: the comparison uses files on disk."));
       openCompare(st.M,st.sheet);
     };
     info.onclick = e => {
@@ -163,17 +163,17 @@ const ExcelReview = (() => {
       drawSheet();
       if (!$(".dv-grid td.on",body)) {
         const panel=$(".xr-inspector",body);
-        panel.innerHTML=(history.length?'<button type="button" class="btn sm" data-xr-back>← Назад</button> ':"")+
-          esc(st.sel)+" скрыта или входит в объединённую область.";
+        panel.innerHTML=(history.length?`<button type="button" class="btn sm" data-xr-back>${uiTextExcelReview("← Назад", "← Back")}</button> `:"")+
+          esc(st.sel)+uiTextExcelReview(" скрыта или входит в объединённую область.", " is hidden or belongs to a merged range.");
         st.sel=null;
       }
     };
     return ref => { info.innerHTML=inspect(st.M,st.sheet,ref,{drafts:st.cells,go:true,back:history.length>0}); };
   }
 
-  const labels = ["Совпадает", "Разные значения", "Разные формулы", "Число вместо формулы из эталона",
-    "Нет в работе", "Нет в эталоне", "Разные типы ячеек", "Разные сохранённые результаты",
-    "Разные типы значений", "Нельзя сверить текст формулы", "В одной из книг нет сохранённого результата"];
+  const labels = () => ([uiTextExcelReview("Совпадает", "Match"), uiTextExcelReview("Разные значения", "Different values"), uiTextExcelReview("Разные формулы", "Different formulas"), uiTextExcelReview("Число вместо формулы из эталона", "Number instead of reference formula"),
+    uiTextExcelReview("Нет в работе", "Missing from submission"), uiTextExcelReview("Нет в эталоне", "Missing from reference"), uiTextExcelReview("Разные типы ячеек", "Different cell types"), uiTextExcelReview("Разные сохранённые результаты", "Different cached results"),
+    uiTextExcelReview("Разные типы значений", "Different value types"), uiTextExcelReview("Нельзя сверить текст формулы", "Cannot compare formula text"), uiTextExcelReview("В одной из книг нет сохранённого результата", "One workbook has no cached result")]);
   function difference(a,b,array) {
     const blank=c=>!c?.f && !result(c) && !hasNumber(c);
     if (blank(a)) return blank(b) ? 0 : 5;
@@ -229,6 +229,7 @@ const ExcelReview = (() => {
     }
     const last=["",""];
     function paint(force=false) {
+      const differenceLabels=labels();
       grids.forEach((g,i)=>{
         const x=g.scrollLeft, y=g.scrollTop;
         const x0=Math.max(0,Math.floor(x/colW)-2), y0=Math.max(1,Math.floor(y/rowH)-1);
@@ -244,18 +245,18 @@ const ExcelReview = (() => {
         let cells="", labelsX="", labelsY="";
         for (let c=x0;c<x1;c++) {
           const hidden=sheets[i].widths[c]===0;
-          labelsX+=`<span role="columnheader">${xlCol(c)}${hidden?" · скрыт":""}</span>`;
+          labelsX+=`<span role="columnheader">${xlCol(c)}${hidden?uiTextExcelReview(" · скрыт", " · hidden"):""}</span>`;
         }
         for (let r=y0;r<=y1;r++) {
           const hidden=sheets[i].heights[r]===0;
-          labelsY+=`<span role="rowheader"${hidden?' title="Скрытая строка"':""}>${r}${hidden?"*":""}</span>`;
+          labelsY+=`<span role="rowheader"${hidden?uiTextExcelReview(' title="Скрытая строка"', " title=\"Hidden row\""):""}>${r}${hidden?"*":""}</span>`;
           cells+=`<div role="row" aria-rowindex="${r}">`;
           for (let c=x0;c<x1;c++) {
             const ref=xlRef(c,r), cell=sheets[i].cells[ref];
             const reason=diff.flags[toKey({c,r})];
             const value=(formulas.checked && formulaText(cell)) || display(cell);
             const marker=reason===3 ? "!" : reason ? "≠" : "";
-            const title=[ref, reason ? labels[reason] : "", cell?.f?"Формула":"", short(value,360)].filter(Boolean).join(" · ");
+            const title=[ref, reason ? differenceLabels[reason] : "", cell?.f?uiTextExcelReview("Формула", "Formula"):"", short(value,360)].filter(Boolean).join(" · ");
             cells+=`<span role="gridcell" data-xr-cell="${ref}" aria-colindex="${c+1}" aria-selected="${ref===selected}"
               class="xr-cell${reason?" xr-diff":""}${reason===3?" xr-replaced":""}" title="${esc(title)}" aria-label="${esc(title)}">${marker?`<b>${marker}</b>`:""}${cell?.f?'<i>ƒx</i>':""}${esc(short(value,100))}</span>`;
           }
@@ -281,7 +282,7 @@ const ExcelReview = (() => {
       selected=ref;
       const reason=diff.flags[toKey({r,c})];
       const inRange=r>=box.top && r<=box.bottom && c>=box.left && c<=box.right;
-      status.textContent=ref+" · "+(inRange?labels[reason]:"вне диапазона сравнения");
+      status.textContent=ref+" · "+(inRange?labels()[reason]:uiTextExcelReview("вне диапазона сравнения", "outside comparison range"));
       status.classList.toggle("xr-warn",reason===3);
       if (jump) {
         const x=c*colW, y=(r-1)*rowH;
@@ -332,7 +333,7 @@ const ExcelReview = (() => {
     numbers.onclick=()=>change(1,true);
     prev.disabled=next.disabled=!diff.keys.length;
     numbers.disabled=!diff.numbers;
-    numbers.textContent="Числа вместо формул: "+diff.numbers;
+    numbers.textContent=uiTextExcelReview("Числа вместо формул: ", "Numbers replacing formulas: ")+diff.numbers;
     select(diff.keys.length ? fromKey(diff.keys[0]) : xlRef(box.left,box.top));
     let width=left.clientWidth, height=left.clientHeight;
     const observer=new ResizeObserver(()=>{
@@ -359,34 +360,34 @@ const ExcelReview = (() => {
   function openCompare(opened,index) {
     const fromTask=opened.task && !opened.work;
     const books=fromTask ? [opened,null] : [null,opened];
-    const titles=["Эталон","Работа"];
+    const titles=[uiTextExcelReview("Эталон", "Reference"),uiTextExcelReview("Работа", "Submission")];
     const previous=document.activeElement, modal=document.createElement("div");
     modal.className="modal-veil xr-veil on";
     modal.innerHTML=`<section class="modal xr-modal" role="dialog" aria-modal="true" aria-labelledby="xrTitle">
-      <div class="xr-header"><h2 id="xrTitle">Сравнение Excel</h2><span class="small muted">Только чтение · Синхронная прокрутка</span>
-        <button type="button" class="btn sm" id="xrClose">Закрыть</button></div>
+      <div class="xr-header"><h2 id="xrTitle">${uiTextExcelReview("Сравнение Excel", "Excel comparison")}</h2><span class="small muted">${uiTextExcelReview("Только чтение · Синхронная прокрутка", "Read only · Synchronized scrolling")}</span>
+        <button type="button" class="btn sm" id="xrClose">${uiTextExcelReview("Закрыть", "Close")}</button></div>
       <div class="xr-options">
-        <label>Диапазон <input class="input sm" id="xrRange" maxlength="28" placeholder="Весь лист" spellcheck="false" aria-describedby="xrHint"></label>
-        <button class="btn sm primary" type="button" id="xrApply">Сравнить</button>
-        <label><input class="cbx" type="checkbox" id="xrFormulas"> Показывать формулы</label>
-        <label><input class="cbx" type="checkbox" id="xrManual"> Выбрать разные листы</label>
+        <label>${uiTextExcelReview("Диапазон", "Range")} <input class="input sm" id="xrRange" maxlength="28" placeholder="${uiTextExcelReview("Весь лист", "Entire sheet")}" spellcheck="false" aria-describedby="xrHint"></label>
+        <button class="btn sm primary" type="button" id="xrApply">${uiTextExcelReview("Сравнить", "Compare")}</button>
+        <label><input class="cbx" type="checkbox" id="xrFormulas"> ${uiTextExcelReview("Показывать формулы", "Show formulas")}</label>
+        <label><input class="cbx" type="checkbox" id="xrManual"> ${uiTextExcelReview("Выбрать разные листы", "Choose different sheets")}</label>
       </div>
       <div class="xr-stage">${titles.map((title,i)=>`<section class="xr-pane" aria-label="${title}">
         <div class="xr-files"><b>${title}</b><span class="xr-name"></span>
-          <button type="button" class="btn sm" id="xrFile${i}">Выбрать файл</button></div>
-        <label class="xr-sheet">Лист <select class="select input sm" id="xrSheet${i}"></select></label>
-        <div class="xr-scroll" tabindex="0" role="grid" aria-label="${title} · ячейки"></div>
+          <button type="button" class="btn sm" id="xrFile${i}">${uiTextExcelReview("Выбрать файл", "Choose file")}</button></div>
+        <label class="xr-sheet">${uiTextExcelReview("Лист", "Sheet")} <select class="select input sm" id="xrSheet${i}"></select></label>
+        <div class="xr-scroll" tabindex="0" role="grid" aria-label="${title} ${uiTextExcelReview("· ячейки", "· cells")}"></div>
         <div class="xr-detail" tabindex="0"></div>
       </section>`).join("")}</div>
       <p class="xr-notice" id="xrNotice" role="status"></p>
       <div class="xr-footer">
         <strong id="xrSummary"></strong>
-        <button type="button" class="btn sm" id="xrPrev" title="Предыдущее отличие" aria-label="Предыдущее отличие">↑</button>
-        <button type="button" class="btn sm" id="xrNext" title="Следующее отличие" aria-label="Следующее отличие">↓</button>
-        <button type="button" class="btn sm" id="xrNumbers" title="К следующему числу вместо формулы">Числа вместо формул</button>
+        <button type="button" class="btn sm" id="xrPrev" title="${uiTextExcelReview("Предыдущее отличие", "Previous difference")}" aria-label="${uiTextExcelReview("Предыдущее отличие", "Previous difference")}">↑</button>
+        <button type="button" class="btn sm" id="xrNext" title="${uiTextExcelReview("Следующее отличие", "Next difference")}" aria-label="${uiTextExcelReview("Следующее отличие", "Next difference")}">↓</button>
+        <button type="button" class="btn sm" id="xrNumbers" title="${uiTextExcelReview("К следующему числу вместо формулы", "Next number replacing a formula")}">${uiTextExcelReview("Числа вместо формул", "Numbers replacing formulas")}</button>
         <span id="xrCurrent" aria-live="polite"></span>
       </div>
-      <div id="xrHint" class="small muted">Диапазон: например, B2:F20. Сравниваются значения, текст формул и сохранённые результаты, без пересчёта и оформления. Скрытые строки (*) и столбцы раскрыты.</div>
+      <div id="xrHint" class="small muted">${uiTextExcelReview("Диапазон: например, B2:F20. Сравниваются значения, текст формул и сохранённые результаты, без пересчёта и оформления. Скрытые строки (*) и столбцы раскрыты.", "Example range: B2:F20. Compares values, formula text and cached results without recalculation or formatting. Hidden rows (*) and columns are expanded.")}</div>
     </section>`;
     document.body.append(modal);
     const get=sel=>$(sel,modal);
@@ -419,7 +420,7 @@ const ExcelReview = (() => {
       get("#xrCurrent").textContent="";
       get("#xrSummary").textContent="";
       get("#xrPrev").disabled=get("#xrNext").disabled=get("#xrNumbers").disabled=true;
-      get("#xrNumbers").textContent="Числа вместо формул";
+      get("#xrNumbers").textContent=uiTextExcelReview("Числа вместо формул", "Numbers replacing formulas");
       for (const pane of panes) {
         $(".xr-detail",pane).replaceChildren();
         $(".xr-scroll",pane).tabIndex=-1;
@@ -428,20 +429,20 @@ const ExcelReview = (() => {
     function refresh() {
       clear();
       range.removeAttribute("aria-invalid");
-      if (!books[0] || !books[1]) return clear(books[0] ? "Выберите файл работы справа." : "Выберите файл эталона слева.");
+      if (!books[0] || !books[1]) return clear(books[0] ? uiTextExcelReview("Выберите файл работы справа.", "Select the submission file on the right.") : uiTextExcelReview("Выберите файл эталона слева.", "Select the reference file on the left."));
       const indices=selectors.map(s=>+s.value);
-      if (indices.includes(-1)) return clear(manual.checked ? "Выберите лист в каждой книге." :
-        "Однозначного совпадения по имени нет. Выберите другой лист или отметьте «Выбрать разные листы» и укажите пару вручную.");
+      if (indices.includes(-1)) return clear(manual.checked ? uiTextExcelReview("Выберите лист в каждой книге.", "Choose a sheet in each workbook.") :
+        uiTextExcelReview("Однозначного совпадения по имени нет. Выберите другой лист или отметьте «Выбрать разные листы» и укажите пару вручную.", "No unique match by name. Choose another sheet or enable Choose different sheets and select the pair manually."));
       const [a,b]=books.map((book,i)=>book.sheets[indices[i]]);
       const box=range.value.trim() ? area(range.value) :
         {top:1,left:0,bottom:Math.max(a.rows,b.rows),right:Math.max(a.cols,b.cols)-1};
       if (!box || box.bottom>maxRows || box.right>=maxCols) {
         range.setAttribute("aria-invalid","true");
-        return clear("Укажите ячейку или прямоугольный диапазон от A1 до "+xlRef(maxCols-1,maxRows)+", например B2:D12.");
+        return clear(uiTextExcelReview("Укажите ячейку или прямоугольный диапазон от A1 до ", "Enter a cell or rectangular range from A1 to ")+xlRef(maxCols-1,maxRows)+uiTextExcelReview(", например B2:D12.", ", e.g. B2:D12."));
       }
-      if (a.truncated || b.truncated) notice.textContent="Сравниваем только область просмотра до "+xlRef(maxCols-1,maxRows)+". В книге есть данные за её пределами.";
+      if (a.truncated || b.truncated) notice.textContent=uiTextExcelReview("Сравниваем только область просмотра до ", "Preview comparison stops at ")+xlRef(maxCols-1,maxRows)+uiTextExcelReview(". В книге есть данные за её пределами.", ". The workbook contains data beyond this limit.");
       const diff=differences(a,b,box);
-      get("#xrSummary").textContent="Отличий: "+diff.keys.length;
+      get("#xrSummary").textContent=uiTextExcelReview("Отличий: ", "Differences: ")+diff.keys.length;
       for (const pane of panes) $(".xr-scroll",pane).tabIndex=0;
       stop=mountGrid(panes,books,indices,box,diff,modal);
     }
@@ -454,18 +455,18 @@ const ExcelReview = (() => {
       refresh();
     }
     manual.onchange=()=>align(lastSide);
-    range.oninput=()=>{ range.removeAttribute("aria-invalid"); clear("Нажмите «Сравнить» или Enter, чтобы применить диапазон."); };
+    range.oninput=()=>{ range.removeAttribute("aria-invalid"); clear(uiTextExcelReview("Нажмите «Сравнить» или Enter, чтобы применить диапазон.", "Click Compare or press Enter to apply the range.")); };
     range.onkeydown=e=>{ if(e.key==="Enter") { e.preventDefault(); refresh(); } };
     get("#xrApply").onclick=refresh;
 
     function showFile(i,chosen) {
       const book=books[i], select=selectors[i], label=$(".xr-name",panes[i]);
-      const name=window.BlindReview?.active() ? "Файл выбран" : book?.name || "Книга Excel";
-      label.textContent=book ? name : "Нет файла";
+      const name=window.BlindReview?.active() ? uiTextExcelReview("Файл выбран", "File selected") : book?.name || uiTextExcelReview("Книга Excel", "Excel workbook");
+      label.textContent=book ? name : uiTextExcelReview("Нет файла", "No file");
       label.title=label.textContent;
-      buttons[i].textContent=book ? "Изменить" : "Выбрать файл";
-      select.innerHTML='<option disabled value="-1">Нет пары</option>'+(book?.sheets || []).map((s,k)=>
-        `<option value="${k}">${esc(s.name)}${s.hidden?" (скрыт)":""}</option>`).join("");
+      buttons[i].textContent=book ? uiTextExcelReview("Изменить", "Edit") : uiTextExcelReview("Выбрать файл", "Choose file");
+      select.innerHTML=`<option disabled value="-1">${uiTextExcelReview("Нет пары", "No match")}</option>`+(book?.sheets || []).map((s,k)=>
+        `<option value="${k}">${esc(s.name)}${s.hidden?uiTextExcelReview(" (скрыт)", " (hidden)"):""}</option>`).join("");
       select.disabled=!book;
       select.value=String(book ? chosen : -1);
       select.onchange=()=>align(i);
@@ -477,23 +478,23 @@ const ExcelReview = (() => {
         try {
           buttons.forEach(b=>b.disabled=true);
           const [path]=await pickFiles({multiple:false,title:titles[i]+" · Excel",
-            only:[{name:"Книга Excel",extensions:["xlsx","xlsm","xltx"]}]});
+            only:[{name:uiTextExcelReview("Книга Excel", "Excel workbook"),extensions:["xlsx","xlsm","xltx"]}]});
           if (!path || !modal.isConnected) return;
-          if (!/\.(xlsx|xlsm|xltx)$/i.test(path)) throw Error("Выберите .xlsx, .xlsm или .xltx.");
-          if (path===books[other]?.path) throw Error("Выберите другую книгу: этот файл уже открыт в соседней панели.");
-          buttons[i].textContent="Читаю книгу…";
+          if (!/\.(xlsx|xlsm|xltx)$/i.test(path)) throw Error(uiTextExcelReview("Выберите .xlsx, .xlsm или .xltx.", "Choose an .xlsx, .xlsm or .xltx file."));
+          if (path===books[other]?.path) throw Error(uiTextExcelReview("Выберите другую книгу: этот файл уже открыт в соседней панели.", "Choose another workbook: this file is already open in the other panel."));
+          buttons[i].textContent=uiTextExcelReview("Читаю книгу…", "Reading workbook…");
           buttons[i].setAttribute("aria-busy","true");
           const book=await api("doc_view",{path});
           if (!modal.isConnected) return;
-          if (book.kind!=="xlsx" || !book.sheets?.length) throw Error("В этой книге нет доступных листов.");
+          if (book.kind!=="xlsx" || !book.sheets?.length) throw Error(uiTextExcelReview("В этой книге нет доступных листов.", "No sheets available in this workbook."));
           books[i]=book;
           showFile(i,0);
           align(books[other] && +selectors[other].value>=0 ? other : i);
         } catch(e) {
-          if (modal.isConnected) notice.textContent="Не удалось выбрать книгу. "+(window.BlindReview?.active() ? "Проверьте файл Excel." : String(e));
+          if (modal.isConnected) notice.textContent=uiTextExcelReview("Не удалось выбрать книгу. ", "Could not select the workbook. ")+(window.BlindReview?.active() ? uiTextExcelReview("Проверьте файл Excel.", "Check the Excel file.") : String(e));
         } finally {
           buttons[i].removeAttribute("aria-busy");
-          buttons[i].textContent=books[i] ? "Изменить" : "Выбрать файл";
+          buttons[i].textContent=books[i] ? uiTextExcelReview("Изменить", "Edit") : uiTextExcelReview("Выбрать файл", "Choose file");
           buttons.forEach(b=>b.disabled=false);
         }
       };
@@ -503,3 +504,7 @@ const ExcelReview = (() => {
   }
   return {attach};
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextExcelReview(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

@@ -128,3 +128,31 @@
   #contextBar {column-gap:.4em;}
   #contextBar .btn {padding:.4em .55em;}
 }
+
+#reviewVoiceDialog {margin:auto;background:var(--paper-2);color:var(--ink);border:1px solid var(--line);border-radius:var(--r-l);width:min(640px, calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;overflow-wrap:anywhere;box-sizing:border-box;padding:16px; }
+#reviewVoiceDialog::backdrop {background:color-mix(in srgb,var(--cover) 58%,transparent);}
+#reviewVoiceDialog .form-field {display:grid;gap:6px;margin-block:8px;}
+#reviewVoiceDialog audio, #reviewVoiceDialog textarea {display:block;width:100%;max-width:100%;min-width:0;margin-block:8px; }
+#reviewVoiceDialog audio[hidden] {display:none;}
+#reviewVoiceDialog .review-voice-actions {display:flex;flex-flow:row wrap;gap:6px;margin-block:9px;}
+#reviewVoiceDialog button {white-space:normal;max-width:100%;min-width:0;}
+
+/* Precision uses the exact shared semantic tokens from the main window. */
+:root[data-skin="precision"] #chatApp>header {background:var(--pc-surface-nav);color:var(--ink);border-bottom:1px solid var(--line);}
+:root[data-skin="precision"] #chatApp>header .btn:not(:hover,:focus-visible) {
+  background:var(--paper-2);color:var(--ink);border-color:var(--pc-control-line);
+}
+:root[data-skin="precision"] #chatApp .btn.primary:not(:disabled) {background:var(--pc-primary);color:var(--pc-on-primary);border-color:var(--pc-primary);}
+:root[data-skin="precision"] #chatApp :is(button,input,textarea,select):focus-visible {outline-color:var(--pc-focus);}
+:root[data-skin="precision"] #chatApp :is(input:not(.input,[type="checkbox"]),textarea:not(.input)) {border-color:var(--pc-control-line);}
+:root[data-skin="precision"] #chatApp #messages {background:var(--paper);background-image:none;}
+:root[data-skin="precision"] #chatApp .message.user {background:var(--pc-selection);border-color:var(--line-2);}
+:root[data-skin="precision"] #chatApp #composerPanel {background:var(--paper-2);border-color:var(--line);}
+:root[data-skin="precision"] #chatApp :is(#mentions,#history,#modal) {box-shadow:0 12px 40px -24px #06122a90;}
+:root[data-skin="precision"] #chatApp #history .thread.active>button:first-child {background:var(--pc-selection);color:var(--pc-focus);border-color:var(--pc-focus);}
+:root[data-skin="precision"] #chatApp .chat-empty .page-title {letter-spacing:-.035em;font-weight:700;}
+:root[data-skin="precision"] #chatApp>header {color:var(--pc-nav-ink);}
+:root[data-skin="precision"] #chatApp>header .btn:not(.primary):not(:hover,:focus-visible) {
+  background:var(--pc-nav-selection);color:var(--pc-nav-ink);border-color:var(--pc-nav-muted);
+}
+:root[data-skin="precision"] #chatApp>header :focus-visible {outline-color:var(--pc-nav-focus);}

@@ -14,7 +14,7 @@ const { setTimeout: delay } = require("node:timers/promises");
 
 (async () => {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(),"pv-safety-"));
-  const app = path.resolve("tools/devserver/target/release/devserver") + (process.platform === "win32" ? ".exe" : "");
+  const app = require("./audit_smoke_server")().app;
   const calls = [];
   const server = http.createServer(async (req,res) => {
     if (req.method !== "POST") return res.end('{"data":[]}');

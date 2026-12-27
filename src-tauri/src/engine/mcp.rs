@@ -9,7 +9,7 @@
 //! Транспорты:
 //!  • внутри приложения — `McpClient` обменивается JSON-сообщениями с сервером
 //!    напрямую (in-process), каждое сообщение видно в журнале MCP интерфейса;
-//!  • `ProverkaZadaniy.exe --mcp` — stdio-транспорт (по строке JSON на сообщение).
+//!  • `Evalvium.exe --mcp` — stdio-транспорт (по строке JSON на сообщение).
 
 use super::core::{now_s, Core, Outcome};
 use super::json::{self, Json};
@@ -64,8 +64,9 @@ pub fn tool_defs() -> Vec<(String, String, Json)> {
                             ),
                         ),
                     )
-                    .with("ai_detected", Json::obj().with("type", "boolean").with("description", "Работа выполнена с помощью нейросети"))
-                    .with("ai_confidence", Json::obj().with("type", "number").with("description", "Уверенность 0–1"))
+                    .with("ai_detected", Json::obj().with("type", "boolean").with("description", "Есть наблюдаемые сигналы для ручной сверки, не доказательство авторства"))
+                    .with("ai_confidence", Json::obj().with("type", "number").with("description", "Самооценка сигнала модели 0–1, не вероятность авторства"))
+                    .with("grade_confidence", Json::obj().with("type", vec!["number".to_string(),"null".into()]).with("minimum",0).with("maximum",1).with("description","Необязательная самооценка уверенности в оценке по содержанию; null если неизвестно"))
                     .with("ai_evidence", Json::obj().with("type", "array").with("items", Json::obj().with("type", "string")).with("description", "Конкретные признаки ИИ"))
                     .with("errors", super::evidence::error_schema())
                     .with("summary", p_str("Обоснование оценки для ведомости, 1–3 предложения"))
@@ -152,7 +153,7 @@ impl McpServer {
                         .with("resources", Json::obj().with("listChanged", false))
                         .with("prompts", Json::obj().with("listChanged", false)),
                 )
-                .with("serverInfo", Json::obj().with("name", SERVER_NAME).with("title", "Проверка заданий").with("version", env!("CARGO_PKG_VERSION")))
+                .with("serverInfo", Json::obj().with("name", SERVER_NAME).with("title", "Evalvium").with("version", env!("CARGO_PKG_VERSION")))
                 .with("instructions", "Сервер проверки практических работ. Порядок: list_works → для работы get_student_work, get_assignment, get_answer_key, get_ai_traps, scan_work, check_plagiarism, get_grading_criteria → submit_grade.")),
             "notifications/initialized" | "notifications/cancelled" | "initialized" => return None,
             "ping" => Ok(Json::obj()),
@@ -242,7 +243,7 @@ impl McpServer {
         }
         // короткий ответ: модель пишет вдвое меньше — проверка примерно вдвое быстрее
         if st.get("answer_style").str_or("full") == "short" {
-            s.push_str("\n\nФОРМАТ ОТВЕТА — КРАТКО. В errors — не больше 5 самых важных ошибок, каждая одной короткой фразой с короткой цитатой. summary — 1–2 предложения. В tasks у каждого пункта — статус и не больше одной короткой фразы пояснения. Не пересказывай работу и условие. На оценку краткость не влияет: оценивай так же строго и по тем же критериям.");
+            s.push_str("\n\nФОРМАТ ОТВЕТА — КРАТКО. В errors — не больше 5 самых важных ошибок, каждая одной короткой фразой с точным контекстом цитаты (не одно слово). Если проверяется отсутствие элемента, цитата пустая, укажи место проверки. summary — 1–2 предложения. В tasks у каждого пункта — статус и не больше одной короткой фразы пояснения. Не пересказывай работу и условие. На оценку краткость не влияет: оценивай так же строго и по тем же критериям.");
         }
         s
     }
@@ -331,6 +332,10 @@ impl McpServer {
                     .with("variant_source", scan.variant_source.as_str())
                     .with("images_in_document", w.images)
                     .with("notes", w.notes.clone())
+                    // This is a type flag, not a path and not a claim that code ran.
+                    .with("passive_source_review", std::iter::once(&w.path).chain(w.sources.iter()).any(|p| {
+                        super::source::passive_review_source(&super::core::ext_of(p))
+                    }))
                     .with("files", scan.submitted_files.clone())
                     .with("required_files", scan.required_files.clone())
                     .with("missing_files", scan.missing_files.clone())
@@ -434,6 +439,16 @@ impl McpServer {
                 // assignment instruction separate from this clipping: never silently lose it.
                 if !free && args.get("compact_general").bool_or(false) {
                     t = text::clip(&t, part_chars);
+                }
+                if self.work_scope.is_some() && !wid.is_empty() {
+                    let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some(w)=ws.works.iter().find(|w|w.id==wid) {
+                       let ctx=super::course_assist::context(core,&ws,w)?;
+                       if !ctx.is_empty() {
+                          if args.get("instruction_budget").as_f64().is_some_and(|n| ctx.chars().count()+local.chars().count()>n as usize) {return Err("Course excerpts exceed model context; use a larger model context".into());}
+                          t.push_str("\n\n");t.push_str(&ctx);
+                       }
+                    }
                 }
                 let local = local.trim();
                 if !local.is_empty() {
@@ -652,7 +667,7 @@ impl McpClient {
             Json::obj()
                 .with("protocolVersion", PROTOCOL_VERSION)
                 .with("capabilities", Json::obj())
-                .with("clientInfo", Json::obj().with("name", "proverka-grader").with("version", env!("CARGO_PKG_VERSION"))),
+                .with("clientInfo", Json::obj().with("name", "evalvium-grader").with("version", env!("CARGO_PKG_VERSION"))),
         )?;
         let note = Json::obj().with("jsonrpc", "2.0").with("method", "notifications/initialized").to_string();
         self.trace("→", &note);

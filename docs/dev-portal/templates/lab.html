@@ -18,7 +18,7 @@
       <p class="pass-key">Проход 1 / Основная модель</p><h3>Сначала вся очередь</h3>
       <p>На снимке видно «8 из 8» и список файлов. Это экран очереди. Счётчик сам по себе не говорит, сколько моделей проверило каждую работу.</p>
       <p>В пакетном режиме ядро сначала выбирает модель, а затем перебирает подходящие работы. Оно не переключает модель после каждого файла.</p>
-      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Proverka-Zadaniy/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L944-L986"><code>run_batch</code>: порядок циклов <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
+      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Evalvium/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L944-L986"><code>run_batch</code>: порядок циклов <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
     </div>
   </article>
   <article id="pass-second" class="pass-panel pass-second" data-pass-panel>
@@ -33,8 +33,8 @@
         <div class="batch-line"><span>Основная модель</span><ol aria-label="Первый проход"><li data-call="1"><small>01</small>Работа 1</li><li data-call="2"><small>02</small>Работа 2</li></ol></div>
         <div class="batch-line"><span>Дополнительная</span><ol start="3" aria-label="Второй проход"><li data-call="3"><small>03</small>Работа 1</li><li data-call="4"><small>04</small>Работа 2</li></ol></div>
       </div><div class="batch-transport"><button type="button" class="batch-play" hidden>Показать порядок</button><span class="batch-status" aria-live="polite">Порядок вызовов в тесте ядра.</span></div></figure>
-      <details class="pass-recovery"><summary>Что будет при обрыве связи?</summary><p>Первый разбор хранится в <code>checkpoint.batch</code>. После восстановления того же прогона ядро повторяет незавершённый проход, а не вызывает первую модель заново. <a href="https://github.com/ASpezio/Proverka-Zadaniy/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L2747-L2774">Тест восстановления <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></p></details>
-      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Proverka-Zadaniy/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L2717-L2746">Тест порядка и независимости <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
+      <details class="pass-recovery"><summary>Что будет при обрыве связи?</summary><p>Первый разбор хранится в <code>checkpoint.batch</code>. После восстановления того же прогона ядро повторяет незавершённый проход, а не вызывает первую модель заново. <a href="https://github.com/ASpezio/Evalvium/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L2747-L2774">Тест восстановления <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></p></details>
+      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Evalvium/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grader.rs#L2717-L2746">Тест порядка и независимости <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
     </div>
   </article>
   <article id="pass-review" class="pass-panel pass-review" data-pass-panel>
@@ -46,20 +46,20 @@
       <p class="pass-key">После проходов / Преподаватель</p><h3>Готово не значит «зачтено»</h3>
       <p>Если мнения разошлись, расчёт для работы может завершиться, но оценка в журнал ещё не попадёт. Преподаватель открывает разбор и решает, какую оценку принять.</p>
       <p>На этом снимке показан другой повод для ручной проверки: программа не нашла в работе цитату из замечания. Это карточка разбора, не пример расхождения двух моделей.</p>
-      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Proverka-Zadaniy/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grading_gate.rs#L168-L250">Причины ручного разбора <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
+      <div class="pass-proof"><span>В исходном коде</span><a href="https://github.com/ASpezio/Evalvium/blob/de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db/src-tauri/src/engine/grading_gate.rs#L168-L250">Причины ручного разбора <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></div>
     </div>
   </article>
   <section class="pass-film" id="pass-film" aria-labelledby="pass-film-title">
     <header class="pass-film-heading">
-      <div><p class="pass-key">Запись интерфейса · Нейросеть и MCP</p><h3 id="pass-film-title">Как оставить второй модели только спорные работы</h3></div>
-      <p>Одна непрерывная запись настройки на пустом тестовом профиле. Обратите внимание: добавление строки не запускает модель и не присваивает оценку.</p>
+      <div><p class="pass-key">Актуальный кадр и архив · Нейросеть и MCP</p><h3 id="pass-film-title">Как оставить второй модели только спорные работы</h3></div>
+      <p>Актуальный снимок показывает режим «только спорные». Архивная запись настройки доступна отдельно; добавление строки не запускает модель и не присваивает оценку.</p>
     </header>
     <div class="pass-film-grid">
       <figure class="pass-film-frame">
-        <video id="pass-player" controls muted playsinline preload="none" width="1098" height="540" poster="assets/media/two-pass-setup-poster.webp" src="assets/media/two-pass-setup.webm" aria-label="Запись настройки повторной проверки; 17 секунд, без звука" aria-describedby="pass-recording-note">Ваш браузер не воспроизводит WebM. Откройте GIF или прочитайте шаги рядом.</video>
-        <figcaption id="pass-recording-note"><span>17 секунд · без звука. Модели не запускались.</span><span><a href="assets/media/two-pass-setup-poster.webp" target="_blank" rel="noopener">Итоговый кадр <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a><a href="assets/media/two-pass-setup.gif" target="_blank" rel="noopener">Открыть GIF <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></span></figcaption>
+        <a class="current-recording-still" href="assets/media/two-pass-setup-poster.webp" data-shot-name="Актуальный учебный кадр · повторная проверка"><img src="assets/media/two-pass-setup-poster.webp" alt="Актуальный учебный кадр · повторная проверка" loading="lazy" decoding="async"></a><details class="archive-video"><summary>Архив: видео прежнего интерфейса</summary><p class="archive-note">Запись интерфейса до редизайна сохранена для истории. Это не актуальная демонстрация. Воспроизведение запускается вручную.</p><video id="pass-player" controls muted playsinline preload="none" width="1098" height="540" poster="assets/media/two-pass-setup-poster.webp" src="assets/media/two-pass-setup.webm" aria-label="Запись настройки повторной проверки; 17 секунд, без звука" aria-describedby="pass-recording-note">Ваш браузер не воспроизводит WebM. Откройте GIF или прочитайте шаги рядом.</video></details>
+        <figcaption id="pass-recording-note"><span>Архив: запись прежнего интерфейса, 17 секунд. Модели не запускались.</span><span><a href="assets/media/two-pass-setup-poster.webp" target="_blank" rel="noopener">Актуальный кадр <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a><a href="assets/media/two-pass-setup.gif" target="_blank" rel="noopener">Открыть GIF <svg class="pass-link-arrow" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 12l8-8M5 4h7v7"/></svg></a></span></figcaption>
       </figure>
-      <div class="pass-film-sheet"><h4>По шагам</h4>
+      <div class="pass-film-sheet"><h4>Эпизоды архивной записи</h4>
         <ol class="pass-film-cues" aria-label="Фрагменты экранной записи">
           <li><a href="#pass-player" data-pass-time="0"><time datetime="PT0S">0:00</time><span><b>Включить перепроверку</b><small>Переключатель активирует режим. Основная модель остаётся в первой строке.</small></span></a></li>
           <li><a href="#pass-player" data-pass-time="4"><time datetime="PT4S">0:04</time><span><b>Добавить строку № 2</b><small>«Добавить модель» открывает выбор модели и её контекста. В записи имя оставлено пустым.</small></span></a></li>

@@ -20,10 +20,9 @@ const inventory = dir => fs.readdirSync(dir,{recursive:true})
 const size = dir => inventory(dir).reduce((n,name)=>n+fs.statSync(path.join(dir,name)).size,0);
 
 const checking = {
-  files:["chat-preview-host.js","modules/checking/ppt-geometry.mjs","modules/checking/ppt-presets.mjs","modules/checking/document-workspace.mjs","modules/checking/office-renderer.mjs","modules/checking/office-charts.mjs","modules/checking/word-edits.mjs","modules/checking/workbook-grid.mjs","modules/checking/picture-gallery.mjs","chat.html","chat.js","chat.css","chat-appearance.js","chat-markdown.js","chat-sounds.js","chat-dictation.js","blind-review.js","review-filters.js","free-rubric.js","review-modes.css","sound-studio.js",
+  files:["chat-preview-host.js","modules/checking/ppt-geometry.mjs","modules/checking/ppt-presets.mjs","modules/checking/document-workspace.mjs","modules/checking/office-renderer.mjs","modules/checking/office-charts.mjs","modules/checking/word-edits.mjs","modules/checking/workbook-grid.mjs","modules/checking/picture-gallery.mjs","chat.html","chat.js","chat.css","chat-appearance.js","chat-markdown.js","chat-sounds.js","chat-dictation.js","blind-review.js","review-filters.js","review-ux.js","review-ux.css","review-voice.js","free-rubric.js","review-modes.css","sound-studio.js",
     "evidence-workspace.js","evidence-workspace.css","excel-review.js","excel-review.css",
-    "access-preview.js","access-preview.css","drawio-preview.js","drawio-preview.css","legacy-office.js","legacy-office.css","check-safety.js","check-safety.css",
-    "vendor/pdf-lib.min.js","vendor/pdf-lib.LICENSE.md"],
+    "access-preview.js","access-preview.css","drawio-preview.js","drawio-preview.css","legacy-office.js","legacy-office.css","check-safety.js","course-assist.js","check-safety.css","lms-import.js"],
   views:["tasks","works","model","check","report","mcplog"],
   source:["function openWork(","function openDocView(","function renderQueue(","function renderRunBtn(",
     'api("test_provider"', 'api("moodle_import"', 'api("intake_plan"', 'api("feedback_packet"',
@@ -31,7 +30,7 @@ const checking = {
   css:[".prov-model {", ".q-item {", ".dv-veil .dv-modal {"]
 };
 const journal = {
-  files:["modules/journal/charts.mjs","journal-preview.js","attestation.js","attestation.css"],
+  files:["modules/journal/charts.mjs","journal-preview.js","journal-workbench.js","journal-versions.js","attestation.js","attestation.css"],
   views:["journal"],
   source:["function renderJournal(","function openJournalStats(","function openPracticeChart(","function exportJournal(",
     'api("journal_preview"', 'api("journal_export"', 'id="jAttestation"', 'id="jImp"', 'part("journal",'],
@@ -75,7 +74,7 @@ function inspect(edition,present,absent) {
   assert.doesNotMatch(html+script+css,/@edition|@end|@fixed|set_app_mode|id="sMode"|id="toJournal"|id="jAdd"|function transferGrades\(|finish_checkpoint|moodle_ws_grades|moodle_ws_push/);
   assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(m=>m[1]),present.views);
   assert.deepEqual([...script.matchAll(/VIEWS\.(\w+)\s*=\s*(?![=>])/g)].map(m=>m[1]).sort(),[...present.views].sort());
-  for(const file of [...present.files,"modules/passive-markdown.mjs","app.js","app-modes.js","batch.js","vendor/pdf.min.js","vendor/pdf.worker.min.js"])
+  for(const file of [...present.files,"modules/passive-markdown.mjs","app.js","app-modes.js","batch.js","vendor/pdf.min.js","vendor/pdf.worker.min.js","vendor/pdf-lib.min.js","vendor/pdf-lib.LICENSE.md","teacher-exports.js","teacher-exports.css"])
     assert.ok(names.includes(file),edition+": нет "+file);
   for(const file of absent.files) assert.ok(!names.includes(file),edition+": лишний "+file);
   for(const [,name] of html.matchAll(/(?:src|href)="([^"]+)"/g))

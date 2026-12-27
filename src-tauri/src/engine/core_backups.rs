@@ -27,6 +27,40 @@ impl Core {
 
     const SAVED_FILES: [&'static str; 3] = ["session.json", "journal.json", "settings.json"];
 
+    fn snapshot_course_assist(&self, dest: &Path, record_absent: bool) -> Result<(), String> {
+        if self
+            .data_dir
+            .join("course-assist.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            copy_component(&self.data_dir, dest, "course-assist.json")
+                .map_err(|e| e.to_string())?;
+        } else if record_absent {
+            std::fs::write(dest.join("course-assist-absent-v1"), b"").map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+    fn restore_course_assist(&self, source: &Path) -> Result<(), String> {
+        if cfg!(feature = "journal-only") {
+            return Ok(());
+        }
+        if source
+            .join("course-assist.json")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            self.restore_component(source, "course-assist.json")
+        } else if source.join("course-assist-absent-v1").is_file() {
+            match std::fs::remove_file(self.data_dir.join("course-assist.json")) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            }
+        } else {
+            Ok(())
+        } // Older snapshots did not record this optional component.
+    }
     fn backup_day(name: &str) -> bool {
         let iso = name.len() == 10
             && name.bytes().enumerate().all(|(i, b)| {
@@ -54,6 +88,19 @@ impl Core {
             _ => 0,
         };
         year != 0 && (1..=last).contains(&day)
+    }
+
+    // Exact automatically-generated names only, allowing retention to span
+    // the rename. Sort by date rather than brand or extension.
+    fn backup_archive_day(name: &str) -> Option<&str> {
+        let day = name
+            .strip_prefix("Evalvium ")
+            .and_then(|n| n.strip_suffix(".evalvium"))
+            .or_else(|| {
+                name.strip_prefix("Проверка заданий ")
+                    .and_then(|n| n.strip_suffix(".proverka"))
+            })?;
+        Self::backup_day(day).then_some(day)
     }
 
     fn backup_days(root: &Path) -> Vec<PathBuf> {
@@ -156,6 +203,7 @@ impl Core {
                 copy_component(&self.data_dir, &staging, name)
                     .map_err(|e| format!("Не удалось скопировать {name}: {e}"))?;
             }
+            self.snapshot_course_assist(&staging, false)?;
             crate::engine::vault::write_sealed_atomic(&staging.join("complete"), b"1")
                 .map_err(err)?;
             Self::backup_counts(&staging)?;
@@ -222,7 +270,7 @@ impl Core {
     }
 
     /// Копия в свою папку (Яндекс.Диск, флешка): раз в день — файл экспорта
-    /// «Проверка заданий ГГГГ-ММ-ДД.proverka» (настройки без ключей, работы, журнал, кэш).
+    /// «Evalvium ГГГГ-ММ-ДД.evalvium» (настройки без ключей, работы, журнал, кэш).
     /// Восстанавливается обычным «Импортом». Хранятся последние `keep` файлов.
     pub fn backup_external(&self, force: bool) -> Result<Option<String>, String> {
         self.ensure_backup_scope()?;
@@ -236,7 +284,7 @@ impl Core {
             return Err(format!("Папка для копий недоступна: {}", dir.display()));
         }
         let day = ymd(now_s() as i64 + crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60);
-        let dest = dir.join(format!("Проверка заданий {}.proverka", day));
+        let dest = dir.join(format!("Evalvium {}.evalvium", day));
         if dest.exists() && !force {
             return Ok(None);
         }
@@ -265,16 +313,24 @@ impl Core {
                     .filter(|e| {
                         e.file_name()
                             .to_str()
-                            .and_then(|n| n.strip_prefix("Проверка заданий "))
-                            .and_then(|n| n.strip_suffix(".proverka"))
-                            .is_some_and(Self::backup_day)
+                            .and_then(Self::backup_archive_day)
+                            .is_some()
                     })
                     .map(|e| e.path())
                     .filter(|p| p != &dest)
                     .collect()
             })
             .unwrap_or_default();
-        old.sort();
+        old.sort_by(|a, b| {
+            let an = a.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let bn = b.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            Self::backup_archive_day(an)
+                .cmp(&Self::backup_archive_day(bn))
+                .then_with(|| {
+                    an.starts_with("Evalvium ")
+                        .cmp(&bn.starts_with("Evalvium "))
+                })
+        });
         for path in old.iter().take(old.len().saturating_sub(keep - 1)) {
             let _ = std::fs::remove_file(path);
         }
@@ -320,8 +376,7 @@ impl Core {
                 .unwrap_or(Json::Null);
             settings::open_disk_settings(disk)
         });
-        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) =
-            settings::merge(&settings::defaults(), &saved);
+        *self.settings.lock().unwrap_or_else(|e| e.into_inner()) = settings::merge_profile(&saved);
         *self.journal.lock().unwrap_or_else(|e| e.into_inner()) = Journal::load(&self.data_dir);
         *self.ws.lock().unwrap_or_else(|e| e.into_inner()) = Workspace::default();
         self.load_session();
@@ -427,6 +482,7 @@ impl Core {
         for f in ["session.json", "settings.json", "journal.json"] {
             self.restore_component(&dir, f)?;
         }
+        self.restore_course_assist(&dir)?;
         self.reload_from_disk();
         self.journal
             .lock()
@@ -569,6 +625,9 @@ impl Core {
                         .map_err(|e| format!("Не удалось сделать копию {name} для отмены: {e}"))?;
                 }
             }
+            if !journal_only {
+                self.snapshot_course_assist(&stage, true)?;
+            }
             if journal_only {
                 let token = format!(
                     "{}:{}",
@@ -598,6 +657,10 @@ impl Core {
         })();
         if result.is_err() {
             let _ = std::fs::remove_dir_all(&stage);
+        }
+        #[cfg(not(feature = "checking-only"))]
+        if result.is_ok() {
+            crate::engine::journal_workbench::clear_redo(self);
         }
         result
     }
@@ -632,9 +695,16 @@ impl Core {
             let current =
                 crate::engine::operations::digest(j.checked_document()?.to_string().as_bytes());
             if current != expected {
-                return Err("После этой операции журнал изменился. Отмена могла бы затереть новые оценки или посещаемость.".into());
+                return Err("Журнал изменён другим окном или последующей операцией. Отмена могла бы затереть новые оценки или посещаемость.".into());
             }
             let path = self.data_dir.join("journal.json");
+            #[cfg(not(feature = "checking-only"))]
+            crate::engine::journal_workbench::redo_record(
+                self,
+                &j.checked_document()?,
+                &doc,
+                &what,
+            )?;
             journal_store::save_typed(&path, &doc, j.storage_revision, j.legacy_digest)?;
             *j = Journal::load(&self.data_dir);
             j.ensure_readable()?;
@@ -643,9 +713,12 @@ impl Core {
         }
         #[cfg(not(feature = "journal-only"))]
         crate::engine::chat::store::check_undo(self)?;
+        #[cfg(not(feature = "journal-only"))]
+        crate::engine::review_drafts::check_import_undo(self, &dir)?;
         for f in ["journal.json", "session.json", "settings.json"] {
             self.restore_component(&dir, f)?;
         }
+        self.restore_course_assist(&dir)?;
         self.reload_from_disk();
         self.journal
             .lock()
@@ -656,6 +729,8 @@ impl Core {
         }
         #[cfg(not(feature = "journal-only"))]
         crate::engine::chat::store::restore_undo(self)?;
+        #[cfg(not(feature = "journal-only"))]
+        crate::engine::review_drafts::restore_import_undo(self, &dir)?;
         let _ = std::fs::remove_dir_all(&dir);
         Ok(what)
     }
@@ -695,7 +770,9 @@ mod backup_rotation_tests {
             .join("Проверка заданий 000-архив семестра.proverka");
         let bad_date = outside.path().join("Проверка заданий 2000-02-31.proverka");
         let old = outside.path().join("Проверка заданий 2000-02-29.proverka");
-        for entry in [&manual, &bad_date, &old] {
+        let current_named = outside.path().join("Evalvium архив семестра.evalvium");
+        let current_older = outside.path().join("Evalvium 2001-01-01.evalvium");
+        for entry in [&manual, &bad_date, &old, &current_named, &current_older] {
             fs::write(entry, b"example").unwrap();
         }
         #[cfg(unix)]
@@ -708,6 +785,13 @@ mod backup_rotation_tests {
         assert!(result.get("external_error").is_null(), "{result:?}");
         assert!(Path::new(result.get("external").as_str().unwrap()).is_file());
         assert!(!old.exists());
+        assert!(!current_older.exists());
+        assert_eq!(fs::read(current_named).unwrap(), b"example");
+        assert!(Path::new(result.get("external").as_str().unwrap())
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("Evalvium "));
         assert_eq!(fs::read(manual).unwrap(), b"example");
         assert_eq!(fs::read(bad_date).unwrap(), b"example");
         #[cfg(unix)]
@@ -745,7 +829,7 @@ mod backup_rotation_tests {
             .unwrap()
             .to_str()
             .unwrap()
-            .strip_prefix("Проверка заданий ")
+            .strip_prefix("Evalvium ")
             .unwrap();
         Core::backup_counts(&root.join(day)).unwrap();
         assert_eq!(Core::backup_days(&root).len(), 10);

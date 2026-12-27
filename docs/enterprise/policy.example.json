@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "allow_portable": true,
+  "allow_updates": false,
+  "allow_enable_autostart": false,
+  "allow_subject_execution": false,
+  "allow_diagnostics": false,
+  "audit": {"enabled": true, "max_bytes": 262144, "files": 4, "allow_clear": false}
+}

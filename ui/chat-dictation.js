@@ -40,10 +40,10 @@ window.ChatDictation = (() => {
       rec.ondataavailable = ({data}) => {
         if (discarded || !data.size) return;
         bytes += data.size;
-        if (bytes > maxBytes) { stop(true); callbacks.error("Суммарный размер записи превысил 10 МиБ."); }
+        if (bytes > maxBytes) { stop(true); callbacks.error(uiTextChatDictation("Суммарный размер записи превысил 10 МиБ.", "Recording exceeded the 10 MiB limit.")); }
         else parts.push(data);
       };
-      rec.onerror = () => { if (!discarded) { stop(true); callbacks.error("Ошибка записи звука."); } };
+      rec.onerror = () => { if (!discarded) { stop(true); callbacks.error(uiTextChatDictation("Ошибка записи звука.", "Audio recording failed.")); } };
       rec.onstop = () => {
         clearInterval(timer);
         if (discarded) return;
@@ -134,3 +134,7 @@ window.ChatDictation = (() => {
   }
   return {capture,editor,maxMs};
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextChatDictation(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

@@ -1,4 +1,4 @@
-export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, settings, toast }) {
+export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, openPhotoAnnotation, settings, toast }) {
   // Фото, сканы PDF и изображения из документов. В src попадают только данные
   // из ядра, пути остаются для явно запрошенного открытия внешней программой.
   const photoPath = path => /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(path);
@@ -14,7 +14,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     try { await image.decode(); }
     catch (_) {
       if (preview && w.id) return loadPicture(w, page);
-      throw new Error("Не удалось прочитать изображение");
+      throw new Error(uiText("Не удалось прочитать изображение", "Could not read the image"));
     }
     return { image, path: data.path || page.src, transcript: data.transcript || "" };
   }
@@ -54,7 +54,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
           image.src = canvas.toDataURL("image/png");
           button.replaceChildren(image);
         } catch (e) {
-          button.innerHTML = `<small class="thumb-error">${ICON.file}Нет превью</small>`;
+          button.innerHTML = `<small class="thumb-error">${ICON.file}${uiText("Нет превью", "No preview")}</small>`;
           button.title = `${page.name} · ${e}`;
         }
         const number = document.createElement("span");
@@ -73,7 +73,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     thumbObserver = observer;
     buttons.forEach((button, index) => {
       button.onclick = () => openPictures(w, index);
-      button.setAttribute("aria-label", `Открыть изображение ${index + 1} · ${w.page_list[index].name}`);
+      button.setAttribute("aria-label", `${uiText("Открыть изображение", "Open image")} ${index + 1} · ${w.page_list[index].name}`);
       observer.observe(button);
     });
   }
@@ -82,42 +82,43 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     const pages = w.page_list;
     if (!pages?.length || $(".iv-veil.on")) return;
     const previous = document.activeElement;
-    const modes = [["photo", "Только фото"], ["split", "Фото + текст рядом"], ["text", "Только текст"]];
+    const modes = [["photo", uiText("Только фото", "Photo only")], ["split", uiText("Фото + текст рядом", "Photo and text side by side")], ["text", uiText("Только текст", "Text only")]];
     const veil = document.createElement("div");
     veil.className = "modal-veil dv-veil iv-veil";
     veil.innerHTML = `<div class="modal dv-modal iv-modal" role="dialog" aria-modal="true" aria-labelledby="ivTitle" tabindex="-1">
     <div class="dv-head">
       <div class="dv-title"><h2 id="ivTitle">${esc(w.name)}</h2><div class="small muted" id="ivPage" aria-live="polite"></div></div>
-      <div class="seg" role="group" aria-label="Режим просмотра" title="Пробел — сменить режим">
+      <div class="seg" role="group" aria-label="${uiText("Режим просмотра", "View mode")}" title="${uiText("Пробел — сменить режим", "Space to change view")}">
         ${modes.map(([id,label]) => `<button data-iv-mode="${id}" aria-keyshortcuts="Space">${label}</button>`).join("")}
       </div>
-      <button class="btn ghost sm" id="ivExternal" disabled>Открыть во внешней программе</button>
-      <button class="btn ghost sm" id="ivClose" aria-label="Закрыть" title="Закрыть (Esc)">${ICON.x}</button>
+      <button class="btn ghost sm" id="ivExternal" disabled>${uiText("Открыть во внешней программе", "Open in external app")}</button>
+      <button class="btn ghost sm" id="ivClose" aria-label="${uiText("Закрыть", "Close")}" title="${uiText("Закрыть (Esc)", "Close (Esc)")}">${ICON.x}</button>
     </div>
     <div class="iv-area" data-mode="photo">
       <div class="iv-photo">
         <div class="iv-tools">
           <div class="dv-zoom">
-            <button class="btn ghost sm" id="ivPrev" title="Назад (←)" aria-label="Назад">←</button>
+            <button class="btn ghost sm" id="ivPrev" title="${uiText("Назад (←)", "Back (←)")}" aria-label="${uiText("Назад", "Back")}">←</button>
             <span class="small" id="ivCount"></span>
-            <button class="btn ghost sm" id="ivNext" title="Вперёд (→)" aria-label="Вперёд">→</button>
+            <button class="btn ghost sm" id="ivNext" title="${uiText("Вперёд (→)", "Next (→)")}" aria-label="${uiText("Вперёд", "Next")}">→</button>
           </div>
           <div class="dv-zoom">
-            <button class="btn ghost sm" id="ivLess" aria-label="Уменьшить">−</button>
+            <button class="btn ghost sm" id="ivLess" aria-label="${uiText("Уменьшить", "Zoom out")}">−</button>
             <span class="small" id="ivScale">—</span>
-            <button class="btn ghost sm" id="ivMore" aria-label="Увеличить">+</button>
+            <button class="btn ghost sm" id="ivMore" aria-label="${uiText("Увеличить", "Zoom in")}">+</button>
           </div>
           <button class="btn ghost sm" id="ivActual">100%</button>
-          <button class="btn ghost sm" id="ivFit" title="По размеру окна">Вписать</button>
-          <button class="btn ghost sm" id="ivTurn" title="Повернуть на 90°" aria-label="Повернуть на 90°">↻ 90°</button>
+          <button class="btn ghost sm" id="ivFit" title="${uiText("По размеру окна", "Fit to window")}">${uiText("Вписать", "Fit")}</button>
+          <button class="btn ghost sm" id="ivTurn" title="${uiText("Повернуть на 90°", "Rotate 90°")}" aria-label="${uiText("Повернуть на 90°", "Rotate 90°")}">↻ 90°</button>
+          <button class="btn sm" id="ivAnnotate" disabled title="${uiText("Пометки преподавателя, отдельный PNG без изменений оригинала", "Teacher markup, separate PNG without changing the original")}">✎ ${uiText("Разметить", "Annotate")}</button>
         </div>
-        <div class="iv-stage" tabindex="0" aria-label="Изображение. Колесо — масштаб, перетаскивание — перемещение">
+        <div class="iv-stage" tabindex="0" aria-label="${uiText("Изображение. Колесо — масштаб, перетаскивание — перемещение", "Image. Scroll to zoom, drag to pan")}">
           <div class="iv-frame"></div>
         </div>
       </div>
       <section class="iv-text" tabindex="0"><h3></h3><div class="iv-copy"></div></section>
     </div>
-    <div class="iv-hint small muted">← → &nbsp; листать &nbsp; · &nbsp; Пробел &nbsp; сменить режим &nbsp; · &nbsp; Колесо &nbsp; масштаб &nbsp; · &nbsp; Esc &nbsp; закрыть</div>
+    <div class="iv-hint small muted">${uiText("← → &nbsp; листать &nbsp; · &nbsp; Пробел &nbsp; сменить режим &nbsp; · &nbsp; Колесо &nbsp; масштаб &nbsp; · &nbsp; Esc &nbsp; закрыть", "← → &nbsp; browse &nbsp; · &nbsp; Space &nbsp; change view &nbsp; · &nbsp; Scroll &nbsp; zoom &nbsp; · &nbsp; Esc &nbsp; close")}</div>
   </div>`;
     document.body.appendChild(veil);
     const get = selector => $(selector, veil);
@@ -156,9 +157,9 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     }
     function showText() {
       const current = mode === "split" && trimText(transcript);
-      get(".iv-text h3").textContent = current ? `Текст изображения ${index + 1}` : "Текст работы";
+      get(".iv-text h3").textContent = current ? `${uiText("Текст изображения", "Image text")} ${index + 1}` : uiText("Текст работы", "Submission text");
       const content = current || trimText(w.text);
-      get(".iv-copy").textContent = content || "Текст пока не распознан. После проверки моделью с поддержкой изображений он появится здесь.";
+      get(".iv-copy").textContent = content || uiText("Текст пока не распознан. После проверки моделью с поддержкой изображений он появится здесь.", "No text recognized yet. It will appear here after grading with a vision model.");
       text.scrollTop = 0;
     }
     function setMode(next) {
@@ -176,12 +177,13 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
       index = next;
       const page = pages[index];
       image = null; rotation = 0; scale = 1; fit = true; transcript = "";
-      get("#ivPage").textContent = page.name === w.name ? `Изображение ${index + 1} из ${pages.length}` : page.name;
+      get("#ivPage").textContent = page.name === w.name ? `${uiText("Изображение", "Image")} ${index + 1} ${uiText("из", "of")} ${pages.length}` : page.name;
       get("#ivCount").textContent = `${index + 1} / ${pages.length}`;
       get("#ivPrev").disabled = index === 0;
       get("#ivNext").disabled = index === pages.length - 1;
       get("#ivExternal").disabled = true;
       get("#ivExternal").onclick = null;
+      get("#ivAnnotate").disabled = true;
       get("#ivScale").textContent = "—";
       frame.style.cssText = "";
       frame.innerHTML = '<div class="spinner"></div>';
@@ -192,13 +194,14 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
         image = data.image;
         transcript = data.transcript;
         frame.replaceChildren(image);
+        get("#ivAnnotate").disabled = false;
         get("#ivExternal").disabled = false;
         get("#ivExternal").onclick = () => api("open_path", { path: data.path }).catch(e => toast(String(e), "err"));
         if (mode === "split") showText();
         layout();
       } catch (e) {
         if (serial !== ticket) return;
-        frame.innerHTML = `<div class="iv-error">${ICON.file}<b>Изображение недоступно</b><span>${esc(String(e))}</span></div>`;
+        frame.innerHTML = `<div class="iv-error">${ICON.file}<b>${uiText("Изображение недоступно", "Image unavailable")}</b><span>${esc(String(e))}</span></div>`;
       }
     }
     const resize = new ResizeObserver(() => layout());
@@ -211,6 +214,9 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
       if (previous?.isConnected) previous.focus({preventScroll: true});
     }
     function key(e) {
+      // Annotation opens above this gallery and uses the shared modal focus manager.
+      // Never let an underlying window consume its keyboard commands.
+      if (document.querySelector('.pa-veil:not([inert])')) return;
       if (e.key === "Tab") {
         const focus = $$("button:not(:disabled),[tabindex='0']", modal).filter(b => b.getClientRects().length);
         const n = focus.indexOf(document.activeElement);
@@ -243,6 +249,10 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     get("#ivActual").onclick = () => zoom(1);
     get("#ivFit").onclick = () => { fit = true; layout(); };
     get("#ivTurn").onclick = () => { rotation = (rotation + 90) % 360; layout(); };
+    get("#ivAnnotate").onclick = () => {
+      if (!image) return;
+      openPhotoAnnotation({image, pageNumber:index+1, rotation});
+    };
     stage.addEventListener("wheel", e => {
       e.preventDefault();
       const rect = stage.getBoundingClientRect();
@@ -267,3 +277,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
 
   return { photoPath, stopThumbnails, workThumbnails, openPictures };
 }
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiText(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

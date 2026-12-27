@@ -29,6 +29,72 @@ pub(super) fn set_tag(core: &Core, p: &Json) -> Result<Json, String> {
     Ok(Json::obj().with("review_tags", ws.works[i].review_tags.clone()))
 }
 
+// Local wall-clock values, deliberately without a timezone or implicit UTC
+// conversion. Validate them before storing or restoring a filter.
+fn valid_local_minute(s: &str) -> bool {
+    if s.is_empty() { return true; }
+    let b = s.as_bytes();
+    if b.len() != 16 || b[4] != b'-' || b[7] != b'-' || b[10] != b'T'
+        || b[13] != b':' || b.iter().enumerate().any(|(i, c)| ![4, 7, 10, 13].contains(&i) && !c.is_ascii_digit()) {
+        return false;
+    }
+    let n = |a: usize, z: usize| s[a..z].parse::<u32>().unwrap_or(0);
+    let year = n(0, 4);
+    let month = n(5, 7);
+    let day = n(8, 10);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if year.is_multiple_of(400) || year.is_multiple_of(4) && !year.is_multiple_of(100) => 29,
+        2 => 28,
+        _ => 0,
+    };
+    year > 0 && day > 0 && day <= days && n(11, 13) < 24 && n(14, 16) < 60
+}
+
+fn valid_queue_grade(s: &str) -> bool {
+    if matches!(s, "all" | "none") { return true; }
+    // Manual grades support hundredths; never interpret an arbitrary string
+    // as a grade (or broaden an invalid condition to "any").
+    if s.len() > 4 || !s.bytes().all(|c| c.is_ascii_digit() || c == b'.') {
+        return false;
+    }
+    s.parse::<f64>().is_ok_and(|n| (2.0..=5.0).contains(&n) && (n * 100.0 - (n * 100.0).round()).abs() < 1e-8)
+}
+
+fn queue_preset(raw: &Json) -> Result<Json, String> {
+    if !matches!(raw, Json::Obj(_)) {
+        return Err("Проверьте расширенные условия фильтра".into());
+    }
+    let err = "Проверьте расширенные условия фильтра";
+    let field = |key: &str, fallback: &str| -> Result<String, String> {
+        if raw.as_obj().iter().any(|(k, _)| k == key) {
+            raw.get(key).as_str().map(str::to_owned).ok_or_else(|| err.into())
+        } else {
+            Ok(fallback.to_owned())
+        }
+    };
+    let date = field("date", "all")?;
+    let from = field("from", "")?;
+    let to = field("to", "")?;
+    let search = field("search", "all")?;
+    let grade = field("grade", "all")?;
+    let sort = field("sort", "default")?;
+    if !matches!(date.as_str(), "all" | "today" | "last7" | "none" | "range")
+        || !valid_local_minute(&from) || !valid_local_minute(&to)
+        || date == "range" && !from.is_empty() && !to.is_empty() && from > to
+        || !matches!(search.as_str(), "all" | "student" | "file")
+        || !valid_queue_grade(&grade)
+        || !matches!(sort.as_str(), "default" | "newest" | "oldest" | "student-asc" | "student-desc" | "grade-asc" | "grade-desc")
+    {
+        return Err(err.into());
+    }
+    Ok(Json::obj().with("date", &date)
+        .with("from", if date == "range" { from } else { String::new() })
+        .with("to", if date == "range" { to } else { String::new() })
+        .with("search", search).with("grade", grade).with("sort", sort))
+}
+
 // Сохраняем только критерии. Ни перечня работ, ни результатов, ни произвольных
 // полей из импортированной сессии в фильтрах нет.
 fn preset(raw: &Json) -> Result<Json, String> {
@@ -39,10 +105,11 @@ fn preset(raw: &Json) -> Result<Json, String> {
     let view = raw.get("view").str_or("");
     let status = raw.get("status").str_or("all");
     let issue = raw.get("issue").str_or("");
+    let integrity = matches!(status.as_str(), "integrity-ai" | "integrity-copy" | "integrity-review" | "integrity-confirmed" | "integrity-resolved");
     let valid = match view.as_str() {
-        "works" => matches!(status.as_str(), "all" | "new" | "done" | "signs" | "viol" | "look"),
+        "works" => integrity || matches!(status.as_str(), "all" | "new" | "done" | "signs" | "viol" | "look"),
         "check" => matches!(status.as_str(), "all" | "active" | "done" | "error" | "look" | "pending"),
-        "report" => matches!(status.as_str(), "all" | "5" | "4" | "3" | "2" | "viol" | "look" | "quotes" | "none"),
+        "report" => integrity || matches!(status.as_str(), "all" | "5" | "4" | "3" | "2" | "viol" | "look" | "quotes" | "none"),
         _ => false,
     };
     if !valid || !(issue.is_empty() || (view == "check" && matches!(issue.as_str(), "files" | "variant" | "assignment" | "student" | "prep"))) {
@@ -60,6 +127,14 @@ fn preset(raw: &Json) -> Result<Json, String> {
             return Err("Слишком длинное условие фильтра (более 512 символов)".into());
         }
         out.set(field, value);
+    }
+    // Old presets have no advanced key. Keep their shape intact, and reject
+    // malformed new criteria rather than silently broadening their selection.
+    if raw.as_obj().iter().any(|(k, _)| k == "advanced") {
+        if out.get("view").as_str() != Some("check") {
+            return Err("Расширенные условия доступны только для очереди".into());
+        }
+        out.set("advanced", queue_preset(raw.get("advanced"))?);
     }
     Ok(out)
 }
@@ -127,6 +202,32 @@ mod tests {
             good.clone().with("q", "а".repeat(513))]);
         assert_eq!(restore(&mixed), vec![good]);
         assert!(restore(&Json::Null).is_empty());
+    }
+
+    #[test]
+    fn queue_presets_preserve_local_time_and_reject_invalid_criteria() {
+        let old = filter();
+        let advanced = Json::obj().with("date", "range").with("from", "2024-02-29T23:59")
+            .with("to", "2024-03-01T00:01").with("search", "student").with("grade", "4.5").with("sort", "newest");
+        let p = old.clone().with("advanced", advanced.clone());
+        assert_eq!(preset(&p).unwrap(), p);
+        assert!(preset(&old.clone().with("advanced", advanced.clone().with("grade", "4.27"))).is_ok());
+        assert_eq!(preset(&old).unwrap(), old);
+        for bad in [
+            advanced.clone().with("from", "2025-02-29T10:00"),
+            advanced.clone().with("to", "2024-02-29T23:58"),
+            advanced.clone().with("from", "2024-02-29T25:00"),
+            advanced.clone().with("from", "2024-01-01T00:00Z"),
+            advanced.clone().with("sort", "unknown"),
+            advanced.clone().with("grade", "0"),
+            advanced.clone().with("search", 1),
+            advanced.clone().with("date", "bad"),
+            Json::Null,
+        ] {
+            assert!(preset(&old.clone().with("advanced", bad)).is_err());
+        }
+        assert!(preset(&old.clone().with("view", "works").with("status", "all").with("advanced", advanced)).is_err());
+        assert_eq!(restore(&Json::Arr(vec![p.clone(), old.clone().with("name", "Old")])).len(), 2);
     }
 
     #[test]

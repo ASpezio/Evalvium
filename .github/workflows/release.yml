@@ -1,8 +1,8 @@
 name: Release
 
 # Каждый push в main собирает приложение. Если версии из src-tauri/Cargo.toml
-# ещё нет среди релизов — публикуются три программы и три установщика,
-# и приложения у преподавателей предложат обновиться.
+# ещё нет среди релизов — публикуются проверенные программы и установщики
+# для Windows, Linux и macOS из одного коммита.
 on:
   push:
     branches: [main]
@@ -66,6 +66,9 @@ jobs:
 
       - name: Chromium
         run: |
+          # Resolve the absolute browser cache on the runner before tests isolate HOME.
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           npm install --no-save playwright@1.47.2
           npx playwright install --with-deps chromium
 
@@ -76,9 +79,6 @@ jobs:
         run: |
           node tools/journal_sqlite_smoke.js
           node tools/journal_storage_ui.js
-
-      - name: Переход на Evalvium — ручной и установленный режимы (без сети и запуска установщика)
-        run: node tools/bridge_update_smoke.js
 
       - name: Первый запуск преподавателя
         run: node tools/first_run_smoke.js
@@ -93,8 +93,14 @@ jobs:
       - name: Подключение модели и подготовка снимка перед отправкой
         run: node tools/model_photo_smoke.js
 
-      - name: Локальный отчёт об ошибке без персональных данных
-        run: node tools/diagnostics_smoke.js
+      - name: Локальный отчёт об ошибке — отказ без системной связки ключей
+        shell: bash
+        run: |
+          profile=$(mktemp -d)
+          trap 'rm -rf -- "$profile"' EXIT
+          export XDG_CONFIG_HOME="$profile/config" XDG_DATA_HOME="$profile/data"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$profile/no-session-bus" PV_DIAGNOSTICS_EXPECT=no-keyring
+          node tools/diagnostics_smoke.js
 
       - name: ES-модули и состав отдельных интерфейсов
         run: |
@@ -147,6 +153,24 @@ jobs:
         run: |
           node tools/chat_sound_smoke.js
           node tools/sound_settings_smoke.js
+
+      - name: Расширенная функциональная регрессия
+        env:
+          PV_SUITE_LOG_DIR: ${{ runner.temp }}/evalvium-feature-suite
+        run: node tools/release_feature_suite.js --jobs=2
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: feature-suite-results
+          path: ${{ runner.temp }}/evalvium-feature-suite/
+          if-no-files-found: ignore
+
+      - name: Синтетическая связка ключей Linux — диагностика и Moodle
+        shell: bash
+        run: |
+          export CHROMIUM=$(node -p 'require("playwright").chromium.executablePath()')
+          python3 tools/diagnostics_linux_keyring_smoke.py
 
       - name: SQLite — аварийное завершение, нехватка места и единственный источник
         env:
@@ -264,11 +288,6 @@ jobs:
             throw "Обязательный тест WinPython не был выполнен ровно один раз"
           }
 
-  # Transitional v2.6.4 only ships Windows installers. The main branch already
-  # requires the three upcoming cross-platform package contexts. Keep those
-  # contexts and run meaningful native bridge/core contract tests on their
-  # respective OS/CPU runners; no Linux/macOS packages are claimed or uploaded.
-  # The v3.0.0 workflow replaces this with the native package build/launch gate.
   desktop-packages:
     name: desktop-packages (${{ matrix.platform }})
     strategy:
@@ -277,40 +296,56 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
           - platform: macos-aarch64
             runner: macos-15
-            target: aarch64-apple-darwin
           - platform: macos-x86_64
             runner: macos-15-intel
-            target: x86_64-apple-darwin
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
+      RUSTFLAGS: -D warnings
+      APPIMAGE_EXTRACT_AND_RUN: '1'
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 22
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
-          workspaces: tools/devserver
-      - name: Реальные тесты переходного обновления (Windows-only, без desktop-пакетов)
-        shell: bash
-        working-directory: tools/devserver
+          workspaces: src-tauri
+      - name: Системные зависимости Tauri на Linux
+        if: runner.os == 'Linux'
         run: |
-          set -euo pipefail
-          version=$(awk -F '"' '/^version = /{print $2; exit}' ../../src-tauri/Cargo.toml)
-          test "$version" = 2.6.4
-          target='${{ matrix.target }}'
-          test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
-          for edition in full checking-only journal-only; do
-            args=(--locked --target "$target" --bin devserver)
-            if [ "$edition" != full ]; then args+=(--features "$edition"); fi
-            cargo test "${args[@]}" engine::updater::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bridge-updater-$edition.log"
-            grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/bridge-updater-$edition.log"
-          done
-          printf '%s\n' 'Windows-only bridge v2.6.4: native updater contract (21 tests); Linux/macOS installation packages not applicable and not built.' >> "$GITHUB_STEP_SUMMARY"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev libsecret-tools libglib2.0-bin xdg-utils libfuse2t64 xvfb xauth xdotool dbus-x11
+      - name: Версии и Tauri CLI
+        shell: bash
+        run: |
+          python3 tools/release_notes.py
+          npm install --global @tauri-apps/cli@2.13.1
+          tauri --version
+          v=$(awk -F '"' '/^version = /{print $2; exit}' src-tauri/Cargo.toml)
+          printf 'v%s · %s' "$v" "$(date +%d.%m.%Y)" > src-tauri/build_info.txt
+      - name: Три редакции и проверка пакетов
+        shell: bash
+        run: |
+          bash tools/build-desktop.sh all native
+          python3 tools/verify_desktop_release.py '${{ matrix.platform }}'
+      - name: Нативное окно Linux и повторный запуск (WebKitGTK)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash tools/linux_native_launch_smoke.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: desktop-${{ matrix.platform }}
+          path: |
+            dist/linux/*/release/*.deb
+            dist/linux/*/release/*.AppImage
+            dist/macos/*/release/*.dmg
+          if-no-files-found: error
 
   windows:
     if: github.event_name != 'pull_request'
@@ -318,6 +353,7 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: write
+      actions: read
     # подпись exe — только если в настройках репозитория есть сертификат
     # (Settings → Secrets → Actions: SIGN_PFX_BASE64 и SIGN_PFX_PASSWORD); без него сборка как обычно
     env:
@@ -359,7 +395,7 @@ jobs:
 
       - name: Прозрачность Liquid Glass в WebView2
         shell: pwsh
-        run: ./tools/windows_glass_smoke.ps1 -Exe dist/ProverkaZadaniy.exe
+        run: ./tools/windows_glass_smoke.ps1 -Exe dist/Evalvium.exe
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: always()
@@ -434,40 +470,40 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: |
-          $dir = Join-Path $env:RUNNER_TEMP "ProverkaTest"
-          Start-Process dist/Proverka-Setup.exe -ArgumentList "/S", "/D=$dir" -Wait
-          if (-not (Test-Path (Join-Path $dir "Проверка заданий.exe"))) { throw "Установщик не положил программу в $dir" }
-          if (-not (Test-Path (Join-Path $dir "Удалить.exe"))) { throw "Нет программы удаления" }
+          $dir = Join-Path $env:RUNNER_TEMP "EvalviumTest"
+          Start-Process dist/Evalvium-Setup.exe -ArgumentList "/S", "/D=$dir" -Wait
+          if (-not (Test-Path (Join-Path $dir "Evalvium.exe"))) { throw "Установщик не положил программу в $dir" }
+          if (-not (Test-Path (Join-Path $dir "Evalvium-Uninstall.exe"))) { throw "Нет программы удаления" }
           $key = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy" -ErrorAction SilentlyContinue
           if (-not $key -or $key.InstallLocation -ne $dir) { throw "Нет записи в «Приложениях» или неверная папка" }
-          # данные пользователя (вымышленные): при удалении — копия в «Документы», сама папка удаляется
-          $data = Join-Path $env:APPDATA "proverka"
+          # Silent uninstall must not back up or delete profiles.
+          $data = Join-Path $env:APPDATA "evalvium"
           New-Item -ItemType Directory -Force -Path $data | Out-Null
           Set-Content -Path (Join-Path $data "journal.json") -Value '{"version":2,"groups":[{"name":"ТЕСТ-1"}],"rosters":{"ТЕСТ-1":["Лесовиков Иван"]}}' -Encoding UTF8
-          $removed = Start-Process (Join-Path $dir "Удалить.exe") -ArgumentList "/S", "_?=$dir" -Wait -PassThru
+          $removed = Start-Process (Join-Path $dir "Evalvium-Uninstall.exe") -ArgumentList "/S", "_?=$dir" -Wait -PassThru
           if ($removed.ExitCode -ne 0) { throw "Ошибка программы удаления: $($removed.ExitCode)" }
-          $exe = Join-Path $dir "Проверка заданий.exe"
+          $exe = Join-Path $dir "Evalvium.exe"
           for ($i = 0; $i -lt 20 -and (Test-Path $exe); $i++) { Start-Sleep -Milliseconds 500 }
           if (Test-Path $exe) { throw "Программа удаления не удалила файлы" }
-          if (Test-Path $data) { throw "Программа удаления не удалила данные $data" }
-          $docs = [Environment]::GetFolderPath("MyDocuments")
-          $bak = Get-ChildItem $docs -Directory -Filter "Проверка заданий — копия данных*" -ErrorAction SilentlyContinue | Where-Object {
-            Test-Path (Join-Path $_.FullName "Данные-1/journal.json")
-          }
-          if (-not $bak) { throw "Нет копии данных в «Документах»" }
-          "Установщик (для одного пользователя): установка, копия данных и удаление прошли"
+          if (!(Test-Path (Join-Path $data "journal.json"))) { throw "Тихое удаление потеряло профиль" }
+          # Only this newly created CI fixture is removed before the next test.
+          Remove-Item -LiteralPath $data -Recurse -Force
+          "Установщик: установка и сохранение данных при тихом удалении прошли"
 
-          # для всех пользователей: Program Files, запись в HKLM, своя папка данных
-          $dir2 = Join-Path $env:RUNNER_TEMP "ProverkaAll"
-          $data2 = Join-Path $env:RUNNER_TEMP "ProverkaData"
-          Start-Process dist/Proverka-Setup.exe -ArgumentList "/S", "/ALLUSERS", "/DATA=$data2", "/D=$dir2" -Wait
-          if (-not (Test-Path (Join-Path $dir2 "Проверка заданий.exe"))) { throw "Установка для всех: нет программы в $dir2" }
+          # для всех пользователей: Program Files, запись в HKLM, отдельные профили
+          $dir2 = Join-Path $env:RUNNER_TEMP "EvalviumAll"
+          $data2 = Join-Path $env:RUNNER_TEMP "EvalviumData"
+          $bad = Start-Process dist/Evalvium-Setup.exe -ArgumentList "/S", "/ALLUSERS", "/DATA=$data2", "/D=$dir2" -Wait -PassThru
+          if ($bad.ExitCode -eq 0) { throw "Общий профиль для /ALLUSERS не должен быть разрешён" }
+          $good = Start-Process dist/Evalvium-Setup.exe -ArgumentList "/S", "/ALLUSERS", "/D=$dir2" -Wait -PassThru
+          if ($good.ExitCode -ne 0) { throw "Установка для всех завершилась ошибкой: $($good.ExitCode)" }
+          if (-not (Test-Path (Join-Path $dir2 "Evalvium.exe"))) { throw "Установка для всех: нет программы в $dir2" }
           if (-not (Test-Path (Join-Path $dir2 "allusers.flag"))) { throw "Установка для всех: нет отметки режима" }
-          if (-not (Test-Path (Join-Path $dir2 "data_location.txt"))) { throw "Установка для всех: не записана папка данных" }
+          if (Test-Path (Join-Path $dir2 "data_location.txt")) { throw "Общая установка не должна направлять пользователей в одну папку" }
           $key2 = Get-ItemProperty "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy" -ErrorAction SilentlyContinue
           if (-not $key2 -or $key2.InstallLocation -ne $dir2) { throw "Установка для всех: нет записи в HKLM" }
-          Start-Process (Join-Path $dir2 "Удалить.exe") -ArgumentList "/S", "/ALLUSERS", "_?=$dir2" -Wait
-          $exe2 = Join-Path $dir2 "Проверка заданий.exe"
+          Start-Process (Join-Path $dir2 "Evalvium-Uninstall.exe") -ArgumentList "/S", "/ALLUSERS", "_?=$dir2" -Wait
+          $exe2 = Join-Path $dir2 "Evalvium.exe"
           for ($i = 0; $i -lt 20 -and (Test-Path $exe2); $i++) { Start-Sleep -Milliseconds 500 }
           if (Test-Path $exe2) { throw "Установка для всех: программа удаления не удалила файлы" }
           if (Test-Path "HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy") { throw "Установка для всех: запись в HKLM осталась" }
@@ -480,11 +516,30 @@ jobs:
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: proverka-${{ env.VERSION }}
+          name: evalvium-${{ env.VERSION }}
           path: |
             dist/*.exe
             dist/editions.json
           if-no-files-found: error
+
+      - name: Получить проверенные пакеты Linux и macOS этого запуска
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . ./tools/editions.ps1
+          foreach ($platform in @('linux-x86_64','macos-aarch64','macos-x86_64')) {
+            $target = Join-Path $env:RUNNER_TEMP "desktop-$platform"
+            gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name "desktop-$platform" --dir $target
+            if ($LASTEXITCODE -ne 0) { throw "Пакеты $platform не загружены" }
+            $files = @(Get-ChildItem -LiteralPath $target -Recurse -File | Where-Object { $_.Extension -in '.deb','.AppImage','.dmg' })
+            $count = if ($platform -eq 'linux-x86_64') { 6 } else { 3 }
+            if ($files.Count -ne $count) { throw "Неверное количество пакетов $platform" }
+            foreach ($package in $files) {
+              if (Test-Path (Join-Path $dist $package.Name)) { throw "Повтор файла $($package.Name)" }
+              Copy-Item -LiteralPath $package.FullName -Destination $dist
+            }
+          }
 
       - name: Есть ли уже такой релиз
         id: rel
@@ -501,14 +556,18 @@ jobs:
         with:
           tag_name: v${{ env.VERSION }}
           target_commitish: ${{ github.sha }}
-          name: Проверка заданий ${{ env.VERSION }}
+          name: Evalvium ${{ env.VERSION }}
           files: |
-            dist/ProverkaZadaniy.exe
-            dist/Proverka-Journal.exe
-            dist/Proverka-Checking.exe
-            dist/Proverka-Setup.exe
-            dist/Proverka-Journal-Setup.exe
-            dist/Proverka-Checking-Setup.exe
+            dist/Evalvium.exe
+            dist/Evalvium-Journal.exe
+            dist/Evalvium-Checking.exe
+            dist/Evalvium-Setup.exe
+            dist/Evalvium-Journal-Setup.exe
+            dist/Evalvium-Checking-Setup.exe
+            dist/Evalvium-*-linux-x86_64.deb
+            dist/Evalvium-*-linux-x86_64.AppImage
+            dist/Evalvium-*-macos-aarch64.dmg
+            dist/Evalvium-*-macos-x86_64.dmg
           body_path: release-notes.md
           # Только подготовленный текст: старые клиенты не умеют Markdown.
           generate_release_notes: false
@@ -522,7 +581,11 @@ jobs:
           RELEASE_EXISTED: ${{ steps.rel.outputs.exists }}
         run: |
           . ./tools/editions.ps1
-          $expected = foreach ($edition in $editions.Values) { $edition.Exe; $edition.Setup }
+          $expected = @(foreach ($edition in $editions.Values) { $edition.Exe; $edition.Setup })
+          foreach ($tag in @('Full','Checking','Journal')) {
+            $expected += "Evalvium-$tag-linux-x86_64.deb", "Evalvium-$tag-linux-x86_64.AppImage", "Evalvium-$tag-macos-aarch64.dmg", "Evalvium-$tag-macos-x86_64.dmg"
+          }
+          foreach ($file in $expected) { if (!(Test-Path (Join-Path $dist $file))) { throw "Отсутствует $file" } }
           function Missing-Assets {
             $names = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v$env:VERSION" --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
             if ($LASTEXITCODE -ne 0) { throw "Не удалось получить файлы релиза" }
@@ -540,10 +603,10 @@ jobs:
           }
           # Скачиваем именно опубликованные файлы. У API digest может
           # отсутствовать: SHA-256 считаем сами, не доверяем одному названию.
-          $download = Join-Path $env:RUNNER_TEMP ("proverka-download-" + [guid]::NewGuid())
+          $download = Join-Path $env:RUNNER_TEMP ("evalvium-download-" + [guid]::NewGuid())
           New-Item -ItemType Directory -Path $download | Out-Null
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            gh release download "v$env:VERSION" --repo "$env:GITHUB_REPOSITORY" --pattern 'Proverka*.exe' --dir $download --clobber
+            gh release download "v$env:VERSION" --repo "$env:GITHUB_REPOSITORY" --pattern 'Evalvium*.exe' --pattern 'Evalvium*.deb' --pattern 'Evalvium*.AppImage' --pattern 'Evalvium*.dmg' --dir $download --clobber
             if ($LASTEXITCODE -eq 0) { break }
             if ($attempt -eq 3) { throw "Не удалось получить опубликованные файлы" }
             Start-Sleep -Seconds 5

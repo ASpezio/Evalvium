@@ -16,7 +16,7 @@ try {
         & $SevenZip x -tNSIS -y "-o$out" (Join-Path $dist $spec.Setup) | Out-Host
         if ($LASTEXITCODE -ne 0) { throw "Не удалось распаковать $($spec.Setup)" }
         $expected = @{
-            'Проверка заданий.exe' = Join-Path $dist $spec.Exe
+            ($spec.Exe) = Join-Path $dist $spec.Exe
             'ИНСТРУКЦИЯ.md' = Join-Path $project $spec.Manual
         }
         if ($id -ne 'full') {
@@ -32,7 +32,7 @@ try {
             if ($entry.DirectoryName -eq $out) {
                 if ($expected.ContainsKey($entry.Name)) { continue }
                 if ($entry.Name -eq 'allusers.flag' -and !$entry.Length) { continue }
-                if ($entry.Name -eq 'Удалить.exe' -and $entry.Length -lt 512KB) { continue }
+                if ($entry.Name -eq 'Evalvium-Uninstall.exe' -and $entry.Length -lt 512KB) { continue }
             }
             if ($entry.DirectoryName -eq (Join-Path $out '$PLUGINSDIR') -and
                     $entry.Name -in 'nsDialogs.dll','System.dll','UserInfo.dll','nsExec.dll','modern-wizard.bmp' -and

@@ -109,3 +109,10 @@
   .wk-bar .seg button, .wk-bar .btn, .wk-nav .btn { font-size:12px; padding:5px 6px; }
   #wkFile { flex-basis:100%; padding-block:5px; }
 }
+/* Exact occurrence choices: visible source context, never a proof by color. */
+.wk-match-list{display:grid;gap:6px;margin:6px 0 10px;min-width:0}
+.wk-match-option.btn{display:grid;justify-content:stretch;justify-items:start;gap:3px;text-align:left;white-space:normal;overflow-wrap:anywhere;min-width:0;width:100%;padding:7px 9px;min-height:36px;border-color:var(--line-2)}
+.wk-match-option strong{font-size:13px}.wk-match-option small{font-size:12px;line-height:1.45;font-weight:400;color:var(--ink-2);white-space:pre-line;overflow-wrap:anywhere}
+.wk-source-note{margin-top:0;font-size:12px}.wk-match-context{flex:0 0 auto;max-height:42%;overflow:auto;background:var(--card);border:1px solid var(--line);border-radius:8px;margin-bottom:8px;padding:8px;white-space:normal}
+.wk-match-context pre{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.5 var(--font-ui)}
+.wk-match-context mark{background:#ffdf75;color:#241a00;border-radius:2px}

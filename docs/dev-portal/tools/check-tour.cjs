@@ -16,14 +16,14 @@ if(check){
  assert.ok(Math.abs(measures.check.img[0]-measures.report.img[0])<=1);
  assert.ok(measures.report.range>0);
  const viewport=p.locator('.native-viewport'), board=viewport.locator('[data-shot-board]');
- await sg.selectOption("report");await viewport.locator('[data-shot-to="settings"]').click();await board.locator('[data-shot-to="report"]').waitFor();assert.equal(await sg.inputValue(),"settings");await board.locator('[data-shot-to="report"]').click();assert.equal(await sg.inputValue(),"report");await board.locator('[data-shot-to="look"]').click();assert.equal(await sg.inputValue(),"look");await board.locator('[data-shot-to="report"]').click();assert.equal(await sg.inputValue(),"report");
+ await sg.selectOption("report");await p.locator('[data-shot-shortcut="settings"]').click();await board.locator('[data-shot-to="report"]').waitFor();assert.equal(await sg.inputValue(),"settings");await board.locator('[data-shot-to="report"]').click();assert.equal(await sg.inputValue(),"report");await p.locator('[data-shot-shortcut="look"]').click();assert.equal(await sg.inputValue(),"look");await board.locator('[data-shot-to="report"]').click();assert.equal(await sg.inputValue(),"report"); await p.locator('[data-related-shot="report-dark"]').click();assert.equal(await sg.inputValue(),"report-dark");await p.locator('[data-related-shot="report"]').click();assert.equal(await sg.inputValue(),"report");
  const sc=p.locator('.native-scroll');await sc.evaluate(el=>el.scrollTop=el.scrollHeight);assert.ok(await sc.evaluate(el=>el.scrollTop>0));await sg.selectOption('check');assert.equal(await sc.evaluate(el=>el.scrollTop),0);assert.equal(await p.locator('[data-shot-play]').getAttribute("aria-pressed"),"false");
  await sg.selectOption('report');await p.locator('[data-fit-sheet]').click();assert.equal(await sc.evaluate(el=>el.scrollHeight-el.clientHeight),0);await p.locator('[data-fit-sheet]').click();assert.ok(await sc.evaluate(el=>el.scrollHeight-el.clientHeight>0));
  await p.locator('[data-enlarge]').click();await p.locator('dialog[open] [data-shot-image]').evaluate(e=>e.decode());assert.ok(await p.locator('dialog[open] [data-shot-image]').evaluate(e=>Math.abs(e.getBoundingClientRect().width-e.naturalWidth)<1));await p.keyboard.press('Escape');
  if(width===390||width===1440){
   // The actual × in the subject drawer returns to its opener, including in
   // the enlarged photograph. An ordinary 44px button is also available on phones.
-  await sg.selectOption('tasks');await board.locator('[data-shot-to=subject-checks]').click();
+  await sg.selectOption('tasks');await p.locator('[data-related-shot=subject-checks]').click();
   await board.locator('[aria-label^="Закрыть предметные проверки"]').click();assert.equal(await sg.inputValue(),'tasks');
   await sg.selectOption('journal');await sg.selectOption('subject-checks');await p.locator('[data-close-subject]').click();assert.equal(await sg.inputValue(),'journal');
   await sg.selectOption('subject-checks');await p.locator('[data-close-subject]').focus();await p.keyboard.press('Escape');assert.equal(await sg.inputValue(),'journal');
@@ -33,10 +33,10 @@ if(check){
   // Every theme is a genuine capture of the same journal, not a browser tint.
   const style=p.locator('[data-style-select]'),section=p.locator('[data-settings-select]');
   await p.locator('[data-shot-shortcut=look]').click();
-  const ids=await style.locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean));assert.equal(ids.length,13);
+  const ids=await style.locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean));assert.equal(ids.length,14);
   for(const key of ids){
    await style.selectOption(key);const img=board.locator('img');await img.evaluate(e=>e.decode());
-   assert.equal(await img.evaluate(e=>e.naturalWidth),1180);assert.ok((await img.getAttribute('src')).endsWith('/style-'+key+'.webp'));
+   assert.equal(await img.evaluate(e=>e.naturalWidth),1480);assert.ok((await img.getAttribute('src')).endsWith('/style-'+key+'.webp'));
    assert.equal(await p.locator('#demo [data-shot-original]').first().getAttribute('href'),await img.getAttribute('src'));
   }
   await style.selectOption('');await board.locator('[data-shot-to="style:news"]').click();
@@ -46,7 +46,7 @@ if(check){
    await capturePanel(p,'[data-style-explore]',path.join(process.env.TOUR_SHOTS,'styles-'+width+'.png'));
   }
   await style.selectOption('');await p.locator('[data-shot-shortcut=settings]').click();await board.locator('img').evaluate(e=>e.decode());
-  assert.equal(await section.locator('option').count(),15);assert.ok(await sc.evaluate(el=>el.scrollHeight>el.clientHeight*4));
+  assert.equal(await section.locator('option').count(),17) /* 16 sections + initial overview */;assert.ok(await sc.evaluate(el=>el.scrollHeight>el.clientHeight*4));
   await section.selectOption('11');assert.ok(await sc.evaluate(el=>el.scrollTop>0));
   await sc.evaluate(el=>el.scrollTop=el.scrollHeight);assert.ok(await sc.evaluate(el=>Math.abs(el.scrollHeight-el.scrollTop-el.clientHeight)<2));
   await p.locator('[data-enlarge]').click();assert.ok(await p.locator('.native-zoomport').evaluate(el=>el.scrollTop>0));await p.keyboard.press('Escape');

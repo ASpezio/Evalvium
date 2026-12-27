@@ -1,3 +1,5 @@
+/** @param {string} ru @param {string} en */
+const chartText = (ru, en) => /** @type {typeof globalThis & {PVI18n?: {t:(ru:string,en:string)=>string}}} */ (globalThis).PVI18n?.t(ru, en) ?? ru;
 /** @typedef {{label:string, value:number|null, color?:string, title?:string, text?:string|number, note?:string, sub?:string}} Bar */
 /** @typedef {{name:string, color:string, values:(number|null)[], axis?:"pct"|"grade", dash?:boolean}} Series */
 /** @typedef {{w?:number, h?:number, max?:number, ticks?:number[], ref?:number, fmt?:(value:number)=>string|number}} Axes */
@@ -31,7 +33,7 @@ export function svgBars(items, o = {}) {
   /** @param {number} v */
   const y = (v) => pt + (h - pt - pb) * (1 - v / max);
   const ticks = o.ticks || autoTicks || [0, max / 4, max / 2, (3 * max) / 4, max];
-  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", ","));
+  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", chartText(",", ".")));
   let g = ticks.map((t) => `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="currentColor" stroke-opacity=".12"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".7">${svgEsc(fmt(t))}</text>`).join("");
   if (o.ref != null) g += `<line x1="${pl}" x2="${w - pr}" y1="${y(o.ref)}" y2="${y(o.ref)}" stroke="#e03131" stroke-dasharray="4 4" stroke-opacity=".7"/>`;
   items.forEach((it, i) => {
@@ -48,7 +50,7 @@ export function svgBars(items, o = {}) {
 /** @param {Bar[]} rows @param {Axes} o */
 export function svgHBars(rows, o = {}) {
   const w = o.w || 640, rh = 22, pt = 8;
-  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", ","));
+  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", chartText(",", ".")));
   const { pl, fit } = svgLabelPane(rows.map((r) => r.label), w);
   // справа — значение и пояснение («84 % пропусков 2»): поле под самое длинное, не больше трети ширины
   /** @param {Bar} r */
@@ -116,7 +118,7 @@ export function svgLines(labels, series, o = {}) {
     let d = "", pen = false;
     pts.forEach((p) => { if (!p) { pen = false; return; } d += `${pen ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)} `; pen = true; });
     g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.5" ${s.dash ? 'stroke-dasharray="6 4"' : ""}/>`;
-    pts.forEach((p, i) => { const value = s.values[i]; if (p && value != null) g += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}"><title>${svgEsc(`${labels[i]} — ${s.name}: ${s.axis === "pct" ? Math.round(value) + " %" : String(Math.round(value * 100) / 100).replace(".", ",")}`)}</title></circle>`; });
+    pts.forEach((p, i) => { const value = s.values[i]; if (p && value != null) g += `<circle cx="${p[0]}" cy="${p[1]}" r="4" fill="${s.color}"><title>${svgEsc(`${labels[i]} — ${s.name}: ${s.axis === "pct" ? Math.round(value) + " %" : String(Math.round(value * 100) / 100).replace(".", chartText(",", "."))}`)}</title></circle>`; });
   });
   let lx = pl;
   series.forEach((s) => { g += `<rect x="${lx}" y="${h - 18}" width="14" height="4" fill="${s.color}"/><text x="${lx + 18}" y="${h - 13}" font-size="11" fill="currentColor">${svgEsc(s.name)}</text>`; lx += 30 + s.name.length * 6.5; });
@@ -135,12 +137,12 @@ export function svgToPng(svg, scale = 2) {
       const c = document.createElement("canvas");
       c.width = w * scale; c.height = h * scale;
       const x = c.getContext("2d");
-      if (!x) { reject(new Error("Недоступен контекст Canvas 2D")); return; }
+      if (!x) { reject(new Error(chartText("Недоступен контекст Canvas 2D", "Canvas 2D context unavailable"))); return; }
       x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
       x.drawImage(img, 0, 0, c.width, c.height);
       resolve({ png: c.toDataURL("image/png"), w, h });
     };
-    img.onerror = () => reject(new Error("не удалось нарисовать график"));
+    img.onerror = () => reject(new Error(chartText("не удалось нарисовать график", "Could not draw the chart")));
     img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(src);
   });
 }
@@ -156,7 +158,7 @@ export function svgGroupBars(cats, series, o = {}) {
   const bw = Math.min(30, (cw * 0.78) / Math.max(1, series.length));
   /** @param {number} v */
   const y = (v) => pt + (h - pt - pb) * (1 - v / max);
-  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", ","));
+  const fmt = o.fmt || ((v) => String(Math.round(v * 100) / 100).replace(".", chartText(",", ".")));
   let g = ticks.map((t) => `<line x1="${pl}" x2="${w - pr}" y1="${y(t)}" y2="${y(t)}" stroke="currentColor" stroke-opacity=".12"/><text x="${pl - 6}" y="${y(t) + 4}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".7">${svgEsc(fmt(t))}</text>`).join("");
   if (o.ref != null) g += `<line x1="${pl}" x2="${w - pr}" y1="${y(o.ref)}" y2="${y(o.ref)}" stroke="#e03131" stroke-dasharray="4 4" stroke-opacity=".7"/>`;
   cats.forEach((c, i) => {
@@ -185,7 +187,7 @@ export function svgHMulti(rows, series, o = {}) {
   /** @param {number} v */
   const x = (v) => pl + (w - pl - pr) * (v / max);
   /** @param {number} v */
-  const fmt = (v) => String(Math.round(v * 100) / 100).replace(".", ",");
+  const fmt = (v) => String(Math.round(v * 100) / 100).replace(".", chartText(",", "."));
   let g = "";
   if (o.ref != null) g += `<line x1="${x(o.ref)}" x2="${x(o.ref)}" y1="${pt}" y2="${h - 26}" stroke="#e03131" stroke-dasharray="4 4" stroke-opacity=".7"/>`;
   rows.forEach((r, i) => {
@@ -217,6 +219,6 @@ export function svgScatter(points, o = {}) {
   for (let t = 0; t <= xmax; t += xmax / 4) g += `<line x1="${X(t)}" x2="${X(t)}" y1="${pt}" y2="${h - pb}" stroke="currentColor" stroke-opacity=".08"/><text x="${X(t)}" y="${h - pb + 16}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".7">${Math.round(t)}${o.xunit || ""}</text>`;
   if (o.ref != null) g += `<line x1="${pl}" x2="${w - pr}" y1="${Y(o.ref)}" y2="${Y(o.ref)}" stroke="#e03131" stroke-dasharray="4 4" stroke-opacity=".7"/>`;
   g += `<text x="${(pl + w - pr) / 2}" y="${h - 8}" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity=".8">${svgEsc(o.xlabel || "")}</text><text transform="translate(13 ${(pt + h - pb) / 2}) rotate(-90)" text-anchor="middle" font-size="11.5" fill="currentColor" fill-opacity=".8">${svgEsc(o.ylabel || "")}</text>`;
-  for (const p of points) g += `<circle cx="${X(p.x)}" cy="${Y(Math.max(ymin, Math.min(ymax, p.y)))}" r="6" fill="${p.color || "#5b6ee1"}" fill-opacity=".85" stroke="#fff" stroke-width="1.5"><title>${svgEsc(`${p.label}: ${Math.round(p.x)}${o.xunit || ""}, ${String(Math.round(p.y * 100) / 100).replace(".", ",")}`)}</title></circle>`;
+  for (const p of points) g += `<circle cx="${X(p.x)}" cy="${Y(Math.max(ymin, Math.min(ymax, p.y)))}" r="6" fill="${p.color || "#5b6ee1"}" fill-opacity=".85" stroke="#fff" stroke-width="1.5"><title>${svgEsc(`${p.label}: ${Math.round(p.x)}${o.xunit || ""}, ${String(Math.round(p.y * 100) / 100).replace(".", chartText(",", "."))}`)}</title></circle>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" font-family="Segoe UI, Arial, sans-serif">${g}</svg>`;
 }

@@ -7,7 +7,7 @@ const path=require("node:path");
   const base=__dirname;
   const source=fs.readFileSync(path.join(base,"social-preview.html"),"utf8");
   function data(name){
-    const type=name.endsWith(".png")?"image/png":"font/woff2";
+    const type=name.endsWith(".png")?"image/png":name.endsWith(".svg")?"image/svg+xml":"font/woff2";
     return "data:"+type+";base64,"+fs.readFileSync(path.join(base,name)).toString("base64");
   }
   const doc=source.replace(/src="(\.\.\/[^"]+)"/g,(_,n)=>'src="'+data(n)+'"')

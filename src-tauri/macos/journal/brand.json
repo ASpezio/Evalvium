@@ -1,0 +1,17 @@
+{
+  "bundle": {
+    "icon": [
+      "icons/journal/icon.icns",
+      "icons/journal/icon.png"
+    ],
+    "macOS": {
+      "infoPlist": "macos/journal/Info.plist"
+    },
+    "resources": {
+      "macos/ru.lproj/InfoPlist.strings": null,
+      "macos/en.lproj/InfoPlist.strings": null,
+      "macos/journal/ru.lproj/InfoPlist.strings": "ru.lproj/InfoPlist.strings",
+      "macos/journal/en.lproj/InfoPlist.strings": "en.lproj/InfoPlist.strings"
+    }
+  }
+}

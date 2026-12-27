@@ -4,23 +4,23 @@
 // Только данные выбранной группы с действующими фильтрами журнала.
 // Каждая работа студента попадает ровно в один сегмент, без изменения оценки.
 function practiceStatus(cell) {
-  if (cell?.returned) return ["missing", "возвращена на доработку"];
-  if (cell?.missing_two || cell?.file === "не сдано") return ["missing", "«2» за несдачу"];
+  if (cell?.returned) return ["missing", uiTextGradingWorkflow("возвращена на доработку", "returned for revision")];
+  if (cell?.missing_two || cell?.file === "не сдано") return ["missing", uiTextGradingWorkflow("«2» за несдачу", "grade 2 for non-submission")];
   const reasons = [];
   if (cell?.violation) reasons.push(violName(cell.violation));
-  if (cell?.rule_debt || cell?.viol_debt) reasons.push("не зачтено по правилам журнала");
-  if (cell?.grade != null && cell.grade < 3) reasons.push("оценка ниже 3");
-  if (hasFlag(cell, "ai_text")) reasons.push("в отзыве упоминается ИИ");
-  if (hasFlag(cell, "copy_text")) reasons.push("в отзыве упоминается списывание");
-  if (hasFlag(cell, "no_variant")) reasons.push("нужно уточнить вариант");
+  if (cell?.rule_debt || cell?.viol_debt) reasons.push(uiTextGradingWorkflow("не зачтено по правилам журнала", "not passed under gradebook rules"));
+  if (cell?.grade != null && cell.grade < 3) reasons.push(uiTextGradingWorkflow("оценка ниже 3", "grade below 3"));
+  if (hasFlag(cell, "ai_text")) reasons.push(uiTextGradingWorkflow("в отзыве упоминается ИИ", "feedback mentions AI"));
+  if (hasFlag(cell, "copy_text")) reasons.push(uiTextGradingWorkflow("в отзыве упоминается списывание", "feedback mentions copying"));
+  if (hasFlag(cell, "no_variant")) reasons.push(uiTextGradingWorkflow("нужно уточнить вариант", "variant needs clarification"));
   if (reasons.length) return ["look", reasons.join(" · ")];
-  return cell?.grade == null ? ["missing", "нет оценки"] : ["done", "сдано"];
+  return cell?.grade == null ? ["missing", uiTextGradingWorkflow("нет оценки", "no grade")] : ["done", uiTextGradingWorkflow("сдано", "submitted")];
 }
 
 function openPracticeChart(group) {
-  const keys = [["done", "Сдано"], ["missing", "Не сдано"], ["look", "Требуют внимания"]];
+  const keys = [["done", uiTextGradingWorkflow("Сдано", "Submitted")], ["missing", uiTextGradingWorkflow("Не сдано", "Not submitted")], ["look", uiTextGradingWorkflow("Требуют внимания", "Needs attention")]];
   const topics = orderedTopics(group).filter(t => t.kind === "work").map(t => ({...t}));
-  if (!topics.length || !group.students.length) return toast("Для графика нужны студенты и практические работы. Проверьте фильтры журнала.");
+  if (!topics.length || !group.students.length) return toast(uiTextGradingWorkflow("Для графика нужны студенты и практические работы. Проверьте фильтры журнала.", "This chart needs students and practical assignments. Check the gradebook filters."));
   tLabelsUnique(topics);
   const students = sortStudents(group.students, group);
   const counts = topics.map(t => {
@@ -28,10 +28,10 @@ function openPracticeChart(group) {
     for (const student of students) n[practiceStatus(student.cells?.[t.code])[0]]++;
     return n;
   });
-  const md = simpleModal("Практические работы · " + (group.name || "Без группы"), `
+  const md = simpleModal(uiTextGradingWorkflow("Практические работы · ", "Practical assignments · ") + (group.name || uiTextGradingWorkflow("Без группы", "No group")), `
     <div class="practice-chart">
       <div class="pc-legend">${keys.map(([k,label]) => `<span><i class="pc-${k}"></i>${label}</span>`).join("")}</div>
-      <p class="muted small">По данным журнала · Студентов: ${students.length}${[S.journal?.filter?.subject,S.journal?.filter?.semester].filter(Boolean).map(s=>" · "+esc(s)).join("")}. Выберите часть полосы или число, чтобы увидеть список.</p>
+      <p class="muted small">${uiTextGradingWorkflow("По данным журнала · Студентов:", "From the gradebook · Students:")} ${students.length}${[S.journal?.filter?.subject,S.journal?.filter?.semester].filter(Boolean).map(s=>" · "+esc(s)).join("")}${uiTextGradingWorkflow(". Выберите часть полосы или число, чтобы увидеть список.", ". Select a bar segment or number to see the list.")}</p>
       <div class="pc-split">
         <div class="pc-bars">${topics.map((t,i) => {
           const label = tLabel(t,28);
@@ -47,9 +47,9 @@ function openPracticeChart(group) {
             <div class="pc-bar">${buttons(true)}</div><div class="pc-counts">${buttons(false)}</div>
           </div>`;
         }).join("")}</div>
-        <section class="pc-list" aria-label="Студенты по выбранной работе"></section>
+        <section class="pc-list" aria-label="${uiTextGradingWorkflow("Студенты по выбранной работе", "Students for selected assignment")}"></section>
       </div>
-      <p class="muted small">«Не сдано» — нет оценки или выставлена «2» за несдачу. Это не обязательно долг. Внимания требуют оценки ниже 3, нарушения, пометки в отзыве и долги по правилам журнала. Такие работы в «Сдано» повторно не учитываются.</p>
+      <p class="muted small">${uiTextGradingWorkflow("«Не сдано» — нет оценки или выставлена «2» за несдачу. Это не обязательно долг. Внимания требуют оценки ниже 3, нарушения, пометки в отзыве и долги по правилам журнала. Такие работы в «Сдано» повторно не учитываются.", "Not submitted means there is no grade, or a 2 for non-submission; it does not necessarily mean overdue. Grades below 3, violations, notes in feedback and overdue work under gradebook rules need attention. These are not counted again under Submitted.")}</p>
     </div>`, { width:1040 });
   const list = $(".pc-list",md.el), buttons = $$("[data-practice]",md.el);
   const select = (i,status) => {
@@ -62,8 +62,8 @@ function openPracticeChart(group) {
       if (status!=="all" && k!==status) continue;
       visible.push(`<li><strong>${esc(s.name)}</strong><span>${c?.grade!=null ? esc(fmtG(c.grade)) : "—"}</span><small class="muted">${esc(why)}</small></li>`);
     }
-    const label = keys.find(([k])=>k===status)?.[1] || "Все студенты";
-    list.innerHTML = `<h3 aria-live="polite">${esc(t.title || t.code)}<small>${esc(label)} · ${visible.length} из ${students.length}</small></h3><ul>${visible.join("")}</ul>`;
+    const label = keys.find(([k])=>k===status)?.[1] || uiTextGradingWorkflow("Все студенты", "All students");
+    list.innerHTML = `<h3 aria-live="polite">${esc(t.title || t.code)}<small>${esc(label)} · ${visible.length} ${uiTextGradingWorkflow("из", "of")} ${students.length}</small></h3><ul>${visible.join("")}</ul>`;
     list.scrollTop = 0;
   };
   for (const b of buttons) b.onclick = () => select(+b.dataset.practice,b.dataset.status);
@@ -101,7 +101,7 @@ function workRemarks(w, workspace) {
         targets.push([`data-cell-jump="${index}"`, "→ " + (cell.sheet ? cell.sheet+"!" : "") + cell.ref]);
       }
     }
-    if (mark && !info.item.hallucinated) targets.push([`data-mark="${esc(mark)}"`, compact ? "Показать в тексте" : "→ показать в тексте"]);
+    if (mark && !info.item.hallucinated) targets.push([`data-mark="${esc(mark)}"`, compact ? uiTextGradingWorkflow("Показать в тексте", "Show in text") : uiTextGradingWorkflow("→ показать в тексте", "→ show in text")]);
     if (!targets.length) return (compact ? "" : esc(info.text)) + why;
     return targets.map(([attrs,caption],i)=>`<button type="button" class="remark-link lock-ok${attrs.startsWith("data-mark")?" to-mark":""}" ${attrs}>${i===0&&!compact?esc(info.text)+" ":""}<span>${esc(caption)}</span></button>`).join(" ") + why;
   };
@@ -112,9 +112,10 @@ function workRemarks(w, workspace) {
     const title = [t.n.trim(),name].filter((v,i,a)=>v && a.indexOf(v)===i).join(" · ");
     const short = /^\d{1,4}[.)]?$/u.test(title);
     const ok = t.status === "верно";
+    const shownStatus = ({"верно":uiTextGradingWorkflow("верно","correct"),"не выполнено":uiTextGradingWorkflow("не выполнено","not completed"),"частично":uiTextGradingWorkflow("частично","partial"),"ошибка":uiTextGradingWorkflow("ошибка","incorrect")});
     const actions = ok ? "" : actionsFor(reference(t.comment,null,t),mark,true);
     const comment = esc(t.comment) + quoteWarning(t);
-    return `<div class="task-row${short ? " task-numbered" : ""}"><b class="task-title">${esc(title)}</b><span class="task-status chip ${ok?"ok":t.status==="не выполнено"?"bad":"warn"}">${esc(t.status)}</span>${comment?`<div class="task-comment">${comment}</div>`:""}${actions?`<div class="task-actions">${actions}</div>`:""}</div>`;
+    return `<div class="task-row${short ? " task-numbered" : ""}"><b class="task-title">${esc(title)}</b><span class="task-status chip ${ok?"ok":t.status==="не выполнено"?"bad":"warn"}">${esc(Object.hasOwn(shownStatus,t.status) ? shownStatus[t.status] : t.status)}</span>${comment?`<div class="task-comment">${comment}</div>`:""}${actions?`<div class="task-actions">${actions}</div>`:""}</div>`;
   };
   const bind = root => $$("[data-cell-jump]",root).forEach(button=>button.onclick=()=>{
     const jump = jumps[+button.dataset.cellJump];
@@ -165,8 +166,8 @@ function openRemarkCell(st,body,{sheet,ref},draw) {
   function open(index) {
     const sh = sheets[index];
     if (!sh || r>sh.rows || c>=sh.cols || sh.heights[r]===0) {
-      const reason = !sh ? "Указанный лист не найден." : "Ячейка скрыта или находится за пределами предпросмотра.";
-      body.innerHTML = `<div class="dv-target"><p>${esc(sheet ? sheet+"!"+ref : ref)} · ${reason}</p><button class="btn sm lock-ok">Открыть файл без перехода</button></div>`;
+      const reason = !sh ? uiTextGradingWorkflow("Указанный лист не найден.", "The specified sheet was not found.") : uiTextGradingWorkflow("Ячейка скрыта или находится за пределами предпросмотра.", "The cell is hidden or outside the preview.");
+      body.innerHTML = `<div class="dv-target"><p>${esc(sheet ? sheet+"!"+ref : ref)} · ${reason}</p><button class="btn sm lock-ok">${uiTextGradingWorkflow("Открыть файл без перехода", "Open file without jumping")}</button></div>`;
       $("button",body).onclick=draw;
       return;
     }
@@ -176,9 +177,9 @@ function openRemarkCell(st,body,{sheet,ref},draw) {
     draw();
   }
   if (sheet==null && sheets.length>1) {
-    body.innerHTML = `<div class="dv-target"><h3>На каком листе показать ${esc(ref)}?</h3>
-      <p class="muted small">В замечании не указан лист.</p>
-      ${sheets.map((s,i)=>`<button class="btn sm lock-ok" data-jump-sheet="${i}">${esc(s.name)}${s.hidden?" (скрыт)":""}</button>`).join(" ")}</div>`;
+    body.innerHTML = `<div class="dv-target"><h3>${uiTextGradingWorkflow("На каком листе показать", "Which sheet should be shown?")} ${esc(ref)}?</h3>
+      <p class="muted small">${uiTextGradingWorkflow("В замечании не указан лист.", "The comment does not name a sheet.")}</p>
+      ${sheets.map((s,i)=>`<button class="btn sm lock-ok" data-jump-sheet="${i}">${esc(s.name)}${s.hidden?uiTextGradingWorkflow(" (скрыт)", " (hidden)"):""}</button>`).join(" ")}</div>`;
     $$("[data-jump-sheet]",body).forEach(b=>b.onclick=()=>open(+b.dataset.jumpSheet));
   } else {
     // Пустая строка из проверки подстановок — тот же первый лист, что в numeric_sheet.
@@ -194,3 +195,7 @@ function showErrorCell(td) {
   td.classList.add("error-location");
 }
 /* @end */
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextGradingWorkflow(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

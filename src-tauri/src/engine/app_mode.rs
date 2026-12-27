@@ -78,6 +78,7 @@ impl Mode {
             && (matches!(
                 method,
                 "start_check"
+                    | "document_review" | "comparison_plan" | "compare_assignment_text" | "compare_archive_text" | "compare_group_reference"
                     | "resume_check"
                     | "trial_start"
                     | "enqueue"
@@ -89,6 +90,9 @@ impl Mode {
                     | "provider_info"
                     | "lmstudio_reload"
                     | "local_start"
+                    | "local_hardware"
+                    | "local_pull"
+                    | "local_cancel"
                     | "llama_start"
                     | "subject_install"
                     | "subject_execution_policy"
@@ -96,6 +100,7 @@ impl Mode {
                     | "comments_classify"
                     | "edit_photo_source"
                     | "edit_photo_page"
+                    | "save_annotated_png"
                     | "add_photo_work"
                     | "import_planned"
                     | "moodle_ws_fetch"
@@ -106,7 +111,7 @@ impl Mode {
                     && (!p.get("images").as_arr().is_empty() || super::docx::is_image(&p.get("path").str_or("")))))
         {
             if !super::edition::FULL { return Err(super::edition::NEED_FULL.into()); }
-            return Err("Для проверки и нейросети включите модуль «Проверка заданий» в настройках.".into());
+            return Err("Для проверки работ и нейросети включите модуль проверки в настройках.".into());
         }
         if self != Self::Full && matches!(method, "journal_add" | "finish_checkpoint") {
             return Err("Перенос оценок из ведомости в журнал доступен в полной версии.".into());

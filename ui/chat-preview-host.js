@@ -10,19 +10,19 @@ window.PreviewChat=(()=>{
   const placement=()=>frame?"docked":"window";
   function hide(){if(frame)frame.hidden=true;foreground(false);returnTo?.focus(); }
   function change(layout,ctx=null){
-    if(!enabled())throw Error("Этот режим предназначен только для локального стенда");
+    if(!enabled())throw Error(uiTextChatPreviewHost("Этот режим предназначен только для локального стенда", "This mode is for the local development preview only"));
     if(active?.closed){active=null;seed=null;queue=[];}
     if(active&&layout===placement()){
       if(ctx)queue.push(ctx);if(frame){frame.hidden=false;foreground(true);}active.focus();return;
     }
     const snap=active?(known(active)&&structuredClone(active.previewSnapshot?.())):null;
-    if(active&&!snap)throw Error("Дождитесь загрузки или завершите текущую операцию в чате.");
+    if(active&&!snap)throw Error(uiTextChatPreviewHost("Дождитесь загрузки или завершите текущую операцию в чате.", "Wait for loading to finish or complete the current chat operation."));
     let next=null,popup=null;
     if(layout==="window"){
       popup=window.open("about:blank","_blank","width=900,height=720");
-      if(!popup)throw Error("Браузер заблокировал отдельное окно. Разрешите всплывающие окна для локального стенда.");
+      if(!popup)throw Error(uiTextChatPreviewHost("Браузер заблокировал отдельное окно. Разрешите всплывающие окна для локального стенда.", "The browser blocked the separate window. Allow pop-ups for the local preview."));
     }else{
-      next=document.createElement("iframe");next.title="Диалог с ИИ";next.id="chatDockPreview";
+      next=document.createElement("iframe");next.title=uiTextChatPreviewHost("Диалог с ИИ", "AI chat");next.id="chatDockPreview";
       next.style.cssText="position:fixed;inset:0;width:100%;height:100%;z-index:2147483640;border:0;background:var(--paper)";
     }
     if(frame)frame.remove();else if(active&&!active.closed)active.close();
@@ -41,3 +41,7 @@ window.PreviewChat=(()=>{
     reset(){foreground(false);if(frame)frame.remove();else if(active&&!active.closed)active.close();active=null;frame=null;queue=[];seed=null;}
   };
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextChatPreviewHost(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

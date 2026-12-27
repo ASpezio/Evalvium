@@ -1,13 +1,13 @@
-﻿# Сборка и запуск «Проверки заданий» (Windows, PowerShell 5.1+)
+﻿# Сборка и запуск Evalvium (Windows, PowerShell 5.1+)
 # Использование:  powershell -ExecutionPolicy Bypass -File tools\build.ps1 [-Run] [-Force]
 param([switch]$Run, [switch]$Force, [switch]$NoPause, [switch]$Notify)
 $ErrorActionPreference = "Continue"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
-$exeName = "Проверка заданий.exe"
+$exeName = "Evalvium.exe"
 $exe = Join-Path $root $exeName
-$built = Join-Path $root "src-tauri\target\release\ProverkaZadaniy.exe"
+$built = Join-Path $root "src-tauri\target\release\Evalvium.exe"
 $log = Join-Path $root "build.log"
 
 function Say($t, $c = "Cyan") { Write-Host $t -ForegroundColor $c }
@@ -18,7 +18,8 @@ function NeedsBuild {
     if (-not (Test-Path $exe)) { return $true }
     $exeTime = (Get-Item $exe).LastWriteTime
     $src = @(Get-ChildItem -Recurse -File (Join-Path $root "src-tauri\src"), (Join-Path $root "ui"), (Join-Path $root "src-tauri\icons") -ErrorAction SilentlyContinue)
-    $src += Get-Item (Join-Path $root "src-tauri\Cargo.toml"), (Join-Path $root "src-tauri\tauri.conf.json") -ErrorAction SilentlyContinue
+    $src += Get-ChildItem -File (Join-Path $root "src-tauri") -ErrorAction SilentlyContinue
+    $src += Get-Item (Join-Path $root "tools\prepare_edition_ui.js") -ErrorAction SilentlyContinue
     $newest = ($src | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
     return ($newest -gt $exeTime)
 }
@@ -28,7 +29,7 @@ if (-not (NeedsBuild)) {
     exit 0
 }
 
-Say "=== Проверка заданий: сборка ==="
+Say "=== Evalvium: сборка ==="
 # 1. Rust
 $cargo = (Get-Command cargo -ErrorAction SilentlyContinue).Source
 if (-not $cargo) {
@@ -77,7 +78,7 @@ if (-not $rev) {
     foreach ($f in $files) { [void]$acc.Append((Get-FileHash -Algorithm SHA1 $f.FullName).Hash) }
     $rev = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes($acc.ToString()))) -replace "-", "").Substring(0, 7).ToLower()
 }
-$version = "v1.$num.0"
+$version = "v" + (Select-String -Path (Join-Path $root "src-tauri\Cargo.toml") -Pattern '^version = "(\d+\.\d+\.\d+)"').Matches[0].Groups[1].Value
 $info = "$version · сборка $num · $rev · $stamp"
 [IO.File]::WriteAllText((Join-Path $root "src-tauri\build_info.txt"), $info, (New-Object System.Text.UTF8Encoding $false))
 Say "Версия: $info"
@@ -87,7 +88,7 @@ Say "Собираю приложение (первый раз 3–7 минут, 
 $env:CARGO_TERM_COLOR = "never"
 "=== $(Get-Date) ===" | Out-File -FilePath $log -Encoding utf8
 Push-Location (Join-Path $root "src-tauri")
-& $cargo build --release 2>&1 | ForEach-Object {
+& $cargo build --release --locked 2>&1 | ForEach-Object {
     $line = "$_"
     Add-Content -Path $log -Value $line -Encoding UTF8
     if ($line -match "^(error|warning: unused)") { Write-Host $line -ForegroundColor Red }
@@ -101,27 +102,23 @@ if ($code -ne 0 -or -not (Test-Path $built)) {
     Say "Сборка не удалась. Подробности в файле build.log" Red
     if ($Notify) {
         Add-Type -AssemblyName System.Windows.Forms
-        [void][System.Windows.Forms.MessageBox]::Show("Сборка не удалась. Подробности — в файле build.log рядом с приложением.", "Проверка заданий — сборка", "OK", "Error")
+        [void][System.Windows.Forms.MessageBox]::Show("Сборка не удалась. Подробности — в файле build.log рядом с приложением.", "Evalvium — сборка", "OK", "Error")
     }
     if (-not $NoPause) { Read-Host "Нажмите Enter" }
     exit 1
 }
-# приложение открыто (или свёрнуто в трей) — файл занят, его не заменить
-$procName = [IO.Path]::GetFileNameWithoutExtension($exeName)
-$running = Get-Process -Name $procName -ErrorAction SilentlyContinue
+# Only the project build is replaced, never stop an unrelated installation.
+$running = Get-Process -Name Evalvium -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }
 if ($running) {
-    $close = $true
-    if ($Notify) {
-        Add-Type -AssemblyName System.Windows.Forms
-        $close = ([System.Windows.Forms.MessageBox]::Show("Приложение «Проверка заданий» сейчас открыто (возможно, в трее). Закрыть его, чтобы установить новую версию?", "Проверка заданий — сборка", "YesNo", "Question") -eq "Yes")
-    }
-    if ($close) { $running | Stop-Process -Force; Start-Sleep -Milliseconds 800 }
+    Say "Закройте Evalvium из папки проекта (в том числе из трея), затем повторите сборку." Red
+    if (-not $NoPause) { Read-Host "Нажмите Enter" }
+    exit 1
 }
 try {
     Copy-Item $built $exe -Force -ErrorAction Stop
 } catch {
     Say "Не удалось заменить $exeName — закройте приложение и запустите сборку снова." Red
-    if ($Notify) { [void][System.Windows.Forms.MessageBox]::Show("Не удалось заменить файл приложения: оно открыто. Закройте его (и в трее) и запустите сборку снова.", "Проверка заданий — сборка", "OK", "Warning") }
+    if ($Notify) { [void][System.Windows.Forms.MessageBox]::Show("Не удалось заменить файл приложения: оно открыто. Закройте его (и в трее) и запустите сборку снова.", "Evalvium — сборка", "OK", "Warning") }
     if (-not $NoPause) { Read-Host "Нажмите Enter" }
     exit 1
 }
@@ -132,29 +129,13 @@ Write-Host "    СБОРКА ГОТОВА: $info" -ForegroundColor Green
 Write-Host "  ============================================" -ForegroundColor Green
 Write-Host ""
 "=== готово: $info ===" | Add-Content -Path $log -Encoding UTF8
-# установленная копия (ярлык на рабочем столе) обновляется сразу
-$installed = Join-Path $env:LOCALAPPDATA "Programs\Проверка заданий\Проверка заданий.exe"
-$isInstalled = Test-Path $installed
-$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy'
-$installedEdition = (Get-ItemProperty $key -ErrorAction SilentlyContinue).Edition
-if ($isInstalled -and $installedEdition -in 'journal','checking') {
-    Say "Локальная полная сборка не заменяет отдельный модуль. Для его обновления используйте соответствующий установщик." Yellow
-    if ($Run) { Start-Process $exe }
-    exit 0
-}
-if ($isInstalled) {
-    & (Join-Path $PSScriptRoot "install.ps1") -Source $root -Quiet
-    Say "Установленное приложение обновлено: $installed" Green
-}
+# Local builds do not replace an installed copy implicitly. The dedicated
+# install script uses the same transactional NSIS path as release updates.
 if ($Notify) {
-    [Console]::Beep(880, 150); [Console]::Beep(1175, 220)
     Add-Type -AssemblyName System.Windows.Forms
-    if ($isInstalled) {
-        $ans = [System.Windows.Forms.MessageBox]::Show("Сборка готова, установленное приложение обновлено.`n`n$info`n`nЗапустить приложение?", "Проверка заданий — сборка готова", "YesNo", "Information")
-        if ($ans -eq "Yes") { Start-Process $installed }
-    } else {
-        $ans = [System.Windows.Forms.MessageBox]::Show("Сборка готова.`n`n$info`n`nУстановить приложение с ярлыком на рабочем столе?`n`nДа — установить и запустить, Нет — просто запустить, Отмена — ничего не делать.", "Проверка заданий — сборка готова", "YesNoCancel", "Information")
-        if ($ans -eq "Yes") { & (Join-Path $PSScriptRoot "install.ps1") -Source $root -Quiet; Start-Process $installed }
-        elseif ($ans -eq "No") { Start-Process $exe }
-    }
+    $ans = [System.Windows.Forms.MessageBox]::Show("Сборка готова.`n`n$info`n`nДа — установить, Нет — запустить из проекта, Отмена — ничего не делать.", "Evalvium — сборка готова", "YesNoCancel", "Information")
+    if ($ans -eq "Yes") {
+        & (Join-Path $PSScriptRoot "install.ps1") -Source $root
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+    } elseif ($ans -eq "No") { Start-Process $exe }
 } elseif ($Run) { Start-Process $exe }

@@ -73,7 +73,7 @@
       const b = document.createElement('button');
       b.type='button'; b.className='tour-time tour-seek'; b.textContent=time.textContent;
       const label=li.querySelector('strong')?.textContent||'Кадр '+(i+1);b.setAttribute('aria-label',time.textContent+' · '+label);
-      b.addEventListener('click',()=>{video.pause();pending=offsets[i]+.04;if(video.readyState)seek();else video.load();});
+      b.addEventListener('click',()=>{const d=video.closest('details.archive-video');if(d)d.open=true;video.pause();pending=offsets[i]+.04;if(video.readyState)seek();else video.load();});
       time.replaceWith(b);
     });
     video.addEventListener('loadedmetadata',light);video.addEventListener('durationchange',light);
@@ -94,8 +94,8 @@
       desk.classList.add('cut-ready');
       const narrow=matchMedia('(max-width:760px)');
       const picker=document.createElement('label');picker.className='cut-picker';
-      const text=document.createElement('span');text.textContent='Выбрать запись';
-      const selectFilm=document.createElement('select');selectFilm.setAttribute('aria-label','Выбрать запись из восьми');
+      const text=document.createElement('span');text.textContent='Выбрать учебный кадр';
+      const selectFilm=document.createElement('select');selectFilm.setAttribute('aria-label','Выбрать учебный кадр из восьми');
       choices.forEach((a,i)=>{const o=document.createElement('option');o.value=films[i].id;o.textContent=String(i+1).padStart(2,'0')+' · '+a.querySelector('.cut-track-name').firstChild.textContent;selectFilm.append(o)});
       picker.append(text,selectFilm);desk.querySelector('.cut-index-head').after(picker);
       let activeFilm=null;
@@ -106,14 +106,6 @@
         if(changed){activeFilm?.querySelector('video')?.pause();activeFilm=chosen}
         films.forEach(f=>{f.hidden=f!==chosen});
         choices.forEach((a,i)=>i===index?a.setAttribute('aria-current','true'):a.removeAttribute('aria-current'));
-        const link=chosen.querySelector('.cut-source:not([hidden])');
-        if(link){
-          const v=document.createElement('video');v.controls=true;v.muted=true;v.playsInline=true;v.preload='none';
-          v.width=Number(link.dataset.width);v.height=Number(link.dataset.height);
-          v.poster=link.querySelector('img').src;v.src=link.href;
-          v.setAttribute('aria-label',chosen.querySelector('h3').textContent);v.setAttribute('aria-describedby',chosen.querySelector('figcaption').id);
-          link.hidden=true;link.after(v);wireFilm(link.closest('figure'),v);
-        }
         if(narrow.matches){
           const item=choices[index],rail=item.closest('ol');
           if(rail)rail.scrollLeft=Math.max(0,item.parentElement.offsetLeft-rail.offsetLeft);
@@ -135,106 +127,25 @@
   }
 
 
-  // The reader owns both viewers after their first choice. Returning to the viewport
-  // is never a reason to undo that choice; only an explicit button starts the cycle again.
-  if(reel && 'IntersectionObserver' in window){
-    const reduced=matchMedia('(prefers-reduced-motion: reduce)');
-    const initialHash=location.hash.slice(1);
-    let automatic=!reduced.matches && ![...reel.films,...panels,...tabs].some(el=>el.id===initialHash);
-    const sceneMeter=makeStageMeter(), sceneMs=5500;
-    let sceneTimer=0, roll=null, sceneFrame=null, rollVisible=false, sceneVisible=false;
-    const controls=[],bound=new WeakSet(),systemPause=new WeakSet(),resetting=new WeakSet();
-    function stopRoll(){
-      if(roll&&!roll.paused){systemPause.add(roll);roll.pause();}
-    }
-    function setAutomatic(value,stop=false){
-      automatic=Boolean(value&&!reduced.matches);
-      controls.forEach(({button,state})=>{
-        button.disabled=reduced.matches;
-        button.setAttribute('aria-pressed',String(automatic));
-        button.textContent=reduced.matches?'Автопоказ недоступен':automatic?'Остановить автопоказ':'Включить автопоказ';
-        state.textContent=reduced.matches?'Уменьшение движения':automatic?'По кругу':'Ручной режим';
-      });
-      if(!automatic){clearTimeout(sceneTimer);sceneMeter.clear();if(stop)stopRoll();}
-      else sync();
-    }
-    function addSwitch(after,hint){
-      const tools=document.createElement('div'),button=document.createElement('button'),state=document.createElement('span');
-      tools.className='tour-cycle';state.className='tour-cycle-state';state.setAttribute('aria-hidden','true');
-      button.type='button';button.className='tour-cycle-button';button.title=hint;tools.append(button,state);after.after(tools);
-      controls.push({button,state});button.addEventListener('click',()=>setAutomatic(!automatic,true));
-    }
-    function sync(){
-      clearTimeout(sceneTimer);sceneMeter.clear();
-      if(!automatic||document.hidden){if(document.hidden)stopRoll();return;}
-      if(rollVisible && roll && roll.paused){
-        const v=roll;
-        // A replay of an ended HTML video seeks back to zero. This single seek belongs to the player.
-        if(v.ended)resetting.add(v);
-        v.play().catch(err=>{
-          if(automatic&&v===roll&&rollVisible&&err.name!=='AbortError')setAutomatic(false,true);
-        });
-      }
-      if(sceneVisible){
-        sceneTimer=setTimeout(()=>{
-          if(automatic&&sceneVisible&&!document.hidden)select((selectedScene+1)%panels.length,false);
-        },sceneMs);
-        sceneMeter.wait(tabs[selectedScene],sceneMs);
-      }
-    }
-    const observer=new IntersectionObserver(entries=>{
-      for(const entry of entries){
-        const seen=entry.isIntersecting&&entry.intersectionRatio>=.18;
-        if(entry.target===roll){rollVisible=seen;if(!seen)stopRoll();}
-        if(entry.target===sceneFrame)sceneVisible=seen;
-      }
-      sync();
-    },{threshold:[0,.18],rootMargin:'-4% 0px -3% 0px'});
-    reelChanged=()=>{
-      if(roll)observer.unobserve(roll);
-      roll=reel.current()?.querySelector('video')||null;rollVisible=false;
-      if(!roll)return;
-      const v=roll;
-      if(!bound.has(v)){
-        bound.add(v);
-        v.addEventListener('ended',()=>{
-          if(automatic&&v===roll&&rollVisible&&!document.hidden){
-            reel.choose(reel.films[(reel.films.indexOf(reel.current())+1)%reel.films.length].id);
-          }
-        });
-        v.addEventListener('pause',()=>{
-          if(systemPause.delete(v)||v!==roll||v.ended||document.hidden||!rollVisible)return;
-          if(automatic)setAutomatic(false);
-        });
-        v.addEventListener('seeking',()=>{
-          if(resetting.delete(v)&&v.currentTime<.2)return;
-          if(v===roll&&automatic)setAutomatic(false);
-        });
-        v.addEventListener('playing',()=>{resetting.delete(v);if(v===roll&&automatic&&(!rollVisible||document.hidden))stopRoll();});
-        v.addEventListener('volumechange',()=>{if(v===roll&&automatic&&!v.muted)setAutomatic(false);});
-      }
-      observer.observe(v);
-    };
-    sceneChanged=()=>{
-      clearTimeout(sceneTimer);sceneMeter.clear();if(sceneFrame)observer.unobserve(sceneFrame);
-      sceneVisible=false;sceneFrame=panels[selectedScene]?.querySelector('.tour-frame')||null;
-      if(sceneFrame)observer.observe(sceneFrame);
-    };
-    const manual=e=>{
-      if(!e.target.closest?.('.tour-cycle-button')&&automatic)setAutomatic(false);
-    };
-    section.addEventListener('click',manual,true);
-    section.addEventListener('change',manual,true);
-    section.addEventListener('keydown',e=>{if(['Enter',' ','Home','End','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key))manual(e);},true);
-    // Reaching an interactive item with Tab should not make it vanish before activation.
-    section.addEventListener('focusin',e=>{if(e.target.matches?.(':focus-visible')&&!e.target.closest('.tour-cycle-button'))manual(e);});
-    addEventListener('hashchange',()=>{if(reel.films.some(f=>'#'+f.id===location.hash)||fromHash()>=0)setAutomatic(false);});
-    document.addEventListener('visibilitychange',sync);
-    reduced.addEventListener('change',()=>{setAutomatic(false,true);});
-    addSwitch(desk.querySelector('.cut-intro'),'Следующая запись начнётся, когда закончится текущая.');
-    addSwitch(list,'Следующий экран появится через пять с половиной секунд.');
-    setAutomatic(automatic);reelChanged();sceneChanged();
+  // Optional rotation applies only to actual current stills, not archived videos.
+  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const tools=document.createElement('div'),cycle=document.createElement('button'),state=document.createElement('span');
+  tools.className='tour-cycle';cycle.className='tour-cycle-button';cycle.type='button';state.className='tour-cycle-state';
+  tools.append(cycle,state);list.after(tools);
+  let automatic=false,timer=0,sceneVisible=false;const meter=makeStageMeter(),period=5500;
+  function refreshCycle(){
+    clearTimeout(timer);meter.clear();
+    cycle.disabled=reduced.matches;cycle.setAttribute('aria-pressed',String(automatic));
+    cycle.textContent=reduced.matches?'Автопоказ недоступен':automatic?'Остановить автопоказ фото':'Включить автопоказ фото';
+    state.textContent=reduced.matches?'Уменьшение движения':automatic?'По кругу':'Ручной режим';
+    if(automatic&&sceneVisible&&!document.hidden){timer=setTimeout(()=>{if(automatic&&sceneVisible&&!document.hidden)select((selectedScene+1)%panels.length,false);refreshCycle()},period);meter.wait(tabs[selectedScene],period);}
   }
+  cycle.addEventListener('click',()=>{automatic=!automatic&&!reduced.matches;refreshCycle()});
+  if('IntersectionObserver' in window)new IntersectionObserver(e=>{sceneVisible=e[0].isIntersecting;refreshCycle()},{threshold:.1}).observe(list);else sceneVisible=true;
+  const manual=e=>{if(automatic&&!e.target.closest?.('.tour-cycle-button')){automatic=false;refreshCycle()}};
+  section.addEventListener('click',manual,true);section.addEventListener('focusin',manual,true);
+  section.addEventListener('change',manual,true);document.addEventListener('visibilitychange',refreshCycle);
+  reduced.addEventListener('change',()=>{automatic=false;refreshCycle()});sceneChanged=refreshCycle;refreshCycle();
 
   const dialog = section.querySelector('.tour-dialog');
   if (!dialog || typeof dialog.showModal !== 'function') return;

@@ -280,6 +280,27 @@ fn revision(c: &Connection) -> ResultS<Revision> {
     )
     .map_err(sql)
 }
+/// On initial open, check the physical SQLite file once without loading any
+/// extra student records. Regular grade writes retain the existing revision fence.
+#[cfg(not(feature = "checking-only"))]
+pub(super) fn startup_check(d: &Path) -> ResultS<()> {
+    readonly(d, || {
+        if active(d).map_err(as_io)? {
+            let c = open(d, false).map_err(as_io)?;
+            let ok: String = c
+                .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+                .map_err(|e| as_io(sql(e)))?;
+            if ok != "ok" {
+                return Err(as_io(
+                    "Проверка целостности SQLite не пройдена. Исходная база сохранена.".into(),
+                ));
+            }
+        }
+        Ok(())
+    })
+    .map_err(error)
+}
+
 fn load_db(d: &Path) -> ResultS<(Json, Revision)> {
     let mut c = open(d, false)?;
     let tx = c.transaction().map_err(sql)?;
@@ -525,7 +546,33 @@ fn local(d: &Path) -> ResultS<()> {
     }
     Ok(())
 }
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn local(d: &Path) -> ResultS<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+    let p = d.canonicalize().map_err(error)?;
+    let path = CString::new(p.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut stat = std::mem::MaybeUninit::<libc::statfs>::uninit();
+    // Darwin libc supplies the right layout on both Apple Silicon and Intel.
+    if unsafe { libc::statfs(path.as_ptr(), stat.as_mut_ptr()) } != 0 {
+        return Err(error(std::io::Error::last_os_error()));
+    }
+    let stat = unsafe { stat.assume_init() };
+    let name: Vec<u8> = stat
+        .f_fstypename
+        .iter()
+        .take_while(|&&b| b != 0)
+        .map(|&b| b as u8)
+        .collect();
+    if stat.f_flags & (libc::MNT_LOCAL as u32) != 0
+        && stat.f_flags & (libc::MNT_RDONLY as u32) == 0
+        && (name == b"apfs" || name == b"hfs")
+    {
+        Ok(())
+    } else {
+        Err("Для SQLite нужен доступный для записи локальный том APFS или HFS+.".into())
+    }
+}
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn local(_: &Path) -> ResultS<()> {
     Err("Рабочий SQLite пока не проверен для этой платформы".into())
 }
@@ -749,6 +796,8 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         return Err(RESTRICTED.into());
     }
     core.ensure_loaded()?;
+    #[cfg(not(feature = "checking-only"))]
+    let history = super::journal_versions::MigrationCapture::begin(core)?;
     let d = &core.data_dir;
     let p = d.join("journal.json");
     let mut live = core.journal.lock().unwrap_or_else(|e| e.into_inner());
@@ -768,16 +817,12 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
     }
     let mut copy = String::new();
     if !m {
-        let bytes = match vault::read_document(&p) {
-            Ok(b) => b,
+        let (bytes, fresh) = match vault::read_document(&p) {
+            Ok(b) => (b, false),
             Err(e) if !has && e.kind() == io::ErrorKind::NotFound => {
-                let fresh = live.checked_document()?.pretty().into_bytes();
-                if target == "sqlite" {
-                    // Один явно зафиксированный исходный документ даже в профиле
-                    // без сделанной ранее записи; это даёт восстановление на первой границе.
-                    put_verified(&p, &fresh)?;
-                }
-                fresh
+                // Do not turn an unreadable live journal into a fresh source.
+                live.ensure_readable()?;
+                (live.checked_document()?.pretty().into_bytes(), true)
             }
             Err(e) => return Err(error(e)),
         };
@@ -792,7 +837,16 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         if has && checked_db(d)? != raw {
             return Err(ERR_AMBIG.into());
         }
+        if target == "sqlite" || has {
+            #[cfg(not(feature = "checking-only"))]
+            history.capture(&raw)?;
+        }
         if target == "sqlite" {
+            if fresh {
+                // Один явно зафиксированный исходный документ даже в профиле
+                // без сделанной ранее записи; это даёт восстановление на первой границе.
+                put_verified(&p, &bytes)?;
+            }
             copy = backup(d, &bytes)?;
             if !has {
                 let staging = staging(d)?;
@@ -831,6 +885,8 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         {
             return Err("Обратный экспорт не совпал; SQLite остаётся основным.".into());
         }
+        #[cfg(not(feature = "checking-only"))]
+        history.capture(&raw)?;
         crate::journal_storage_fault(d, "before_json_marker");
         put_verified(&p, &bytes)?;
         crate::journal_storage_fault(d, "after_json_marker");
@@ -849,6 +905,204 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         .with("backup", copy)
         .with("verified", true))
 }
+// Raw physical files are used only for a user-approved recovery fence. No data
+// is interpreted as a journal here, and no symlink or ambiguous marker is accepted.
+#[cfg(not(feature = "checking-only"))]
+fn physical_names() -> Vec<String> {
+    vec![
+        "journal.json".into(),
+        DB.into(),
+        format!("{DB}-wal"),
+        format!("{DB}-shm"),
+        format!("{DB}-journal"),
+    ]
+}
+#[cfg(not(feature = "checking-only"))]
+fn raw_digest(p: &Path) -> ResultS<(u64, [u8; 32])> {
+    use sha2::{Digest, Sha256};
+    let meta = fs::symlink_metadata(p).map_err(error)?;
+    if !meta.is_file() {
+        return Err("Вместо файла журнала обнаружена ссылка или папка.".into());
+    }
+    if meta.len() > 512 << 20 {
+        return Err("Физический файл слишком велик для автоматического восстановления; исходный файл сохранён.".into());
+    }
+    let mut f = fs::File::open(p).map_err(error)?;
+    let mut h = Sha256::new();
+    let mut buf = [0u8; 65536];
+    let mut len = 0u64;
+    loop {
+        let n = f.read(&mut buf).map_err(error)?;
+        if n == 0 {
+            break;
+        }
+        len += n as u64;
+        h.update(&buf[..n]);
+    }
+    if len != meta.len() {
+        return Err("Файлы журнала изменились во время проверки.".into());
+    }
+    Ok((len, h.finalize().into()))
+}
+#[cfg(not(feature = "checking-only"))]
+fn raw_token(d: &Path) -> ResultS<String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    for name in physical_names() {
+        h.update(name.as_bytes());
+        h.update([0u8]);
+        let p = d.join(name);
+        match fs::symlink_metadata(&p) {
+            Ok(m) if m.is_file() => {
+                let (n, hash) = raw_digest(&p)?;
+                h.update([1]);
+                h.update(n.to_le_bytes());
+                h.update(hash);
+            }
+            Ok(_) => return Err("Вместо файла журнала обнаружена ссылка или папка.".into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => h.update([0]),
+            Err(e) => return Err(error(e)),
+        }
+    }
+    Ok(vault::hex(&h.finalize()))
+}
+#[cfg(not(feature = "checking-only"))]
+pub(super) fn recovery_token(d: &Path) -> ResultS<String> {
+    let _g = lock(d)?;
+    raw_token(d)
+}
+/// Recovery is explicit and preserves the exact original bytes in a separate
+/// quarantine before publishing the verified replacement. Unknown markers
+/// are never treated as JSON, and a crash with a missing DB stays fail-closed.
+#[cfg(not(feature = "checking-only"))]
+pub(super) fn recover_from_snapshot(d: &Path, doc: &Json, expected: &str) -> ResultS<()> {
+    validate(doc)?;
+    if vault::is_locked_in(d) {
+        return Err("Сначала разблокируйте профиль.".into());
+    }
+    let _g = lock(d)?;
+    if raw_token(d)? != expected {
+        return Err("Файлы журнала изменились. Откройте предпросмотр заново.".into());
+    }
+    let p = d.join("journal.json");
+    // A valid known SQLite marker can be recovered, including a missing DB.
+    // Unknown/contradictory markers require separate manual recovery.
+    let sqlite = marker(&p)?;
+    if sqlite {
+        allow_sql(d)?;
+        local(d)?;
+        if checked_db(d).is_ok() {
+            return Err("Журнал уже читается. Повторите чтение перед восстановлением.".into());
+        }
+    } else {
+        if active(d)? {
+            return Err(ERR_AMBIG.into());
+        }
+        if vault::read_to_string(&p)
+            .ok()
+            .and_then(|s| Journal::parse_document(&s).ok())
+            .is_some()
+        {
+            return Err("Журнал уже читается. Повторите чтение перед восстановлением.".into());
+        }
+    }
+    // Stage and verify the replacement before touching any original.
+    let prepared = if sqlite {
+        let s = staging(d)?;
+        build(s.path(), doc)?;
+        Some(s)
+    } else {
+        None
+    };
+    let backups = d.join("backups");
+    fs::create_dir_all(&backups).map_err(error)?;
+    if !fs::symlink_metadata(&backups).is_ok_and(|m| m.is_dir()) {
+        return Err("Папка резервных копий недоступна.".into());
+    }
+    let q = backups.join(format!(
+        "journal-recovery-{}-{}",
+        super::core::now_s(),
+        vault::hex(&super::crypto::random(8)?)
+    ));
+    fs::create_dir(&q).map_err(error)?;
+    for name in physical_names() {
+        let src = d.join(&name);
+        if !exists(&src)? {
+            continue;
+        }
+        let dst = q.join(&name);
+        // Keep exact bytes, including encrypted envelopes and damaged bytes.
+        let mut input = fs::File::open(&src).map_err(error)?;
+        let mut out = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&dst)
+            .map_err(error)?;
+        io::copy(&mut input, &mut out)
+            .and_then(|_| out.sync_all())
+            .map_err(error)?;
+        drop(out);
+        if raw_digest(&src)? != raw_digest(&dst)? {
+            return Err(
+                "Не удалось подтвердить копию повреждённого файла. Оригинал сохранён.".into(),
+            );
+        }
+    }
+    sync_dir(&q)?;
+    sync_dir(&backups)?;
+    if raw_token(d)? != expected {
+        return Err("Файлы журнала изменились. Оригинал и резервная копия сохранены.".into());
+    }
+    if let Some(stage) = prepared {
+        // All application connections honour journal-storage.lock. Existing
+        // WAL/shm must not accompany the replacement DB. Move into the
+        // quarantine (exact backups already exist), not unlink. If a move
+        // fails, rollback the already moved files; a crash still leaves raw
+        // originals in the quarantine and a valid marker that refuses fallback.
+        let mut moved = Vec::new();
+        let install = (|| -> ResultS<()> {
+            for name in physical_names().into_iter().filter(|n| n != "journal.json") {
+                let src = d.join(&name);
+                if !exists(&src)? {
+                    continue;
+                }
+                let dst = q.join(format!("moved-{name}"));
+                move_durable(&src, &dst)?;
+                moved.push((src, dst));
+            }
+            move_durable(&stage.path().join(DB), &d.join(DB))?;
+            sync_dir(d)?;
+            Ok(())
+        })();
+        if let Err(e) = install {
+            // If a verified new DB was published, do not overwrite it on a
+            // later sync failure. Retain the quarantine for explicit review.
+            if !d.join(DB).exists() {
+                for (src, dst) in moved.into_iter().rev() {
+                    if !src.exists() {
+                        let _ = move_durable(&dst, &src);
+                    }
+                }
+            }
+            return Err(format!("{e} Исходные байты сохранены в резервных копиях."));
+        }
+        if checked_db(d)? != *doc {
+            return Err(
+                "Восстановленная база не совпала с копией. Исходные файлы сохранены.".into(),
+            );
+        }
+    } else {
+        vault::write_sealed_atomic(&p, doc.pretty().as_bytes()).map_err(error)?;
+        let text = vault::read_to_string(&p).map_err(error)?;
+        if Journal::parse_document(&text)? != *doc {
+            return Err(
+                "Восстановленный журнал не совпал с копией. Исходный файл сохранён.".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Только новый отдельный каталог полного переносимого бэкапа (не restore).
 pub(super) fn portable_snapshot(from: &Path, to: &Path) -> io::Result<()> {
     let src = dir(from).map_err(as_io)?;

@@ -5,19 +5,19 @@ function journalPreview(form, readOptions, closeForm) {
   panel.className = "modal-veil jp";
   const find = (s) => $(s, panel);
   const fields = [
-    ["attendance", "Показывать посещаемость", '[data-jp="attendance"]'],
-    ["competencies", "Включить аналитику компетенций", "#jeSkills"],
-    ["round_average", "Округлять средний балл", "#jeRoundAvg"],
+    ["attendance", JText("Показывать посещаемость", "Show attendance"), '[data-jp="attendance"]'],
+    ["competencies", JText("Включить аналитику компетенций", "Include competency analysis"), "#jeSkills"],
+    ["round_average", JText("Округлять средний балл", "Round average grade"), "#jeRoundAvg"],
   ];
-  panel.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-label="Предпросмотр выгрузки">
-    <div class="modal-head"><h2>Предпросмотр выгрузки</h2><button class="btn ghost sm" id="jpOptions">Все параметры</button></div>
+  panel.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-label="${JText("Предпросмотр выгрузки", "Export preview")}">
+    <div class="modal-head"><h2>${JText("Предпросмотр выгрузки", "Export preview")}</h2><button class="btn ghost sm" id="jpOptions">${JText("Все параметры", "All options")}</button></div>
     <div class="jp-opts">${fields.map(([id,label,selector])=>`<label class="idea"><input class="cbx" id="jp-${id}" type="checkbox" ${$(selector,form).checked?"checked":""}>${label}</label>`).join("")}</div>
-    <div class="jp-nav"><button class="btn sm" data-layout="xlsx">Макет Excel (.xlsx)</button>
-      <button class="btn sm" data-layout="docx">Макет Word (.docx)</button>
-      <select class="select input sm" id="jpSheet" aria-label="Лист или страница"></select></div>
+    <div class="jp-nav"><button class="btn sm" data-layout="xlsx">${JText("Макет Excel (.xlsx)", "Excel layout (.xlsx)")}</button>
+      <button class="btn sm" data-layout="docx">${JText("Макет Word (.docx)", "Word layout (.docx)")}</button>
+      <select class="select input sm" id="jpSheet" aria-label="${JText("Лист или страница", "Sheet or page")}"></select></div>
     <div class="jp-scroll" tabindex="0"></div>
-    <div class="modal-foot"><small id="jpInfo" class="muted" role="status"></small><button class="btn ghost" id="jpClose">Закрыть</button>
-      <button class="btn primary" data-save-layout="xlsx">Скачать .xlsx</button><button class="btn primary" data-save-layout="docx">Скачать .docx</button></div>
+    <div class="modal-foot"><small id="jpInfo" class="muted" role="status"></small><button class="btn ghost" id="jpClose">${JText("Закрыть", "Close")}</button>
+      <button class="btn primary" data-save-layout="xlsx">${JText("Скачать .xlsx", "Save .xlsx")}</button><button class="btn primary" data-save-layout="docx">${JText("Скачать .docx", "Save .docx")}</button></div>
   </section>`;
   document.body.appendChild(panel);
   const sheet = find("#jpSheet"), area = find(".jp-scroll"), info = find("#jpInfo");
@@ -95,7 +95,7 @@ function journalPreview(form, readOptions, closeForm) {
       `<table class="jp-grid" style="width:${total*7+p.widths.length*6+54}px"><colgroup><col style="width:54px">${cols}</colgroup>
        <thead><tr><th scope="row"></th>${p.widths.map((_,i)=>`<th${pin(p.blocks[0],i)}>${column(i)}</th>`).join("")}</tr></thead>
        ${p.blocks.map((b,i)=>`<tbody>${table(b,i)}</tbody>`).join("")}</table>`;
-    info.textContent = doc ? "А4 · альбомная ориентация. Переносы зависят от шрифтов Word." : "Выберите ячейку, чтобы увидеть значение или формулу.";
+    info.textContent = doc ? JText("А4 · альбомная ориентация. Переносы зависят от шрифтов Word.", "A4, landscape. Line breaks depend on the fonts available in Word.") : JText("Выберите ячейку, чтобы увидеть значение или формулу.", "Select a cell to see its value or formula.");
     area.scrollTo(0,0);
   }
   area.onfocusin = e => { if (e.target.dataset.cell) info.textContent=e.target.dataset.cell; };
@@ -103,11 +103,11 @@ function journalPreview(form, readOptions, closeForm) {
   function select(key) {
     fmt=key;
     tabs.forEach(b=>{b.classList.toggle("primary",key===b.dataset.layout); b.setAttribute("aria-pressed",String(key===b.dataset.layout));});
-    sheet.replaceChildren(...(layouts[key]?.pages || []).map((p,i)=>new Option(p.name || `Лист ${i+1} · ${p.title}`,i)));
+    sheet.replaceChildren(...(layouts[key]?.pages || []).map((p,i)=>new Option(p.name || `${JText("Лист", "Sheet")} ${i+1} · ${p.title}`,i)));
     render();
     if (loading) {
-      info.textContent = "Формирую таблицы…";
-      area.innerHTML = `<div class="thinking" role="status"><div class="spinner" aria-hidden="true"></div>Формирую макет ${key === "docx" ? "Word" : "Excel"}…</div>`;
+      info.textContent = JText("Формирую таблицы…", "Preparing tables…");
+      area.innerHTML = `<div class="thinking" role="status"><div class="spinner" aria-hidden="true"></div>${JText("Формирую макет", "Preparing layout")} ${key === "docx" ? "Word" : "Excel"}…</div>`;
     }
   }
   tabs.forEach(b=>b.onclick=()=>select(b.dataset.layout));
@@ -127,7 +127,7 @@ function journalPreview(form, readOptions, closeForm) {
       if(ticket!==generation)return;
       loading = false;
       info.textContent=String(e);
-      area.innerHTML = `<button class="btn" type="button" id="jpRetry">Повторить предпросмотр</button>`;
+      area.innerHTML = `<button class="btn" type="button" id="jpRetry">${JText("Повторить предпросмотр", "Retry preview")}</button>`;
       find("#jpRetry").onclick = refresh;
     } finally { if (ticket===generation) { area.removeAttribute("aria-busy"); syncSaveAvailability(); } }
   }
@@ -143,11 +143,11 @@ function journalPreview(form, readOptions, closeForm) {
     btn.focus({preventScroll:true});
     let progressOpened = false;
     try {
-      const path=await pickSave(`Журнал_${(options.group||"все группы").replace(/[\\/:*?"<>|]/g,"")}.${format}`,format);
+      const path=await pickSave(`${JText("Журнал_", "Gradebook_")}${(options.group||JText("все группы", "all groups")).replace(/[\\/:*?"<>|]/g,"")}.${format}`,format);
       if(!path || !panel.isConnected)return;
       progressOpened = true;
-      const saved = await withProgress(`Журнал в ${format === "docx" ? "Word" : "Excel"}`,
-        step => { step("Записываю файл журнала…", null); return api("journal_export",{...options,path}); }, path, {opener:btn});
+      const saved = await withProgress(`${JText("Журнал в", "Gradebook in")} ${format === "docx" ? "Word" : "Excel"}`,
+        step => { step(JText("Записываю файл журнала…", "Writing gradebook file…"), null); return api("journal_export",{...options,path}); }, path, {opener:btn});
       if (saved) await JournalInsights.refreshGrade(options);
       else if (panel.isConnected) await refresh();
     } catch(e){if (panel.isConnected) { await refresh(); info.textContent=String(e); }}

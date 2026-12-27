@@ -49,7 +49,7 @@ async function listen(fn) {
   const root = path.join(__dirname, "..");
   const bin = "devserver"+(process.platform==="win32"?".exe":"");
   const target = process.env.CARGO_TARGET_DIR || path.join(__dirname, "devserver/target");
-  const svr = spawn(path.join(target,"release",bin), ["serve", String(port), "ui"], {
+  const svr = spawn(path.join(target,process.env.PV_BUILD||"release",bin), ["serve", String(port), "ui"], {
     cwd:root,env:{...process.env,PROVERKA_DATA:dir},stdio:["ignore","ignore","inherit"]
   });
   let browser,page;

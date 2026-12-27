@@ -237,3 +237,194 @@ pub(super) fn source(core: &Core, args: &Json) -> Result<Json, String> {
         .with("page_key", format!("{:016x}", p.hash))
         .with("prepared", reference(p).is_some()))
 }
+
+// A teacher's markup is a new, explicit PNG export, not an OCR page. Do not
+// attach it to Work, alter a grade, touch the prepared-photo references, or
+// write unencrypted bytes into an application profile.
+#[cfg(not(feature = "journal-only"))]
+const ANNOTATION_MAX: usize = 16 * 1024 * 1024;
+#[cfg(not(feature = "journal-only"))]
+fn annotation_png(bytes: &[u8]) -> bool {
+    if bytes.len() < 57
+        || bytes.len() > ANNOTATION_MAX
+        || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+    {
+        return false;
+    }
+    let Some((w, h)) = imgfit::dims(bytes) else {
+        return false;
+    };
+    if w == 0 || h == 0 || w.max(h) > 4096 || u64::from(w) * u64::from(h) > 12_000_000 {
+        return false;
+    }
+    // Canvas encodes 8-bit RGB/RGBA, non-interlaced. Verify every chunk,
+    // complete IDAT/IEND and CRC without inflating untrusted compressed data.
+    if bytes[24] != 8 || !matches!(bytes[25], 2 | 6) || bytes[26..29] != [0, 0, 0] {
+        return false;
+    }
+    let mut at = 8;
+    let mut image = false;
+    let mut chunks = 0;
+    while at + 12 <= bytes.len() {
+        chunks += 1;
+        if chunks > 8192 {
+            return false;
+        }
+        let len = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
+        if len > bytes.len() - at - 12 {
+            return false;
+        }
+        let end = at + 8 + len;
+        let tag = &bytes[at + 4..at + 8];
+        let crc = u32::from_be_bytes(bytes[end..end + 4].try_into().unwrap());
+        if super::zip::crc32(&bytes[at + 4..end]) != crc {
+            return false;
+        }
+        if tag == b"IHDR" && at != 8 {
+            return false;
+        }
+        if tag == b"IDAT" && len > 0 {
+            image = true;
+        }
+        at = end + 4;
+        if tag == b"IEND" {
+            return image && len == 0 && at == bytes.len();
+        }
+    }
+    false
+}
+
+#[cfg(not(feature = "journal-only"))]
+pub(super) fn export_annotation(core: &Core, p: &Json) -> Result<Json, String> {
+    use std::{io::Write, path::PathBuf};
+    let en = core.settings().get("ui_language").as_str() == Some("en");
+    let t = |ru: &str, en_text: &str| {
+        if en {
+            en_text.to_owned()
+        } else {
+            ru.to_owned()
+        }
+    };
+    if vault::is_locked_in(&core.data_dir) {
+        return Err(t(
+            "Сначала откройте хранилище.",
+            "Unlock the storage first.",
+        ));
+    }
+    let malformed = || {
+        t(
+            "Нужен целый PNG изображения до 4096 пикселей, 12 мегапикселей и 16 МиБ.",
+            "A complete PNG is required: at most 4096 pixels per side, 12 megapixels and 16 MiB.",
+        )
+    };
+    let b64 = p
+        .get("data")
+        .as_str()
+        .and_then(|v| v.strip_prefix("data:image/png;base64,"))
+        .ok_or_else(malformed)?;
+    if b64.len() > ANNOTATION_MAX.div_ceil(3) * 4
+        || b64.len() % 4 != 0
+        || !b64
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'/' | b'='))
+    {
+        return Err(malformed());
+    }
+    let bytes = super::api::b64_decode(b64);
+    if !annotation_png(&bytes) {
+        return Err(malformed());
+    }
+    let path = p.get("path").as_str().unwrap_or("");
+    let proposed = Path::new(path);
+    let bad_path = || {
+        t(
+            "Выберите новый локальный файл PNG вне папки данных приложения.",
+            "Choose a new local PNG outside the application profile.",
+        )
+    };
+    if !proposed.is_absolute()
+        || path.starts_with("//")
+        || path.starts_with("\\\\")
+        || !proposed
+            .extension()
+            .and_then(|x| x.to_str())
+            .is_some_and(|x| x.eq_ignore_ascii_case("png"))
+    {
+        return Err(bad_path());
+    }
+    let parent = proposed
+        .parent()
+        .and_then(|x| x.canonicalize().ok())
+        .filter(|x| x.is_dir())
+        .ok_or_else(bad_path)?;
+    let profile = core.data_dir.canonicalize().map_err(|_| bad_path())?;
+    let inside = parent.starts_with(&profile)
+        || (cfg!(windows) && {
+            let a = parent.to_string_lossy().to_lowercase();
+            let b = profile.to_string_lossy().to_lowercase();
+            a == b || a.starts_with(&(b + "\\"))
+        });
+    if inside {
+        return Err(bad_path());
+    }
+    let target = parent.join(proposed.file_name().ok_or_else(bad_path)?);
+    // Reject even a missing registered submission/task path: creating a new
+    // annotation there must not silently become the student's new source.
+    let same_target = |name: &str| -> bool {
+        let original = Path::new(name);
+        let resolved = original.canonicalize().ok().or_else(|| {
+            Some(
+                original
+                    .parent()?
+                    .canonicalize()
+                    .ok()?
+                    .join(original.file_name()?),
+            )
+        });
+        resolved.is_some_and(|x: PathBuf| core::same_profile_path(&x, &target))
+    };
+    {
+        let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
+        if ws.tasks.iter().any(|x| same_target(&x.path))
+            || ws
+                .works
+                .iter()
+                .any(|x| same_target(&x.path) || x.sources.iter().any(|x| same_target(x)))
+        {
+            return Err(t(
+                "Это исходник задания или работы. Укажите новое имя.",
+                "This is an original assignment or submission. Choose a new name.",
+            ));
+        }
+    }
+    // The target may be a symlink, hardlink, or racing writer. A private temp
+    // file in the selected directory + atomic no-clobber publication avoids
+    // overwriting any destination, even if a save dialog offered replacement.
+    let existing = || {
+        t(
+            "Файл уже существует. Разметка сохраняется только под новым именем.",
+            "The file already exists. Save the annotation under a new name.",
+        )
+    };
+    if std::fs::symlink_metadata(&target).is_ok() {
+        return Err(existing());
+    }
+    let failure = || {
+        t(
+            "Не удалось записать новый файл PNG. Проверьте папку и свободное место.",
+            "Could not write a new PNG. Check the folder and available space.",
+        )
+    };
+    let mut tmp = tempfile::NamedTempFile::new_in(&parent).map_err(|_| failure())?;
+    tmp.write_all(&bytes)
+        .and_then(|_| tmp.as_file().sync_all())
+        .map_err(|_| failure())?;
+    tmp.persist_noclobber(&target).map_err(|e| {
+        if e.error.kind() == std::io::ErrorKind::AlreadyExists {
+            existing()
+        } else {
+            failure()
+        }
+    })?;
+    Ok(Json::obj().with("path", path).with("ok", true))
+}

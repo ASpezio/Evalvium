@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "icon": [
+      "icons/checking/icon.png",
+      "icons/checking/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/checking.desktop.hbs"
+      }
+    }
+  }
+}

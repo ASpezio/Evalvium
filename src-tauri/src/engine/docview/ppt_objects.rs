@@ -161,6 +161,125 @@ fn diagram(data: &El) -> Diagram {
     Diagram { items, text }
 }
 
+/// Recognize actual preset arrow geometry and explicitly recorded line ends.
+/// The coordinates are authored *local* EMU coordinates: group rotations,
+/// flips and scaling may change the apparent orientation on the slide.
+pub(super) fn arrow_evidence(s: &El) -> Option<String> {
+    if !matches!(s.local(), "sp" | "cxnSp") {
+        return None;
+    }
+    let nv = if s.local() == "cxnSp" {
+        "nvCxnSpPr"
+    } else {
+        "nvSpPr"
+    };
+    let meta = s.path(&[nv, "cNvPr"]);
+    if meta
+        .and_then(|m| m.attr("hidden"))
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on"))
+    {
+        return None;
+    }
+    let sp = s.kid("spPr")?;
+    let preset = sp
+        .path(&["prstGeom"])
+        .and_then(|p| p.attr("prst"))
+        .filter(|v| v.len() <= 64 && v.bytes().all(|c| c.is_ascii_alphanumeric()));
+    let arrow = preset
+        .as_deref()
+        .is_some_and(|v| v.to_ascii_lowercase().contains("arrow"));
+    let ends = [("headEnd", "начало"), ("tailEnd", "конец")]
+        .into_iter()
+        .filter_map(|(key, name)| {
+            let ty = sp.path(&["ln", key])?.attr("type")?;
+            matches!(
+                ty.as_str(),
+                "triangle" | "arrow" | "stealth" | "diamond" | "oval"
+            )
+            .then_some((name, ty))
+        })
+        .collect::<Vec<_>>();
+    // Diamond and oval are markers, not directional arrowheads. Keep their
+    // exact metadata only when a real arrow shape or directional end exists.
+    if !arrow
+        && !ends
+            .iter()
+            .any(|(_, ty)| matches!(ty.as_str(), "triangle" | "arrow" | "stealth"))
+    {
+        return None;
+    }
+    let mut out = if arrow {
+        format!(
+            "Стрелка (фигура DrawingML, тип {})",
+            preset.as_deref().unwrap_or("")
+        )
+    } else {
+        format!(
+            "Стрелка (линия/соединитель DrawingML, тип {})",
+            preset.as_deref().unwrap_or("не задан")
+        )
+    };
+    if let Some(name) = meta
+        .and_then(|m| m.attr("name"))
+        .filter(|v| !v.trim().is_empty())
+    {
+        out.push_str(&format!(
+            ", имя «{}»",
+            clip(&name.split_whitespace().collect::<Vec<_>>().join(" "), 120)
+        ));
+    }
+    if let Some(id) = meta
+        .and_then(|m| m.attr("id"))
+        .filter(|v| v.parse::<u32>().is_ok())
+    {
+        out.push_str(&format!(", ID {id}"));
+    }
+    if !ends.is_empty() {
+        out.push_str(&format!(
+            ", наконечники ({})",
+            ends.iter()
+                .map(|(name, ty)| format!("{name}: {ty}"))
+                .collect::<Vec<_>>()
+                .join("; ")
+        ));
+    }
+    if let Some(x) = sp.kid("xfrm") {
+        let int = |e: &El, k: &str| {
+            e.attr(k)?
+                .parse::<i64>()
+                .ok()
+                .filter(|n| n.unsigned_abs() <= 1_000_000_000_000)
+        };
+        if let Some((a, b, c, d)) = x
+            .kid("off")
+            .zip(x.kid("ext"))
+            .and_then(|(o, e)| Some((int(o, "x")?, int(o, "y")?, int(e, "cx")?, int(e, "cy")?)))
+        {
+            out.push_str(&format!(
+                ", локальные координаты EMU x={a}, y={b}, ширина={c}, высота={d}"
+            ));
+        }
+        if let Some(r) = int(x, "rot") {
+            out.push_str(&format!(
+                ", локальный поворот {}°",
+                (r as f64 / 60000.0) % 360.0
+            ));
+        }
+        for (attr, label) in [
+            ("flipH", "отражение по горизонтали"),
+            ("flipV", "отражение по вертикали"),
+        ] {
+            if x.attr(attr)
+                .is_some_and(|v| matches!(v.as_str(), "true" | "1"))
+            {
+                out.push_str(&format!(", {label}"));
+            }
+        }
+    }
+    out.push_str(". Сведения из структуры, не текст надписи; назначение и точка, на которую указывает стрелка, не установлены.");
+    Some(out)
+}
+
 /// Only geometry explicitly stored on this slide. Shapes from the master,
 /// background, SmartArt cache and alternative copies are not student evidence.
 pub(in super::super) fn shape_inventory(xml: &str) -> String {
@@ -172,16 +291,24 @@ pub(in super::super) fn shape_inventory(xml: &str) -> String {
             .and_then(|p| p.attr("hidden"))
             .is_some_and(|s| matches!(s.as_str(), "1" | "true" | "on"))
     }
-    fn walk(tree: &El, counts: &mut Counts, remaining: &mut usize) {
+    fn walk(
+        tree: &El,
+        counts: &mut Counts,
+        remaining: &mut usize,
+        arrows: &mut Vec<String>,
+        groups: usize,
+    ) {
         for s in tree.els() {
             if *remaining == 0 {
                 break;
             }
             match s.local() {
-                "grpSp" if !hidden(s, "nvGrpSpPr") => walk(s, counts, remaining),
+                "grpSp" if !hidden(s, "nvGrpSpPr") => {
+                    walk(s, counts, remaining, arrows, groups + 1)
+                }
                 "AlternateContent" => {
                     if let Some(branch) = s.kid("Choice").or_else(|| s.kid("Fallback")) {
-                        walk(branch, counts, remaining);
+                        walk(branch, counts, remaining, arrows, groups);
                     }
                 }
                 "sp" | "cxnSp" => {
@@ -189,6 +316,11 @@ pub(in super::super) fn shape_inventory(xml: &str) -> String {
                     let nv = if connector { "nvCxnSpPr" } else { "nvSpPr" };
                     if hidden(s, nv) {
                         continue;
+                    }
+                    if arrows.len() < 64 {
+                        if let Some(a) = arrow_evidence(s) {
+                            arrows.push(if groups == 0 { a } else { format!("{a} Вложенность группы: {groups}; координаты в системе группы.") });
+                        }
                     }
                     let explicit = s
                         .path(&["spPr", "prstGeom"])
@@ -258,8 +390,9 @@ pub(in super::super) fn shape_inventory(xml: &str) -> String {
     };
     let mut counts = Counts::new();
     let mut remaining = 2048;
-    walk(tree, &mut counts, &mut remaining);
-    if counts.is_empty() {
+    let mut arrows = Vec::new();
+    walk(tree, &mut counts, &mut remaining, &mut arrows, 0);
+    if counts.is_empty() && arrows.is_empty() {
         return String::new();
     }
     let list = counts
@@ -267,14 +400,25 @@ pub(in super::super) fn shape_inventory(xml: &str) -> String {
         .map(|(k, n)| format!("{k}: {n}"))
         .collect::<Vec<_>>()
         .join("; ");
-    format!(
+    let mut text = format!(
         "Фигуры, явно заданные на слайде (тип и количество): {list}{}.",
         if remaining == 0 {
             "; предел описания: 2048 фигур"
         } else {
             ""
         }
-    )
+    );
+    if !arrows.is_empty() {
+        text.push_str("\nСтруктурные сведения о стрелках:");
+        for a in &arrows {
+            text.push_str(&format!("\n• {a}"));
+        }
+        if arrows.len() == 64 {
+            text.push_str("\n… подробное описание ограничено 64 объектами.");
+        }
+    }
+    text.push_str("\nПеречень структурных фигур не распознаёт стрелки на растровых изображениях, произвольных рисунках и иных неподдерживаемых объектах; отсутствие в перечне не доказывает отсутствие на слайде.");
+    text
 }
 
 fn fallback(kind: char, message: &str) -> Json {
@@ -288,112 +432,100 @@ fn fallback(kind: char, message: &str) -> Json {
         .with("objectText", format!("{caption}: {message}"))
 }
 
-/// The chart lives in a separate part but inherits the slide's theme. Prefer
-/// authored series colours; a pie's explicit point styling is indexed by idx.
-fn chart_style(model: &mut Json, chart: &El, colors: &HashMap<String, String>) {
-    const DEFAULTS: [&str; 6] = ["4472c4", "ed7d31", "a5a5a5", "ffc000", "5b9bd5", "70ad47"];
-    let accents: Vec<String> = DEFAULTS
-        .iter()
-        .enumerate()
-        .map(|(i, f)| {
-            let c = colors
-                .get(&format!("accent{}", i + 1))
-                .map(String::as_str)
-                .filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-                .unwrap_or(f);
-            format!("#{}", c.to_ascii_lowercase())
-        })
-        .collect();
-    let mut palette = accents.clone();
-    let mut i = 0;
-    if let Some(plot) = chart.kid("plotArea") {
-        for kind in plot.els().filter(|e| e.local().ends_with("Chart")) {
-            for ser in kind.kids_named("ser").take(10) {
-                if i >= 10 {
-                    break;
-                }
-                let sp = ser.kid("spPr");
-                let color = dml_color(sp.and_then(|s| s.kid("solidFill")), colors)
-                    .or_else(|| dml_color(sp.and_then(|s| s.path(&["ln", "solidFill"])), colors));
-                if palette.len() <= i {
-                    palette.push(accents[i % accents.len()].clone());
-                }
-                if let Some(c) = color {
-                    palette[i] = c;
-                }
-                if matches!(kind.local(), "pieChart" | "doughnutChart") {
-                    for dp in ser.kids_named("dPt").take(500) {
-                        let Some(idx) = dp
-                            .kid("idx")
-                            .and_then(|e| e.attr("val"))
-                            .and_then(|s| s.parse::<usize>().ok())
-                            .filter(|n| *n < 500)
-                        else {
-                            continue;
-                        };
-                        if let Some(c) = dml_color(dp.path(&["spPr", "solidFill"]), colors) {
-                            while palette.len() <= idx {
-                                palette.push(accents[palette.len() % accents.len()].clone());
-                            }
-                            palette[idx] = c;
-                        }
-                    }
-                }
-                i += 1;
-            }
-        }
+/// Only the exact internal relationship of this chart may supply a workbook.
+/// Never follow externalData links, use another object's OLE data, or invoke Office.
+fn embedded_workbook(
+    zip: &ZipArchive<'_>,
+    path: &str,
+    root: &El,
+    budget: &mut usize,
+) -> Option<Vec<u8>> {
+    let ex = root
+        .kid("externalData")
+        .or_else(|| root.path(&["chartData", "externalData"]))?;
+    let id = ex.attr("r:id")?;
+    let (dir, rel) = rels_path(path);
+    let xml = read_xml(zip, &rel, budget)?;
+    let tree = checked_tree(&xml).ok()?;
+    let mut found = tree
+        .kid("Relationships")?
+        .kids_named("Relationship")
+        .filter(|r| r.attr("Id").as_deref() == Some(id.as_str()));
+    let entry = found.next()?;
+    if found.next().is_some()
+        || entry
+            .attr("TargetMode")
+            .is_some_and(|s| !s.eq_ignore_ascii_case("Internal"))
+        || !entry.attr("Type").is_some_and(|s| s.ends_with("/package"))
+    {
+        return None;
     }
-    model.set("palette", palette);
-    model.set("hasLegend", chart.kid("legend").is_some());
+    let p = super::super::office::ppt_part(&dir, &entry.attr("Target")?)?;
+    if !p.starts_with("ppt/embeddings/") || !p.to_ascii_lowercase().ends_with(".xlsx") {
+        return None;
+    }
+    let bytes = zip.read_exact_bounded(&p, (8 << 20).min(*budget))?;
+    *budget -= bytes.len();
+    Some(bytes)
 }
-
-/// A chart with two numeric axes (or a logarithmic/reversed one) must not
-/// silently plot its values on a single guessed linear scale.
-fn chart_axis(plot: &El) -> Result<Option<Json>, ()> {
-    let mut axes = plot.kids_named("valAx");
-    let Some(a) = axes.next() else {
-        return Ok(None);
+fn missing_cache(c: &Json) -> bool {
+    let missing = |key: &str, refkey: &str| {
+        c.get(key).str_or("").is_empty() && !c.get(refkey).str_or("").is_empty()
     };
-    if axes.next().is_some() {
-        return Err(());
+    if missing("title", "titleRef") {
+        return true;
     }
-    let scaling = a.kid("scaling");
-    if scaling.is_some_and(|s| {
-        s.kid("logBase").is_some()
-            || s.kid("orientation").and_then(|e| e.attr("val")).as_deref() == Some("maxMin")
-    }) {
-        return Err(());
+    if c.get("type").as_str() == Some("treemap") {
+        return (c
+            .get("levels")
+            .as_arr()
+            .iter()
+            .all(|l| l.as_arr().iter().all(Json::is_null))
+            && !c.get("categoryRef").str_or("").is_empty())
+            || (c.get("values").as_arr().iter().all(Json::is_null)
+                && !c.get("valueRef").str_or("").is_empty());
     }
-    let mut axis = Json::obj();
-    let mut range = [None; 2];
-    for (i, key) in ["min", "max", "majorUnit"].iter().enumerate() {
-        let n = if i < 2 {
-            scaling.and_then(|s| s.kid(key))
-        } else {
-            a.kid(key)
-        };
-        if let Some(el) = n {
-            let v = el
-                .attr("val")
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|f| f.is_finite() && f.abs() <= 1e100 && (*f == 0. || f.abs() >= 1e-300))
-                .ok_or(())?;
-            if i == 2 && v <= 0. {
-                return Err(());
-            }
-            axis.set(key, v);
-            if i < 2 {
-                range[i] = Some(v);
-            }
-        }
+    c.get("series").as_arr().iter().any(|s| {
+        let r = s.get("ref");
+        [
+            ("name", s.get("name").str_or("").is_empty()),
+            (
+                "cats",
+                s.get("cats")
+                    .as_arr()
+                    .iter()
+                    .all(|v| v.str_or("").is_empty()),
+            ),
+            ("vals", s.get("vals").as_arr().iter().all(Json::is_null)),
+        ]
+        .iter()
+        .any(|(key, empty)| *empty && !r.get(key).str_or("").is_empty())
+    })
+}
+fn has_chart_values(c: &Json) -> bool {
+    if c.get("unsupported").as_str().is_some() {
+        return false;
     }
-    if matches!(range,[Some(l),Some(h)] if l>=h) {
-        return Err(());
+    if c.get("type").as_str() == Some("treemap") {
+        return !c.get("tree").as_arr().is_empty();
     }
-    Ok((!axis.as_obj().is_empty()).then_some(axis))
+    let scatter = c.get("type").as_str() == Some("scatter");
+    c.get("series").as_arr().iter().any(|s| {
+        s.get("vals").as_arr().iter().enumerate().any(|(i, v)| {
+            v.as_f64().is_some_and(f64::is_finite)
+                && (!scatter || s.get("xs").idx(i).as_f64().is_some_and(f64::is_finite))
+        })
+    })
 }
 
-fn basic_chart(xml: &str, root: &El, colors: Option<&HashMap<String, String>>) -> Json {
+/// Shared native chart data and styles, plus the same source text retained for
+/// grading/Slide text. Never replace a saved numerical cache with recalculated data.
+fn chart_view(
+    xml: &str,
+    root: &El,
+    colors: Option<&HashMap<String, String>>,
+    embedded: Option<(&ZipArchive<'_>, &str, &mut usize)>,
+) -> Json {
     let mut pts = vec![];
     root.all("pt", &mut pts);
     if pts.len() > 12000
@@ -404,114 +536,188 @@ fn basic_chart(xml: &str, root: &El, colors: Option<&HashMap<String, String>>) -
     {
         return fallback('C', "данных слишком много для просмотра; сверьте оригинал.");
     }
-    let extra = super::super::office::chart_text(xml);
-    let mut text = clip(&extra, MAX_TEXT);
+    let empty = HashMap::new();
+    let mut model = xlsx_charts::from_chart(xml, root, colors.unwrap_or(&empty));
+    let initial = model.clone();
+    let mut resolved = false;
+    if model.get("unsupported").as_str().is_none() && missing_cache(&model) {
+        if let Some((zip, path, budget)) = embedded {
+            if let Some(bytes) = embedded_workbook(zip, path, root, budget) {
+                if let Ok(book) = ZipArchive::open(&bytes) {
+                    resolved = xlsx_charts::fill_embedded(&mut model, &book, budget).is_some();
+                }
+            }
+        }
+    }
+    if !resolved {
+        xlsx_charts::fill(&mut model, 0, &[], &[]);
+    }
+    model.set("source", "pptx");
+    let drawable = has_chart_values(&model);
+    let mut text = clip(&super::super::office::chart_text(xml), MAX_TEXT);
+    // Keep source level names even when the hierarchy can now be rendered.
+    // Unsupported ChartEx types retain the direct cache values separately:
+    // no fabricated category-to-value pairing across dimensions.
     if let Some(data) = root.kid("chartData") {
-        // ChartEx: значения в cx:lvl/cx:pt записаны непосредственно текстом,
-        // без c:v; разные уровни категорий нельзя соединять по позиции наугад.
-        for group in data.kids_named("data").take(32) {
+        let mut named = Vec::new();
+        let mut cache = String::new();
+        let series = root.path(&["chart", "plotArea"]);
+        let ids: HashSet<_> = series
+            .into_iter()
+            .flat_map(|p| p.kid("plotAreaRegion").unwrap_or(p).kids_named("series"))
+            .take(32)
+            .filter_map(|s| s.kid("dataId").and_then(|d| d.attr("val")))
+            .collect();
+        for group in data
+            .kids_named("data")
+            .filter(|g| g.attr("id").is_some_and(|id| ids.contains(&id)))
+            .take(32)
+        {
             for dim in group
                 .els()
-                .filter(|c| matches!(c.local(), "numDim" | "strDim"))
+                .filter(|e| matches!(e.local(), "numDim" | "strDim"))
                 .take(16)
             {
-                for lvl in dim.kids_named("lvl").take(16) {
-                    let cells: Vec<String> = lvl
-                        .kids_named("pt")
-                        .take(60)
-                        .map(|p| {
-                            let v = clip(&p.text(), 160);
-                            match p.attr("idx") {
-                                Some(i) => format!("{}: {}", clip(&i, 12), v),
-                                None => v,
-                            }
-                        })
-                        .collect();
-                    if !cells.is_empty() && text.len() < MAX_TEXT {
-                        let name = lvl
-                            .attr("name")
-                            .or_else(|| dim.attr("type"))
-                            .unwrap_or_default();
-                        text.push_str(&format!("\n{}: {}", clip(&name, 100), cells.join("; ")));
+                for level in dim.kids_named("lvl").take(16) {
+                    if let Some(n) = level.attr("name").filter(|n| !n.trim().is_empty()) {
+                        let n = clip(&n, 100);
+                        if !named.contains(&n) {
+                            named.push(n);
+                        }
+                    }
+                    if !drawable && cache.len() < MAX_TEXT {
+                        let values = level
+                            .kids_named("pt")
+                            .take(60)
+                            .map(|p| {
+                                let v = clip(&p.text(), 160);
+                                p.attr("idx").map_or_else(
+                                    || v.clone(),
+                                    |i| format!("{}: {}", clip(&i, 12), v),
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        if !values.is_empty() {
+                            let name = level
+                                .attr("name")
+                                .or_else(|| dim.attr("type"))
+                                .unwrap_or_default();
+                            cache.push_str(&format!(
+                                "\n{}: {}",
+                                clip(&name, 100),
+                                values.join("; ")
+                            ));
+                        }
                     }
                 }
             }
         }
-        text.push_str("\nПоказаны данные ChartEx, не исходное оформление графика.");
-        return Json::obj()
-            .with("t", "objectText")
-            .with("objectText", clip(&text, MAX_TEXT + 128));
-    }
-    let mut drawable = true;
-    let mut axis = None;
-    if let Some(plot) = root.path(&["chart", "plotArea"]) {
-        match chart_axis(plot) {
-            Ok(a) => axis = a,
-            Err(()) => drawable = false,
+        if !named.is_empty() {
+            text.push_str(&format!(
+                "\nНазвания сохранённых уровней: {}.",
+                named.join("; ")
+            ));
         }
-        for chart in plot.els().filter(|c| c.local().ends_with("Chart")) {
-            if !matches!(
-                chart.local(),
-                "barChart"
-                    | "lineChart"
-                    | "pieChart"
-                    | "doughnutChart"
-                    | "areaChart"
-                    | "scatterChart"
-            ) {
-                drawable = false;
-            }
-            if chart
-                .kid("grouping")
-                .and_then(|g| g.attr("val"))
-                .is_some_and(|v| matches!(v.as_str(), "stacked" | "percentStacked"))
-            {
-                drawable = false;
-            }
-            // Текущий SVG-просмотр строит точку по порядку, а не координате X.
-            if chart.local() == "scatterChart" {
-                drawable = false;
-            }
-            // Пределы общего построителя — 10 рядов, 500 точек в ряду.
-            if chart.kids_named("ser").count() > 10 || pts.iter().any(|pt| pt.num("idx") >= 500.0) {
-                drawable = false;
-            }
+        if !cache.is_empty() {
+            text.push_str("\nОтдельные значения кэша ChartEx (без вывода о сопоставлении):");
+            text.push_str(&cache);
         }
     }
-    let mut model = chart_model(xml);
-    let series = model.get("series").as_arr();
-    let any = series
-        .iter()
-        .flat_map(|s| s.get("vals").as_arr())
-        .any(|x| x.as_f64().is_some_and(f64::is_finite));
-    if series.len() > 10
-        || series.iter().flat_map(|s| s.get("vals").as_arr()).any(|v| {
-            v.as_f64().is_some_and(|x| {
-                !x.is_finite() || x.abs() > 1e100 || (x != 0.0 && x.abs() < 1e-300)
-            })
-        })
-    {
-        drawable = false;
+    // For reference-only charts, report exact saved values newly supplied by the
+    // workbook, rather than inventing points or leaving invisible source references.
+    if resolved && drawable {
+        let tree = model.get("type").as_str() == Some("treemap");
+        let mut extra = String::new();
+        if initial.get("title").str_or("").is_empty() && !model.get("title").str_or("").is_empty() {
+            extra.push_str(&format!(
+                "\nЗаголовок из вложенной книги: «{}».",
+                model.get("title").str_or("")
+            ));
+        }
+        if tree
+            && (initial.get("values").as_arr().iter().all(Json::is_null)
+                || initial.get("levels").as_arr().is_empty())
+        {
+            text = text
+                .lines()
+                .filter(|l| !l.contains("Нет доступных однозначно связанных данных для построения"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            for row in model.get("tree").as_arr().iter().take(60) {
+                extra.push_str(&format!(
+                    "\n  {} = {}",
+                    row.get("path").str_list().join(" → "),
+                    row.get("value").str_or("")
+                ));
+            }
+        } else if !tree {
+            for (i, sr) in model.get("series").as_arr().iter().enumerate() {
+                let cached = initial.get("series").idx(i);
+                if !["vals", "cats", "name", "xs"]
+                    .iter()
+                    .any(|key| sr.get(key) != cached.get(key))
+                {
+                    continue;
+                }
+                let name = sr.get("name").str_or(&format!("Ряд {}", i + 1));
+                let vals = sr
+                    .get("vals")
+                    .as_arr()
+                    .iter()
+                    .enumerate()
+                    .take(60)
+                    .filter_map(|(j, v)| {
+                        v.as_f64().map(|n| {
+                            let category = if model.get("type").as_str() == Some("scatter") {
+                                sr.get("xs").idx(j).str_or("")
+                            } else {
+                                sr.get("cats").idx(j).str_or("")
+                            };
+                            if category.is_empty() {
+                                n.to_string()
+                            } else {
+                                format!("{} = {}", clip(&category, 512), n)
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if !vals.is_empty() {
+                    extra.push_str(&format!("\n  {}: {}", clip(&name, 512), vals.join("; ")));
+                }
+                if extra.len() > MAX_TEXT {
+                    break;
+                }
+            }
+        }
+        if !extra.is_empty() {
+            text.push_str("\nСохранённые ячейки вложенной книги (без пересчёта):");
+            text.push_str(&extra);
+        }
     }
-    if any && drawable {
-        if let Some(a) = axis {
-            model.set("axis", a);
-        }
-        if let (Some(c), Some(colors)) = (root.kid("chart"), colors) {
-            chart_style(&mut model, c, colors);
-        }
+    if drawable {
         Json::obj()
             .with("t", "chart")
             .with("chart", model)
-            .with("objectText", text)
+            .with("objectText", clip(&text, MAX_TEXT))
     } else {
-        text.push_str(if any {
+        // Preserve actual data/text and honest fallback when the precise chart
+        // geometry/type/scale cannot be supported. No legacy placeholder twice.
+        text.push_str(if root.kid("chartData").is_some() {
+            "\nПоказаны данные ChartEx, не исходное оформление графика."
+        } else if initial.get("unsupported").as_str().is_some() {
             "\nПоказаны сохранённые значения, не исходная геометрия графика."
         } else {
             "\nВ файле нет доступных значений для построения графика."
         });
-        Json::obj().with("t", "objectText").with("objectText", text)
+        Json::obj()
+            .with("t", "objectText")
+            .with("objectText", clip(&text, MAX_TEXT + 128))
     }
+}
+
+#[cfg(test)]
+fn basic_chart(xml: &str, root: &El, colors: Option<&HashMap<String, String>>) -> Json {
+    chart_view(xml, root, colors, None)
 }
 
 struct ReadObject {
@@ -530,8 +736,16 @@ fn read_object(
     let xml = read_xml(zip, path, budget)?;
     let tree = checked_tree(&xml).ok()?;
     if kind == 'C' {
+        if !path.starts_with("ppt/charts/") || !path.ends_with(".xml") {
+            return None;
+        }
         return Some(ReadObject {
-            obj: basic_chart(&xml, tree.kid("chartSpace")?, colors),
+            obj: chart_view(
+                &xml,
+                tree.kid("chartSpace")?,
+                colors,
+                Some((zip, path, budget)),
+            ),
             drawing: None,
         });
     }
@@ -723,7 +937,7 @@ fn children(ctx: &mut PCtx, drawing: &El, part: &str, frame: &El) -> Vec<Json> {
 }
 
 pub(super) fn object(ctx: &mut PCtx, frame: &El) -> Json {
-    let (k, id) = if let Some(c) = frame.deep("chart") {
+    let (k, id) = if let Some(c) = xlsx_charts::find_selected(frame, "chart") {
         ('C', c.attr("r:id"))
     } else if let Some(d) = frame.deep("relIds") {
         ('D', d.attr("_pvResolvedDm").filter(|id| !id.is_empty()))
@@ -853,7 +1067,16 @@ mod tests {
             } else {
                 assert!(d.get("children").is_null());
             }
-            assert_eq!(e.get("t").as_str(), Some("objectText"));
+            assert_eq!(e.get("t").as_str(), Some("chart"));
+            assert_eq!(e.get("chart").get("type").as_str(), Some("treemap"));
+            assert_eq!(
+                e.get("chart").get("tree").idx(0).get("value").as_f64(),
+                Some(64.)
+            );
+            assert_eq!(
+                e.get("chart").get("tree").idx(0).get("path").str_list(),
+                vec!["Первая категория"]
+            );
             assert!(e.get("objectText").str_or("").contains("64"));
             assert!(external
                 .get("objectText")
@@ -1156,11 +1379,181 @@ mod tests {
             ),
             (Some(30.), Some(90.), Some(15.))
         );
-        assert!(with_axis("<c:valAx/>").get("chart").get("axis").is_null());
+        let auto = with_axis("<c:valAx/>");
+        let axis = auto.get("chart").get("axis");
+        assert!(["min", "max", "majorUnit"]
+            .iter()
+            .all(|key| axis.get(key).is_null()));
         let c = with_axis(r#"<c:valAx><c:scaling><c:logBase val="10"/></c:scaling></c:valAx>"#);
         assert_eq!(c.get("t").as_str(), Some("objectText"));
     }
 
+    #[test]
+    fn stacked_and_numeric_scatter_use_actual_sources_and_exact_axes() {
+        let stacked=CHART.replace("<c:barChart>",r#"<c:barChart><c:barDir val="bar"/><c:grouping val="stacked"/>"#).replace("</c:plotArea>",r#"<c:catAx><c:scaling><c:orientation val="maxMin"/></c:scaling></c:catAx><c:valAx><c:scaling><c:min val="0"/><c:max val="1400"/></c:scaling><c:majorUnit val="200"/><c:numFmt formatCode="0 ₽"/><c:majorGridlines/></c:valAx></c:plotArea>"#);
+        let c = basic_chart(
+            &stacked,
+            checked_tree(&stacked).unwrap().kid("chartSpace").unwrap(),
+            None,
+        );
+        assert_eq!(c.get("t").as_str(), Some("chart"));
+        let m = c.get("chart");
+        assert_eq!(m.get("source").as_str(), Some("pptx"));
+        assert_eq!(m.get("type").as_str(), Some("hbar"));
+        assert_eq!(m.get("grouping").as_str(), Some("stacked"));
+        assert_eq!(m.get("categoryAxis").get("reverse").as_bool(), Some(true));
+        assert_eq!(m.get("axis").get("max").as_f64(), Some(1400.));
+        assert!(c.get("objectText").str_or("").contains("Вариант А = 73"));
+        let scatter = CHART
+            .replace("barChart", "scatterChart")
+            .replace(
+                "<c:scatterChart>",
+                "<c:scatterChart><c:scatterStyle val=\"smoothMarker\"/>",
+            )
+            .replace("<c:cat>", "<c:xVal>")
+            .replace("</c:cat>", "</c:xVal>")
+            .replace("<c:val>", "<c:yVal>")
+            .replace("</c:val>", "</c:yVal>")
+            .replace("Вариант А", "249");
+        let q = basic_chart(
+            &scatter,
+            checked_tree(&scatter).unwrap().kid("chartSpace").unwrap(),
+            None,
+        );
+        assert_eq!(
+            q.get("chart")
+                .get("series")
+                .idx(0)
+                .get("xs")
+                .idx(0)
+                .as_f64(),
+            Some(249.)
+        );
+        assert_eq!(
+            q.get("chart")
+                .get("series")
+                .idx(0)
+                .get("scatterStyle")
+                .as_str(),
+            Some("smoothMarker")
+        );
+    }
+    #[test]
+    fn embedded_workbook_exact_relationship_is_required_and_no_recalculation() {
+        let mut wb = ZipWriter::new();
+        wb.add_str(
+            "xl/workbook.xml",
+            r#"<workbook><sheets><sheet name="Stored" r:id="w"/></sheets></workbook>"#,
+        );
+        wb.add_str("xl/_rels/workbook.xml.rels",r#"<Relationships><Relationship Id="w" Target="worksheets/sheet.xml"/></Relationships>"#);
+        wb.add_str("xl/worksheets/sheet.xml",r#"<worksheet><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Из книги</t></is></c><c r="B2"><f>1+1</f><v>73</v></c></row></sheetData></worksheet>"#);
+        let book = wb.finish();
+        let chart = CHART
+            .replace(
+                r#"<c:strLit><c:pt idx="0"><c:v>Вариант А</c:v></c:pt></c:strLit>"#,
+                "<c:strRef><c:f>Stored!A2</c:f></c:strRef>",
+            )
+            .replace(
+                r#"<c:numLit><c:pt idx="0"><c:v>73</c:v></c:pt></c:numLit>"#,
+                "<c:numRef><c:f>Stored!B2</c:f></c:numRef>",
+            )
+            .replace(
+                "</c:chartSpace>",
+                r#"<c:externalData r:id="workbook"/></c:chartSpace>"#,
+            );
+        for (relation, good) in [
+            (
+                r#"<Relationship Id="workbook" Type="x/package" Target="../embeddings/book.xlsx"/>"#,
+                true,
+            ),
+            (
+                r#"<Relationship Id="workbook" Type="x/package" Target="../embeddings/book.xlsx" TargetMode="External"/>"#,
+                false,
+            ),
+            (
+                r#"<Relationship Id="other" Type="x/package" Target="../embeddings/book.xlsx"/>"#,
+                false,
+            ),
+            (
+                r#"<Relationship Id="workbook" Type="x/oleObject" Target="../embeddings/book.xlsx"/>"#,
+                false,
+            ),
+            (
+                r#"<Relationship Id="workbook" Type="x/package" Target="../embeddings/book.xlsx"/><Relationship Id="workbook" Type="x/package" Target="../embeddings/book.xlsx"/>"#,
+                false,
+            ),
+        ] {
+            let mut z = ZipWriter::new();
+            z.add_str("ppt/charts/chart.xml", &chart);
+            z.add_str(
+                "ppt/charts/_rels/chart.xml.rels",
+                &format!("<Relationships>{relation}</Relationships>"),
+            );
+            z.add("ppt/embeddings/book.xlsx", &book);
+            let bytes = z.finish();
+            let zip = ZipArchive::open(&bytes).unwrap();
+            let obj = read_object(
+                &zip,
+                "ppt/charts/chart.xml",
+                'C',
+                &mut (24 << 20),
+                None,
+                ("ppt/slides", &HashMap::new()),
+            )
+            .unwrap()
+            .obj;
+            if good {
+                assert_eq!(obj.get("t").as_str(), Some("chart"));
+                assert_eq!(
+                    obj.get("chart")
+                        .get("series")
+                        .idx(0)
+                        .get("vals")
+                        .idx(0)
+                        .as_f64(),
+                    Some(73.)
+                );
+                assert!(obj.get("objectText").str_or("").contains("Из книги = 73"));
+            } else {
+                assert_eq!(obj.get("t").as_str(), Some("objectText"));
+                assert!(!obj.get("objectText").str_or("").contains("Из книги"));
+            }
+        }
+    }
+    #[test]
+    fn arrow_inventory_reports_structural_evidence_without_claiming_visual_absence() {
+        let xml = r#"<p:sld><p:cSld><p:spTree><p:sp><p:nvSpPr><p:cNvPr name="Оранжевая стрелка" id="3"/></p:nvSpPr><p:spPr><a:xfrm rot="16200000"><a:off x="700000" y="200000"/><a:ext cx="90000" cy="20000"/></a:xfrm><a:prstGeom prst="rightArrow"/></p:spPr></p:sp><p:grpSp><p:cxnSp><p:nvCxnSpPr><p:cNvPr name="Соединитель" id="5"/></p:nvCxnSpPr><p:spPr><a:xfrm flipH="1"/><a:prstGeom prst="line"/><a:ln><a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp></p:grpSp><p:sp><p:nvSpPr><p:cNvPr hidden="1" name="Скрытая стрелка"/></p:nvSpPr><p:spPr><a:prstGeom prst="downArrow"/></p:spPr></p:sp></p:spTree></p:cSld></p:sld>"#;
+        let text = shape_inventory(xml);
+        for s in [
+            "Стрелка (фигура DrawingML, тип rightArrow)",
+            "Оранжевая стрелка",
+            "ID 3",
+            "x=700000",
+            "локальный поворот 270°",
+            "конец: triangle",
+            "Вложенность группы: 1",
+            "отражение по горизонтали",
+            "не доказывает отсутствие",
+        ] {
+            assert!(text.contains(s), "{s}: {text}");
+        }
+        for s in ["Скрытая стрелка", "downArrow"] {
+            assert!(!text.contains(s), "{text}");
+        }
+    }
+    #[test]
+    fn non_directional_connector_markers_are_not_arrow_evidence() {
+        for ty in ["diamond", "oval", "none"] {
+            let xml = format!(
+                r#"<p:cxnSp><p:spPr><a:prstGeom prst="line"/><a:ln><a:tailEnd type="{ty}"/></a:ln></p:spPr></p:cxnSp>"#
+            );
+            let t = checked_tree(&xml).unwrap();
+            assert!(arrow_evidence(t.kid("cxnSp").unwrap()).is_none());
+        }
+        let t=checked_tree(r#"<p:cxnSp><p:spPr><a:prstGeom prst="line"/><a:ln><a:headEnd type="oval"/><a:tailEnd type="stealth"/></a:ln></p:spPr></p:cxnSp>"#).unwrap();
+        let evidence = arrow_evidence(t.kid("cxnSp").unwrap()).unwrap();
+        assert!(evidence.contains("начало: oval") && evidence.contains("конец: stealth"));
+    }
     #[test]
     fn slide_geometry_is_not_a_blank_slide_or_template_content() {
         let visible =

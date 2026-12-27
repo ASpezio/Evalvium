@@ -22,7 +22,7 @@ pub(super) const MARKER: &str = match FIXED {
     _ => "PROVERKA_EDITION=full;",
 };
 
-pub(super) const NEED_FULL: &str = "В этой сборке нет нужного модуля. Установите полную версию Proverka-Setup.exe. Данные останутся в той же папке.";
+pub(super) const NEED_FULL: &str = "В этой сборке нет нужного модуля. Установите полную версию Evalvium-Setup.exe. Данные останутся в той же папке.";
 
 // Обновление вида, сброс настроек или импорт в одном модуле не должны
 // сбрасывать параметры другого модуля в том же каталоге данных.
@@ -33,10 +33,10 @@ pub(super) fn hidden_setting(key: &str) -> bool {
         "journal_opts" | "attestation_rules" | "reminders" => cfg!(feature = "checking-only"),
         "providers" | "active_provider" | "protected_service_credentials" | "mode" | "concurrency"
         | "reuse_copies" | "answer_style" | "learn" | "max_work_chars" | "links" | "media"
-        | "penalties" | "caps" | "variant_missing_cap" | "rules" | "completeness_rules"
+        | "penalties" | "caps" | "variant_missing_cap" | "rules" | "document_review" | "completeness_rules"
         | "criteria" | "custom_markers" | "extra_instructions" | "double_check" | "set_subjects"
         | "set_instructions" | "learning_links" | "rubrics" | "free_rubric" | "blind_review" | "subject_checks"
-        | "archive" | "moodle_ws" | "llama" | "cache_results" | "compress" | "privacy"
+        | "ai_assist" | "archive" | "moodle_ws" | "llama" | "cache_results" | "compress" | "privacy"
         | "chat_layout" | "chat_retention_days" | "chat_stt" | "perf" | "mcp_servers" | "sound_scheme" | "sound_bindings" | "sound_library" =>
             cfg!(feature = "journal-only"),
         _ => false,
@@ -83,4 +83,14 @@ pub(super) fn roster_only(path: &std::path::Path, incoming: &Json) -> Result<Opt
         }
     }
     Ok(changed.then_some(current))
+}
+
+#[cfg(feature="checking-only")]
+pub(super) fn has_private_roster(path:&std::path::Path,group:&str)->Result<bool,String>{
+    if super::journal_store::active(path.parent().ok_or("Некорректный путь журнала")?)? {return Ok(true)}
+    match super::journal_store::read(path){
+        Ok(text)=>Ok(!super::journal::Journal::parse_document(&text)?.get("record_books").get(group).is_null()),
+        Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(false),
+        Err(e)=>Err(e.to_string()),
+    }
 }

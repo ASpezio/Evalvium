@@ -92,7 +92,7 @@ pub fn get_token(http: &dyn HttpClient, base: &str, user: &str, pass: &str, serv
     let url = format!("{}/login/token.php", normalize_base(base));
     super::llm::check_credential_transport(&url)?;
     let body = format!("username={}&password={}&service={}", urlenc(user), urlenc(pass), urlenc(if service.is_empty() { "moodle_mobile_app" } else { service }));
-    let h = vec![("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()), ("User-Agent".to_string(), "proverka-zadaniy".to_string())];
+    let h = vec![("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()), ("User-Agent".to_string(), "Evalvium".to_string())];
     let r = http.request("POST", &url, &h, Some(&body), 30).map_err(|e| format!("Не удалось связаться с Moodle: {}", e))?;
     let j = rest_response(r)?;
     let t = j.get("token").str_or("");
@@ -121,7 +121,7 @@ impl Ws {
             body.push('=');
             body.push_str(&urlenc(v));
         }
-        let h = vec![("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()), ("User-Agent".to_string(), "proverka-zadaniy".to_string())];
+        let h = vec![("Content-Type".to_string(), "application/x-www-form-urlencoded".to_string()), ("User-Agent".to_string(), "Evalvium".to_string())];
         let r = http.request("POST", &url, &h, Some(&body), 90).map_err(|e| format!("Не удалось связаться с Moodle: {}", e))?;
         if r.status == 404 {
             return Err("Moodle: адрес веб-служб не найден — проверьте адрес сайта".into());

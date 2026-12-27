@@ -74,7 +74,8 @@ const { chromium } = require("playwright");
     const current=JSON.parse(fs.readFileSync(path.join(data,"journal.json"),"utf8"));
     assert.equal(current.entries.find(row=>row.student===student).grade,3);
     // App-level encrypted profile: completed rehearsal never replaces/reseals original.
-    await api("vault_enable");
+    // Use a disposable password-protected test vault; no desktop Secret Service is needed.
+    await api("vault_enable",{password:"Synthetic SQLite rehearsal password 2027!"});
     unchanged=fs.readFileSync(path.join(data,"journal.json"));
     assert.equal(unchanged.includes(Buffer.from(student)),false);
     const result=await api("journal_sqlite_rehearsal",{confirmed:true});

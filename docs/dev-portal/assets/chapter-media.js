@@ -13,7 +13,7 @@
   const title = node('h2','cg-title'), close = node('button','cg-close','Закрыть');
   const toggle = node('button','cg-zoom','Масштаб 1:1'), original = node('a','cg-original','PNG ↗');
   const stage = node('div','cg-scroll'), legend = node('p','cg-legend');
-  const key = node('span','cg-key','Рамка: фрагмент из главы.'), note = node('span','cg-note');
+  const key = node('span','cg-key','Рамка: область, показанная в главе.'), note = node('span','cg-note');
   legend.append(key,note);
   const svgns = 'http://www.w3.org/2000/svg';
   function mapFor(image,crop) {

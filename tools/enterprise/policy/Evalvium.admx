@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitions revision="1.0" schemaVersion="1.0">
+  <policyNamespaces><target prefix="evalvium" namespace="Spezio.Policies.Evalvium"/></policyNamespaces>
+  <resources minRequiredRevision="1.0"/>
+  <supportedOn><definitions><definition name="Desktop" displayName="$(string.Desktop)"/></definitions></supportedOn>
+  <categories><category name="Evalvium" displayName="$(string.Evalvium)"/></categories>
+  <policies>
+    <policy name="MachinePolicy" class="Machine" displayName="$(string.PolicyName)" explainText="$(string.PolicyExplain)" presentation="$(presentation.PolicyJson)" key="SOFTWARE\Policies\Spezio\Evalvium">
+      <parentCategory ref="Evalvium"/><supportedOn ref="Desktop"/>
+      <elements><text id="PolicyValue" valueName="Policy" required="true" maxLength="8191"/></elements>
+    </policy>
+  </policies>
+</policyDefinitions>

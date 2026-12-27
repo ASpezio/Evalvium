@@ -1,17 +1,40 @@
 <!doctype html>
-<html lang="ru"><meta charset="utf-8"><title>Проверка заданий — обложка репозитория</title>
+<html lang="ru"><meta charset="utf-8"><title>Evalvium — Precision</title>
 <style>
-@font-face{font-family:Golos;src:url(../../ui/fonts/golos-text-cyrillic-wght-normal.woff2);font-weight:100 900}
-@font-face{font-family:Unbounded;src:url(../dev-portal/assets/unbounded-display.woff2);font-weight:100 900}
-*{box-sizing:border-box}body{margin:0;width:1280px;height:640px;overflow:hidden;background:#171b28;color:#f7f5f0;font-family:Golos,Arial,sans-serif}
-main{width:100%;height:100%;position:relative;padding:46px 52px;background:linear-gradient(112deg,#222637 0%,#171c29 57%,#272c3c 100%)}
-header{display:flex;align-items:center;gap:12px;color:#d4d7e1;font:600 19px Golos,Arial,sans-serif}header img{width:42px}
-h1{font:650 65px/1.1 Unbounded,Golos,sans-serif;letter-spacing:-.055em;margin:78px 0 23px;position:relative;z-index:2}
-p{font-size:27px;line-height:1.39;color:#dbdee7;margin:0;max-width:475px}.plate{position:absolute;left:566px;top:93px;width:810px;height:419px;overflow:hidden;border:1px solid #83899a;background:#edf0f7;box-shadow:-14px 20px 50px #090b1460;transform:rotate(-2deg)}
-.plate img{width:100%;display:block}.note{font-size:15px;position:absolute;top:533px;left:575px;color:#bdc2d0}
-footer{position:absolute;bottom:40px;left:52px;right:52px;padding-top:16px;border-top:1px solid #53586a;display:flex;gap:74px;font-size:19px;color:#f1f0f3}footer b{font:600 14px monospace;color:#ff9c88;margin-right:10px}
+@font-face{font-family:Golos;src:url(../../ui/fonts/golos-text-cyrillic-wght-normal.woff2);font-weight:400 900;font-display:block}
+@font-face{font-family:Golos;src:url(../../ui/fonts/golos-text-latin-wght-normal.woff2);font-weight:400 900;font-display:block;unicode-range:U+0000-024F,U+1E00-1EFF,U+2000-206F,U+20AC,U+2190-21FF}
+*{box-sizing:border-box}
+body{margin:0;width:1280px;height:640px;overflow:hidden;background:#F8F6EF;color:#0B0B0D;font-family:Golos,Arial,sans-serif}
+main{width:100%;height:100%;position:relative;padding:54px 60px 42px;display:grid;grid-template-columns:1.55fr 1fr;grid-template-rows:1fr auto;column-gap:54px}
+header{display:flex;align-items:center;gap:14px;color:#0A1A5C;font:600 16px/1.1 Golos,Arial,sans-serif;letter-spacing:.11em;text-transform:uppercase}
+header::after{content:"";height:1px;width:78px;background:#a0a5b2}
+.brand{display:flex;align-items:center;gap:22px;margin-top:71px}
+.brand img{width:144px;height:auto;display:block}
+h1{font:770 103px/1 Golos,Arial,sans-serif;letter-spacing:-.045em;margin:0}
+h2{font:650 46px/1.1 Golos,Arial,sans-serif;letter-spacing:-.035em;margin:22px 0 15px}
+p{font:440 23px/1.42 Golos,Arial,sans-serif;color:#555b66;margin:0;max-width:595px}
+.editions{align-self:center;border-left:1px solid #C9CDD6;padding:22px 0 22px 32px}
+.editions h2{font-size:23px;margin:0 0 24px;color:#0A1A5C;letter-spacing:-.025em}
+.edition{display:grid;grid-template-columns:92px 1fr;align-items:center;gap:19px;margin:16px 0}
+.edition img{width:92px;height:92px;display:block}
+.edition strong{font:650 24px/1.15 Golos,Arial,sans-serif;display:block}
+.edition small{font:430 16px/1.4 Golos,Arial,sans-serif;color:#555b66;display:block;margin-top:4px}
+footer{grid-column:1/-1;border-top:1px solid #aeb3be;padding-top:20px;display:flex;align-items:baseline;gap:38px;justify-content:space-between;font:550 18px/1.2 Golos,Arial,sans-serif;color:#0A1A5C}
+footer span{display:flex;align-items:center;gap:11px}
+footer b{font:650 14px/1 Arial,sans-serif;letter-spacing:.09em;color:#2840FF}
 </style>
-<main><header><img src="../../src-tauri/icons/128x128@2x.png" alt="">Рабочее место преподавателя</header>
-<h1>Проверка<br>заданий</h1><p>От файла студента<br>до оценки в журнале.</p>
-<div class="plate"><img src="../screenshots/ai-assistant-workspace.png" alt="Настоящий интерфейс приложения на учебном примере"></div><div class="note">Рабочее окно · демонстрационные данные</div>
-<footer><span><b>01</b>Сдача</span><span><b>02</b>Проверка по рубрике</span><span><b>03</b>Решение преподавателя</span><span><b>04</b>Журнал</span></footer></main>
+<main>
+ <section><header>Рабочее место преподавателя</header>
+  <div class="brand"><img src="../../ui/brand/mark.svg" alt=""><h1>Evalvium</h1></div>
+  <h2>Ясная проверка.<br>Ваше решение.</h2>
+  <p>Оценивание работ по критериям, подтверждение преподавателем и журнал группы.</p>
+ </section>
+ <aside class="editions" aria-label="Редакции">
+  <h2>Три редакции</h2>
+  <div class="edition"><img src="../../ui/brand/full.svg" alt=""><div><strong>Полная</strong><small>Проверка + журнал</small></div></div>
+  <div class="edition"><img src="../../ui/brand/checking.svg" alt=""><div><strong>Проверка</strong><small>Работы и критерии</small></div></div>
+  <div class="edition"><img src="../../ui/brand/journal.svg" alt=""><div><strong>Журнал</strong><small>Оценки и прогресс</small></div></div>
+ </aside>
+ <footer><span><b>01</b>Работа студента</span><span><b>02</b>Критерии и доказательства</span><span><b>03</b>Решение преподавателя</span><span><b>04</b>Журнал группы</span></footer>
+</main>
+</html>

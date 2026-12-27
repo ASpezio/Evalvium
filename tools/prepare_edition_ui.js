@@ -41,10 +41,15 @@ function prepare(edition, destination) {
   const files = new Map();
   const isModule = name => /^modules\/(?:start|first-run|passive-markdown|(?:checking|journal)\/[a-z][a-z0-9-]*)\.mjs$/.test(name);
   function add(name) {
-    if (!isModule(name) && !/^(?:(?:vendor|fonts)\/)?[\w][\w.-]*$/.test(name)) throw Error("Неверное имя ресурса: " + name);
+    if (!isModule(name) && !/^(?:(?:vendor|fonts|brand)\/)?[\w][\w.-]*$/.test(name)) throw Error("Неверное имя ресурса: " + name);
     const data = fs.readFileSync(path.join(ui,name));
     if (name.includes("/") && !isModule(name)) return files.set(name,data);
     let code = select(data.toString("utf8"),edition,name);
+    if (name === "index.html") {
+      const title=edition==="checking"?["Evalvium — Проверка","Evalvium — Grading"]:["Evalvium — Журнал","Evalvium — Gradebook"];
+      code=code.replaceAll('data-en="Evalvium">Evalvium',`data-en="${title[1]}">${title[0]}`);
+      code=code.replaceAll("brand/full.svg",`brand/${edition}.svg`);
+    }
     if (name === "app-modes.js") {
       const slot = '/* @fixed */ ""';
       if (code.split(slot).length !== 2) throw Error("Не задан состав приложения");
@@ -74,13 +79,15 @@ function prepare(edition, destination) {
   if (!files.has("app.js") || !files.has("app-modes.js") || !files.has("styles.css"))
     throw Error("Не найдены основные ресурсы интерфейса");
   for (const file of fs.readdirSync(path.join(ui,"fonts"))) add("fonts/" + file);
+  // Only the compiled edition's tile plus the shared vector marks are shipped.
+  for(const name of [edition+".svg","mark.svg","mark-inverse.svg"]) add("brand/"+name);
+
   // PDF.js нужен обеим сборкам: в журнале он читает РПД без отправки в сеть.
   add("vendor/pdf.min.js");
   add("vendor/pdf.worker.min.js");
-  if (edition === "checking") {
-    add("vendor/pdf-lib.min.js");
-    add("vendor/pdf-lib.LICENSE.md");
-  }
+  // The local group/department PDF report uses PDF-Lib in journal and checking.
+  add("vendor/pdf-lib.min.js");
+  add("vendor/pdf-lib.LICENSE.md");
 
   // Повторная сборка допускается только поверх сгенерированного каталога.
   // Не оставляем в пакете модули, исключённые после предыдущего запуска.
@@ -94,7 +101,7 @@ function prepare(edition, destination) {
     for (const file of fs.readdirSync(dist,{recursive:true})) {
       const name = file.split(path.sep).join("/");
       const st = fs.lstatSync(path.join(dist,file));
-      if (st.isSymbolicLink() || st.isDirectory() && !["fonts","vendor","modules","modules/checking","modules/journal"].includes(name))
+      if (st.isSymbolicLink() || st.isDirectory() && !["fonts","vendor","brand","modules","modules/checking","modules/journal"].includes(name))
         throw Error("Неожиданный ресурс: " + file);
       if (!st.isDirectory() && !files.has(name)) {
         if (!fs.existsSync(path.join(ui,name))) throw Error("Посторонний файл: " + file);

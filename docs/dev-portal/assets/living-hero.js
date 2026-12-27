@@ -1,13 +1,13 @@
-/* Журнал группы: три опубликованных состояния одного окна. Никаких запросов к API или изменения журнала. */
+/* Журнал группы: три актуальных снятых состояния одного окна. Никаких запросов к API или изменения журнала. */
 (() => {
   'use strict';
   const root = document.querySelector('.living-hero');
   if (!root) return;
   const $ = (selector) => root.querySelector(selector);
   const states = [
-    { file:'journal-practice-poster.webp', title:'Сдано: четыре работы', copy:'В списке четыре студента. У каждого указана оценка: 5, 3, 4 и 4. Зелёная полоса говорит о сдаче работы, а не только о пятёрках.', alt:'В группе ИС-21 за ПР4 сдали четыре работы; рядом с фамилиями видны оценки 5, 3, 4 и 4.' },
-    { file:'journal-practice-missing.webp', title:'Не сдано ≠ двойка', copy:'У этих двоих в карточке ПР4 нет оценки. По одной серой метке нельзя решать, что у студента долг.', alt:'В исходном списке «Не сдано» два студента без оценки: Лесовиков Мирон и Сосновский Тимур.' },
-    { file:'journal-practice-review.webp', title:'Оценка есть. Нужен взгляд.', copy:'У обоих студентов в списке стоит «2» и пояснение «оценка ниже 3». Это не тот же случай, что пустая ячейка.', alt:'В исходном списке «Требуют внимания» две оценки ниже трёх: Ручейкова Мила и Горошкин Глеб.' }
+    { file:'journal-practice-poster.webp', h:534, title:'Сдано: четыре работы', copy:'В списке четыре студента. У каждого указана оценка: 5, 3, 4 и 4. Зелёная полоса говорит о сдаче работы, а не только о пятёрках.', alt:'В группе ИС-21 за ПР4 сдали четыре работы; рядом с фамилиями видны оценки 5, 3, 4 и 4.' },
+    { file:'journal-practice-missing.webp', h:510, title:'Не сдано ≠ двойка', copy:'У этих двоих в карточке ПР4 нет оценки. По одной серой метке нельзя решать, что у студента долг.', alt:'В исходном списке «Не сдано» два студента без оценки: Лесовиков Мирон и Ягодкина Ульяна.' },
+    { file:'journal-practice-review.webp', h:510, title:'Оценка есть. Нужен взгляд.', copy:'У обоих студентов в списке стоит «2» и пояснение «оценка ниже 3». Это не тот же случай, что пустая ячейка.', alt:'В исходном списке «Требуют внимания» две оценки ниже трёх: Синичкин Елисей и Черничкин Федот.' }
   ];
   const segment = Array.from(root.querySelectorAll('[data-lh-state]'));
   const hits = Array.from(root.querySelectorAll('[data-lh-hit]'));
@@ -19,7 +19,7 @@
     root.dataset.case = String(index);
     segment.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
     hits.forEach((b, i) => b.setAttribute('aria-pressed', String(i === index)));
-    image.src = src; image.alt = state.alt;
+    image.src = src; image.width=1040; image.height=state.h; image.alt = state.alt;
     original.href = src;
     $('#lh-note-title').textContent = state.title;
     $('.lh-note-copy').textContent = state.copy;

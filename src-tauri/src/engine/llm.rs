@@ -177,7 +177,7 @@ impl Provider {
                 }
                 if self.base_url.contains("openrouter.ai") {
                     h.push(("HTTP-Referer".into(), "https://localhost/proverka".into()));
-                    h.push(("X-Title".into(), "Proverka zadaniy".into()));
+                    h.push(("X-Title".into(), "Evalvium".into()));
                 }
             }
         }
@@ -321,6 +321,7 @@ pub fn grade_schema() -> Json {
                 .with("ai_evidence", arr_str)
                 .with("errors", super::evidence::error_schema())
                 .with("grade", Json::obj().with("type", "number").with("minimum", 2).with("maximum", 5))
+                .with("grade_confidence", Json::obj().with("type", vec!["number".to_string(),"null".into()]).with("minimum",0).with("maximum",1).with("description","Самооценка уверенности в балле по содержанию; не вероятность авторства"))
                 .with("summary", s("string"))
                 // баллы по рубрике преподавателя (если она задана для задания)
                 .with("rubric", super::evidence::rubric_schema()),

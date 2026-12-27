@@ -51,6 +51,23 @@ module.exports = async function checkEvidenceWorkspace(page,shots) {
     await row.locator("[data-proof]").click();
     await row.locator(".wk-source").filter({hasText:expect}).waitFor();
   };
+  const originalQuote = async quote => {
+    // TXT is a real readonly document viewer. A matching quotation must be
+    // selected in the original file, not just painted in the saved snapshot.
+    await page.waitForFunction(({quote,content})=>{
+      const ta=document.querySelector("#wkReader textarea.dv-ta");
+      if(!ta || ta!==document.activeElement || !ta.readOnly || ta.value!==content) return false;
+      const start=content.indexOf(quote);
+      return start>=0 && ta.selectionStart===start && ta.selectionEnd===start+quote.length;
+    },{quote,content});
+    assert.equal(await page.locator("#wkDoc").getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator("#wkText").getAttribute("aria-pressed"),"false");
+    assert.ok(await page.locator("#wkReader textarea.dv-ta").isVisible());
+    assert.equal(await page.locator("#wkSnapshot").isVisible(),false);
+    assert.equal(await page.locator("#wkNotice").isVisible(),false);
+    assert.equal(await page.locator("#wkReader #dvEdit").count(),0);
+    assert.equal(await page.locator("#wkSnapshot .criterion-mark").count(),0);
+  };
   try {
     await page.emulateMedia({reducedMotion:"reduce"});
     id = await page.evaluate(async path => {
@@ -121,6 +138,7 @@ module.exports = async function checkEvidenceWorkspace(page,shots) {
     assert.equal(await page.locator("#wdText mark.flash").textContent(),phrase);
     await proof.press("Enter");
     await numeric.locator(".wk-source").filter({hasText:phrase}).waitFor();
+    await originalQuote(phrase);
     assert.equal(await proof.getAttribute("aria-expanded"),"true");
     await proof.press("Enter");
     await numeric.locator(".wk-source").waitFor({state:"hidden"});
@@ -129,10 +147,15 @@ module.exports = async function checkEvidenceWorkspace(page,shots) {
     await page.click('[data-wk-go="wkCriteria"]');
     await page.locator(".rub-table [data-proof]").press("Enter");
     await page.locator(".rub-table .wk-source").filter({hasText:phrase}).waitFor();
-    await page.locator(".criterion-mark").filter({hasText:phrase}).waitFor();
+    await originalQuote(phrase);
     await why("Неясно","несколько раз");
-    await why("Цитата без опоры","Подтверждение не найдено");
-    await why("Отвергнутая","Подтверждение не найдено");
+    const repeated=page.locator(".wk-details li").filter({hasText:"Неясно"});
+    assert.equal(await repeated.locator(".wk-match-option").filter({hasText:"Пример отчёта.txt"}).count(),2);
+    await repeated.locator(".wk-match-option").filter({hasText:"Пример отчёта.txt · строка 3"}).click();
+    await page.waitForFunction(({content})=>{const ta=document.querySelector("#wkReader textarea.dv-ta");return ta&&ta.selectionStart===content.lastIndexOf("Первое повторение")&&ta.value.slice(ta.selectionStart,ta.selectionEnd)==="Первое повторение";},{content});
+    await why("Цитата без опоры","Цитата не найдена");
+    assert.equal(await page.locator(".wk-details li").filter({hasText:"Цитата без опоры"}).locator(".wk-match-option").count(),0);
+    await why("Отвергнутая","Исходная проверка не подтвердила");
     await why("Разметка","<span>Значение</span>");
     assert.equal(await page.locator(".wk-source span span").count(),0);
     await why("В форме «Заказы»","Форма «Заказы»");
@@ -141,6 +164,43 @@ module.exports = async function checkEvidenceWorkspace(page,shots) {
     await why("В отчёте","Отчёт «Заказы»");
     await page.locator("#wkReader .db-object-title").filter({hasText:"Итог за месяц"}).waitFor();
     await why("В форме «Выдумка»","Подтверждение не найдено");
+    // Simulate an external change to the synthetic original after grading.
+    // The historic extraction has one exact match, but the current original has
+    // either two matches or none. Never give either a false exact location.
+    const rubricProof = page.locator(".rub-table [data-proof]");
+    try {
+      for (const changed of [content+"\n"+phrase,content.replace(phrase,"Объём выборки составляет 17 наблюдений")]) {
+        fs.writeFileSync(text,changed);
+        await page.selectOption("#wkFile","1");
+        await page.locator('#wkReader [data-db-tab="0"]').waitFor();
+        if (await rubricProof.getAttribute("aria-expanded")==="true") await rubricProof.press("Enter");
+        const from=docs.length;
+        await rubricProof.press("Enter");
+        await page.locator("#wkNotice").filter({hasText:"В оригинале точное место не установлено. Показан извлечённый текст."}).waitFor();
+        const mark=page.locator("#wkSnapshot .criterion-mark");
+        await mark.filter({hasText:phrase}).waitFor();
+        assert.equal(await mark.count(),1);
+        assert.equal(await mark.textContent(),phrase);
+        assert.equal(await page.locator("#wkDoc").getAttribute("aria-pressed"),"false");
+        assert.equal(await page.locator("#wkText").getAttribute("aria-pressed"),"true");
+        assert.equal(await page.locator("#wkReader").isVisible(),false);
+        // Verify a fresh real doc_view read and no arbitrary original selection.
+        assert.ok(docs.slice(from).includes(text));
+        const current=await page.locator("#wkReader textarea.dv-ta").evaluate(ta=>({
+          value:ta.value,selected:ta.value.slice(ta.selectionStart,ta.selectionEnd)
+        }));
+        assert.equal(current.value,changed);
+        assert.equal(current.selected,"");
+        await rubricProof.press("Enter");
+        await page.locator(".rub-table .wk-source").waitFor({state:"hidden"});
+      }
+    } finally { fs.writeFileSync(text,content); }
+    // Move back through the Access preview so the restored original is read
+    // afresh. The teacher's draft is unchanged throughout these lookups.
+    await page.selectOption("#wkFile","1");
+    await page.locator('#wkReader [data-db-tab="0"]').waitFor();
+    await rubricProof.press("Enter");
+    await originalQuote(phrase);
     assert.ok(docs.every(p => [text,access].includes(p)));
     assert.equal(await page.locator(".dv-veil").count(),0);
     assert.equal(await page.inputValue("#ovrComment"),"Сверено");

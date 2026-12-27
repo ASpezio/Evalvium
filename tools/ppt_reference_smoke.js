@@ -40,7 +40,7 @@ try{
     await route.fulfill({json:{b64:samples[p.slide-1],width:w,height:h,slide:p.slide,count:2}});
   });
   page.on("request",r=>{if(r.method()==="POST"&&samples.some(s=>r.postData()?.includes(s)))bad.push(r.url());});
-  await open();await pick([files[0]]);
+  await open();assert.equal(await view.locator("[data-ppt-native]").count(),0,"devserver must not offer native Office automation");await pick([files[0]]);
   await view.getByRole("status").filter({hasText:"по одному файлу"}).waitFor();
   await pick([files[0],{...files[1],name:"Слайд01.png"}]);
   await view.getByRole("status").filter({hasText:"порядок"}).waitFor();
@@ -57,6 +57,8 @@ try{
   await view.getByRole("button",{name:"К макету слайда"}).click();await image.waitFor();
   assert.equal(native.length,0);
   if(process.env.PV_REFERENCE_SHOTS){fs.mkdirSync(process.env.PV_REFERENCE_SHOTS,{recursive:true});await view.screenshot({path:path.join(process.env.PV_REFERENCE_SHOTS,"png-reference.png")});}
+  // Exercise the Windows capability with the existing, explicitly mocked Office route only.
+  await page.evaluate(()=>{S.state.settings.platform_capabilities={...S.state.settings.platform_capabilities,native_powerpoint:true};});
   await open();await view.locator("[data-ppt-native]").click();await page.getByRole("button",{name:"Отмена",exact:true}).last().click();assert.equal(native.length,0);
   await view.locator("[data-ppt-native]").click();await page.getByRole("button",{name:"Получить слайд",exact:true}).last().click();
   await view.locator(".lo-slide-status").filter({hasText:"Снимок из открытого"}).waitFor();

@@ -1,0 +1,26 @@
+/* Fixed readable foreground/background pairs, independent of custom themes.
+   Text + distinct icons and outlined/filled styles convey the same state. */
+.integrity-ai{--integrity-bg:#ede9fe;--integrity-ink:#4c1d95;--integrity-border:#7c3aed;--integrity-solid:#5b21b6}
+.integrity-copy{--integrity-bg:#fff0dd;--integrity-ink:#7c2d12;--integrity-border:#c2410c;--integrity-solid:#9a3412}
+.integrity-mixed{--integrity-bg:#e1e9f4;--integrity-ink:#24364d;--integrity-border:#64748b;--integrity-solid:#34445c}
+.integrity-overview{display:grid;gap:8px;margin:12px 0;padding:12px 15px;border:1px solid var(--line);border-radius:12px;background:var(--card);min-width:0}
+.integrity-overview-title{font-weight:750;font-size:.95em}
+.integrity-overview p{margin:0;line-height:1.45}
+.integrity-filter-row,.integrity-badges,.integrity-journal-summary{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
+.integrity-filter,.integrity-badge,.integrity-journal-count{display:inline-flex;align-items:center;gap:5px;box-sizing:border-box;max-width:100%;border:1px solid var(--integrity-border);background:var(--integrity-bg);color:var(--integrity-ink);border-radius:7px;padding:4px 8px;line-height:1.25;font:inherit;font-size:.8em;font-weight:650;white-space:normal;text-align:left;overflow-wrap:anywhere;vertical-align:middle}
+.integrity-filter{min-height:34px;cursor:pointer}.integrity-filter b{font-variant-numeric:tabular-nums;padding:2px 6px;border-radius:4px;background:rgba(255,255,255,.55);color:var(--integrity-ink)}
+.integrity-filter[aria-pressed="true"],.integrity-badge.status-confirmed,.integrity-badge.status-teacher_two{background:var(--integrity-solid);color:#fff;border-color:var(--integrity-solid)}
+.integrity-filter[aria-pressed="true"]{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--integrity-border)}
+.integrity-filter svg,.integrity-badge svg,.integrity-journal-count svg{width:15px;height:15px;flex:0 0 15px;fill:none;stroke:currentColor;stroke-width:1.45;stroke-linecap:round;stroke-linejoin:round}
+.integrity-badge.status-cleared,.integrity-badge.status-content{background:#e5e7eb;color:#374151;border-color:#7b8795;border-style:dashed;font-weight:550}
+.integrity-badge.status-unverified,.integrity-badge.status-mentioned,.integrity-badge.status-previous{border-style:dashed}
+button.integrity-badge{cursor:pointer;min-height:30px}
+button.integrity-badge:hover,.integrity-filter:hover{filter:brightness(.95)}
+.integrity-badge:focus-visible,.integrity-filter:focus-visible,#wkIntegrityEvidence:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.integrity-badges.compact{justify-content:center;gap:3px;margin-top:3px}
+.integrity-badges.compact .integrity-badge{font-size:.68em;padding:2px 3px;white-space:nowrap;line-height:1.2}
+.integrity-badges.compact svg{width:11px;height:11px;flex-basis:11px}
+.integrity-journal-summary{margin-top:4px}.integrity-journal-count{padding:2px 5px;font-size:.72em}.integrity-journal-count svg{width:12px;height:12px;flex-basis:12px}
+.integrity-work-summary{display:grid;gap:6px;margin:8px 0 12px}.integrity-work-summary p{margin:0}
+@media (max-width:520px){.integrity-overview{padding:10px}.integrity-filter{min-height:40px}.integrity-badge{font-size:.78em}.integrity-filter-row{gap:7px}}
+@media (forced-colors:active){.integrity-filter,.integrity-badge,.integrity-journal-count{border-color:ButtonText}.integrity-filter[aria-pressed="true"],.integrity-badge.status-confirmed,.integrity-badge.status-teacher_two{border-width:2px}}

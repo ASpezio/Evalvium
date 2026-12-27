@@ -263,7 +263,7 @@ try {
 }
 #[cfg(not(windows))]
 fn decoder(_count: usize) -> Result<Command, String> {
-    let mut cmd = Command::new("convert");
+    let mut cmd = Command::new(super::os_paths::imagemagick()?);
     cmd.args([
         "-limit",
         "memory",

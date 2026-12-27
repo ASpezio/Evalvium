@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources revision="1.0" schemaVersion="1.0">
+  <displayName>Evalvium</displayName><description>Machine policy for the application</description>
+  <resources><stringTable>
+    <string id="Desktop">Windows with WebView2</string><string id="Evalvium">Evalvium</string>
+    <string id="PolicyName">Machine restrictions (JSON)</string>
+    <string id="PolicyExplain">Enter documented schema 1 JSON restrictions. They apply after restarting the app, contain no credentials and never rewrite personal preferences. Invalid policy prevents startup until corrected. When withdrawing policy, verify that HKLM\SOFTWARE\Policies\Spezio\Evalvium\Policy is removed.</string>
+  </stringTable><presentationTable><presentation id="PolicyJson"><textBox refId="PolicyValue"><label>JSON policy:</label><defaultValue>{"schema":1}</defaultValue></textBox></presentation></presentationTable></resources>
+</policyDefinitionResources>

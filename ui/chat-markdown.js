@@ -8,7 +8,7 @@ const ChatMarkdown = (() => {
     if (value != null) node.textContent = value;
     return node;
   };
-  const labels = { exact: "Точное совпадение", multiple: "Несколько совпадений", similar: "Только похожий фрагмент", missing: "Не найдено в источнике", unattributed: "Источник не указан" };
+  const labels = () => ({ exact: uiTextChatMarkdown("Точное совпадение", "Exact match"), multiple: uiTextChatMarkdown("Несколько совпадений", "Several matches"), similar: uiTextChatMarkdown("Только похожий фрагмент", "Similar excerpt only"), missing: uiTextChatMarkdown("Не найдено в источнике", "Not found in the source"), unattributed: uiTextChatMarkdown("Источник не указан", "Source not specified") });
   const validLocation = l => l && Number.isSafeInteger(l.start) && l.start >= 0 && Number.isSafeInteger(l.end) && l.end > l.start;
   const listItem = /^( *)([-+*]|\d{1,9}[.)])\s+(.+)$/;
   const heading = /^ {0,3}(#{1,6})[ \t]+(.+)$/;
@@ -41,22 +41,22 @@ const ChatMarkdown = (() => {
       const id = typeof c.source === "string" && /^S\d{1,4}$/.test(c.source) ? c.source : "";
       const loc = Array.isArray(c.locations) ? c.locations.filter(validLocation).slice(0,2) : [];
       const verified = !!(local && id && c.match === "exact" && c.hallucinated === false && loc.length === 1);
-      const state = verified ? labels.exact : local && c.match !== "exact" && Object.hasOwn(labels,c.match) ? labels[c.match] : "Не проверено";
+      const state = verified ? labels().exact : local && c.match !== "exact" && Object.hasOwn(labels(),c.match) ? labels()[c.match] : uiTextChatMarkdown("Не проверено", "Not verified");
       const key=id+"|"+c.quote;
       if(seen.has(key))continue;
       seen.add(key);
       const row = element("li");
       row.tabIndex = -1;
       const name = typeof c.source_label === "string" ? c.source_label.slice(0,500) : "";
-      row.append(element("strong",null,[id,name].filter(Boolean).join(" · ") || "Без указанного источника"),
+      row.append(element("strong",null,[id,name].filter(Boolean).join(" · ") || uiTextChatMarkdown("Без указанного источника", "No source specified")),
         element("span","chat-source-status",state),element("q",null,c.quote.slice(0,8000)));
-      if (verified) row.append(element("small",null,`Позиция в нормализованном тексте (UTF-16): ${loc[0].start}–${loc[0].end}`));
+      if (verified) row.append(element("small",null,`${uiTextChatMarkdown("Позиция в нормализованном тексте (UTF-16):", "Position in normalized text (UTF-16):")} ${loc[0].start}–${loc[0].end}`));
       if (id) refs.set(key,{verified,state,row});
       rows.push(row);
     }
     if (rows.length) {
       const list=element("ol");list.append(...rows);
-      details.append(element("summary",null,"Источники ответа · "+rows.length),list);
+      details.append(element("summary",null,uiTextChatMarkdown("Источники ответа · ", "Response sources · ")+rows.length),list);
     }
     let budget = 3200;
     function inline(parent, s, depth=0) {
@@ -75,13 +75,13 @@ const ChatMarkdown = (() => {
           if (!raw.trim()) node="";
           // A bare ID is a mention, not a quotation, even if some *other*
           // quotation from this source was verified.
-          else if (/^S\d{1,4}$/.test(raw)) node=element("span","chat-cite-badge",raw+" · ссылка модели");
+          else if (/^S\d{1,4}$/.test(raw)) node=element("span","chat-cite-badge",raw+uiTextChatMarkdown(" · ссылка модели", " · model citation"));
           else if (sep>0 && /^S\d{1,4}$/.test(raw.slice(0,sep)) && raw.slice(sep+1).trim()) {
             const id=raw.slice(0,sep), quote=raw.slice(sep+1), ref=refs.get(raw);
-            const state=ref?.state||"Не проверено";
+            const state=ref?.state||uiTextChatMarkdown("Не проверено", "Not verified");
             const badge=element(ref?.verified?"button":"span","chat-cite-badge",id+" · "+state);
             if (ref?.verified) {
-              badge.type="button";badge.setAttribute("aria-label","Показать источник "+id+": "+state);
+              badge.type="button";badge.setAttribute("aria-label",uiTextChatMarkdown("Показать источник ", "Show source ")+id+": "+state);
               badge.addEventListener("click",()=>{details.open=true;ref.row.focus();});
             }
             node=element("span","chat-citation");node.append(element("q",null,quote),document.createTextNode(" "),badge);
@@ -93,7 +93,7 @@ const ChatMarkdown = (() => {
           if(labelEnd<0 || labelEnd-after>800 || s.slice(after,labelEnd).includes("["))continue;
           const urlEnd=s.indexOf(")",labelEnd+2);if(urlEnd<0 || urlEnd-labelEnd>2048)continue;
           const label=s.slice(after,labelEnd),url=s.slice(labelEnd+2,urlEnd);
-          node=mark==="![" ? "Изображение: "+(label||"без подписи") : (label||url)+(label&&url?" ("+url+")":"");
+          node=mark==="![" ? uiTextChatMarkdown("Изображение: ", "Image: ")+(label||uiTextChatMarkdown("без подписи", "unlabeled")) : (label||url)+(label&&url?" ("+url+")":"");
           to=urlEnd+1;
         } else {
           const close=s.indexOf(mark,after);if(close<=after)continue;
@@ -137,7 +137,7 @@ const ChatMarkdown = (() => {
         } else if(tableAt(i)) {
           const header=cells(lines[i]);i+=2;
           const wrap=element("div","chat-table-scroll"),table=element("table"),head=element("thead"),tbody=element("tbody");
-          wrap.tabIndex=0;wrap.setAttribute("role","region");wrap.setAttribute("aria-label","Таблица ответа");
+          wrap.tabIndex=0;wrap.setAttribute("role","region");wrap.setAttribute("aria-label",uiTextChatMarkdown("Таблица ответа", "Response table"));
           const addRow=(target,fields,head)=>{const tr=element("tr");for(const value of fields){const cell=element(head?"th":"td");if(head)cell.scope="col";inline(cell,value);tr.append(cell);budget--;}target.append(tr);};
           addRow(head,header,true);
           while(i<lines.length&&budget>0&&lines[i].length<=12000&&lines[i].includes("|")){const fields=cells(lines[i]);if(fields.length!==header.length)break;addRow(tbody,fields,false);i++;}
@@ -174,3 +174,7 @@ const ChatMarkdown = (() => {
   }
   return Object.freeze({render});
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextChatMarkdown(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

@@ -461,6 +461,10 @@ pub struct GroupInfo {
 
 #[derive(Clone, Debug, Default)]
 pub struct Journal {
+    /// Номер зачётной книжки не является внутренним ID студента.
+    pub record_books: BTreeMap<String, BTreeMap<String, String>>,
+    pub semester_archives: BTreeMap<String, Json>,
+    pub discipline_templates: BTreeMap<String, Json>,
     /// Долги на момент аттестации и подтверждённое преподавателем списывание.
     pub attestation_history: BTreeMap<String, Vec<Json>>,
     /// Правила только для столбцов БЕЗ предмета, по группе (не запись в справочнике).
@@ -574,6 +578,14 @@ impl Journal {
         format!("{:04}-{:02}~{}", year, n, name)
     }
 
+    pub fn load_at_startup(dir: &Path) -> Journal {
+        #[cfg(not(feature="checking-only"))]
+        if let Err(e)=super::journal_store::startup_check(dir){
+            return Journal{read_error:Some(format!("Не удалось открыть журнал: {e}")),path:dir.join("journal.json"),..Default::default()};
+        }
+        Self::load(dir)
+    }
+
     pub fn load(dir: &Path) -> Journal {
         Self::try_load(dir).unwrap_or_else(|error| Journal {
             read_error: Some(error), path: dir.join("journal.json"), ..Default::default()
@@ -602,6 +614,8 @@ impl Journal {
                 "groups" | "semester_periods" => matches!(value, Json::Arr(_)),
                 "rosters" | "topics" | "lessons" | "attendance" | "averages" | "calcs" |
                 "assigned" | "teams" | "emails" | "aliases" | "profile_names" => matches!(value, Json::Obj(_)),
+                "record_books" => matches!(value, Json::Obj(groups) if groups.iter().all(|(_,rows)| matches!(rows,Json::Obj(items) if items.iter().all(|(_,v)|v.as_str().is_some())))),
+                "semester_archives" | "discipline_templates" => matches!(value,Json::Obj(rows) if rows.iter().all(|(_,v)| matches!(v,Json::Obj(_)))) ,
                 _ => true,
             };
             if !valid {
@@ -631,6 +645,12 @@ impl Journal {
         j.unassigned_rules = doc.get("unassigned_rules").as_obj().iter().cloned().collect();
         for (g, rows) in doc.get("attestation_history").as_obj() {
             j.attestation_history.insert(g.clone(), rows.as_arr().to_vec());
+        }
+        #[cfg(not(feature="checking-only"))]
+        {
+            j.record_books=doc.get("record_books").as_obj().iter().map(|(g,rows)|(g.clone(),rows.as_obj().iter().map(|(n,v)|(n.clone(),v.str_or(""))).collect())).collect();
+            j.semester_archives=doc.get("semester_archives").as_obj().iter().cloned().collect();
+            j.discipline_templates=doc.get("discipline_templates").as_obj().iter().cloned().collect();
         }
         j.entries = doc.get("entries").as_arr().iter().map(Entry::from_json).collect();
         j.variant_is_number = doc.get("variant_is_number").bool_or(true);
@@ -781,6 +801,9 @@ impl Journal {
                 Json::Arr(self.groups.iter().map(|g| Json::obj().with("name", g.name.as_str()).with("program", g.program.as_str()).with("note", g.note.as_str())).collect()),
             )
             .with("entries", Json::Arr(self.entries.iter().map(|e| e.to_json()).collect()));
+        if !self.record_books.is_empty(){doc.set("record_books",to_json(&self.record_books));}
+        if !self.semester_archives.is_empty(){doc.set("semester_archives",Json::Obj(self.semester_archives.iter().map(|(k,v)|(k.clone(),v.clone())).collect()));}
+        if !self.discipline_templates.is_empty(){doc.set("discipline_templates",Json::Obj(self.discipline_templates.iter().map(|(k,v)|(k.clone(),v.clone())).collect()));}
         if !self.assigned_subjects.is_empty() {
             let subjects = self.assigned_subjects.iter().map(|(g, names)| (g.clone(), Json::from(names.clone()))).collect();
             doc.set("assigned_subjects", Json::Obj(subjects));
@@ -1116,6 +1139,7 @@ impl Journal {
             self.profile_names.remove(name);
             self.aliases.remove(name);
             self.emails.remove(name);
+            self.record_books.remove(name);
             self.topics.remove(name);
             self.averages.remove(name);
             self.calcs.remove(name);
@@ -1180,7 +1204,7 @@ impl Journal {
         if let Some(l) = self.rosters.get_mut(group) {
             l.retain(|n| n != student);
         }
-        for m in [&mut self.assigned, &mut self.teams, &mut self.emails, &mut self.aliases] {
+        for m in [&mut self.assigned, &mut self.teams, &mut self.emails, &mut self.aliases, &mut self.record_books] {
             if let Some(x) = m.get_mut(group) {
                 x.remove(student);
             }
@@ -1213,7 +1237,7 @@ impl Journal {
                 *x = to.to_string();
             }
         }
-        for m in [&mut self.assigned, &mut self.teams, &mut self.emails] {
+        for m in [&mut self.assigned, &mut self.teams, &mut self.emails, &mut self.record_books] {
             if let Some(x) = m.get_mut(group) {
                 if let Some(v) = x.remove(from) {
                     x.entry(to.to_string()).or_insert(v);
@@ -1284,6 +1308,7 @@ impl Journal {
         if let Some(a) = self.teams.remove(old) {
             self.teams.insert(new.to_string(), a);
         }
+        if let Some(a)=self.record_books.remove(old){self.record_books.insert(new.to_owned(),a);}
         if let Some(a) = self.emails.remove(old) {
             self.emails.insert(new.to_string(), a);
         }

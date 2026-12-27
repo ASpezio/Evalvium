@@ -26,6 +26,9 @@ ROOT = Path(__file__).resolve().parents[1]
 GROUP, STUDENT = "УЧЕБНАЯ-QA", "Участник 07"
 DB, MARK = "journal-storage.sqlite3", b"PV-JOURNAL-SQLITE:1\n"
 EXTRA = {"opaque": ["QA-EXT-7de1", None, 3.25, {"keep": True}]}
+# Explicit disposable password: the real encrypted migration barriers must
+# work even on an offline Linux runner without a desktop credential store.
+VAULT_PASSWORD = "Synthetic SQLite recovery fixture 2027!"
 PARTS = dict(settings=False, curriculum=False, session=False, journal=True,
              results=False, looks=False, files=False)
 
@@ -278,6 +281,8 @@ def failures(path, args):
         else:
             dump(marker, legacy)  # 4, while SQLite holds 5
         before = marker.read_bytes() if marker.exists() else None
+        history = test / "backups" / "journal-versions"
+        versions_before = {p.name: p.read_bytes() for p in history.glob("v-*.json")}
         with Server(test, args.bin) as s:
             with rejected("неоднозначный источник: " + damaged):
                 s.api("journal")
@@ -287,6 +292,8 @@ def failures(path, args):
         must((marker.read_bytes() if marker.exists() else None) == before,
              "указатель перезаписан без безопасного источника: " + damaged)
         check_db(test)
+        must({p.name: p.read_bytes() for p in history.glob("v-*.json")} == versions_before,
+             "неверифицированный источник сохранён как надёжная версия: " + damaged)
     for problem in ("missing", "corrupt", "future-version", "foreign-app"):
         test = path.parent / problem
         shutil.copytree(path, test)
@@ -307,6 +314,54 @@ def failures(path, args):
         must((test / "journal.json").read_bytes() == MARK, "потерян маркер: " + problem)
         must((dbpath.read_bytes() if dbpath.exists() else None) == before,
              "сломанная БД изменена или подменена пустой: " + problem)
+
+
+def migration_history(path, args):
+    # A bridge-era profile can have matching physical sources without a version
+    # history entry. Verify that recovery creates a trustworthy snapshot instead
+    # of saving the default substitute for an unreadable live journal.
+    original = seed(path, args.bin)
+    legacy_extensions(original)
+    dump(path / "journal.json", original)
+    with Server(path, args.bin) as s:
+        s.switch("sqlite")
+    for target in ("json", "sqlite"):
+        trial = path.parent / ("matching-" + target)
+        shutil.copytree(path, trial)
+        dump(trial / "journal.json", original)
+        # Only disposable generated versions are removed; the migration backup
+        # and both physical journal sources remain unchanged.
+        history = trial / "backups" / "journal-versions"
+        shutil.rmtree(history)
+        with Server(trial, args.bin) as s:
+            must(s.backend() == "recovery", "неоднозначность не показана")
+            with rejected("автоматическое чтение до сверки двух источников"):
+                s.api("journal")
+            s.switch(target)
+            must((s.backend(), s.grade()) == (target, 4), "проверенный переход не завершён")
+            versions = [v for v in s.api("version_history_list")["list"] if v.get("reason") == "migration"]
+            must(len(versions) == 1, "нет проверенной версии перед восстановленным переходом")
+            snapshot = json.loads((history / versions[0]["id"]).read_bytes())
+            must(snapshot["journal"] == original, "снимок не совпадает с проверенным исходным документом")
+        with Server(trial, args.bin) as s:
+            must((s.backend(), s.grade()) == (target, 4), "восстановление не пережило перезапуск")
+
+    trial = path.parent / "blocked-history"
+    shutil.copytree(path, trial)
+    dump(trial / "journal.json", original)
+    history = trial / "backups" / "journal-versions"
+    shutil.rmtree(history)
+    history.write_bytes(b"synthetic obstacle")
+    raw = (trial / "journal.json").read_bytes()
+    db = (trial / DB).read_bytes()
+    with Server(trial, args.bin) as s:
+        for target in ("json", "sqlite"):
+            with rejected("без подтверждённой копии восстановление запрещено"):
+                s.switch(target)
+            must(s.backend() == "recovery", "не удалось сохранить историю, но изменён указатель")
+    must((trial / "journal.json").read_bytes() == raw and (trial / DB).read_bytes() == db,
+         "отказ истории изменил физические источники")
+    must(history.read_bytes() == b"synthetic obstacle", "посторонний файл истории был перезаписан")
 
 
 def unmigratable_source(path, args):
@@ -331,10 +386,10 @@ def protected(path, args):
         s.api("backup_now")
         s.switch("sqlite")
         with rejected("нельзя включить шифрование, оставив активную БД открытой"):
-            s.api("vault_enable")
+            s.api("vault_enable", password=VAULT_PASSWORD)
         must(s.backend() == "sqlite" and s.grade() == 4, "отказ шифрования изменил источник")
         s.switch("json")
-        s.api("vault_enable")
+        s.api("vault_enable", password=VAULT_PASSWORD)
         s.grade(4, comment=canary)
         before = (path / "journal.json").read_bytes()
         with rejected("защищённый профиль нельзя тихо расшифровать"):
@@ -362,13 +417,13 @@ def readonly_backup(path, args):
         snap.chmod(0o444)
         try:
             with rejected("невозможно запечатать миграционную копию"):
-                s.api("vault_enable")
+                s.api("vault_enable", password=VAULT_PASSWORD)
             must(not (path / "vault.json").exists() and snap.read_bytes() == before and
                  (path / "journal.json").read_bytes() == live,
                  "шифрование включено частично или изменило данные до проверки")
         finally:
             snap.chmod(mode)
-        s.api("vault_enable")
+        s.api("vault_enable", password=VAULT_PASSWORD)
         must(canary.encode() not in snap.read_bytes(), "открытая миграционная копия после повторной попытки")
         must(s.grade() == 4, "оценка недоступна после повторного включения защиты")
 
@@ -625,7 +680,7 @@ def crashes(path, args):
         print("  PASS kill:", point, flush=True)
 
 
-CASES = dict(baseline=baseline, workflow=workflow, failures=failures, unmigratable_source=unmigratable_source, protected=protected, readonly_backup=readonly_backup,
+CASES = dict(baseline=baseline, workflow=workflow, failures=failures, migration_history=migration_history, unmigratable_source=unmigratable_source, protected=protected, readonly_backup=readonly_backup,
              granularity=granularity, database_full=database_full, bounded_file=bounded_file, identities=identities, two_clients=two_clients, old_reader=old_reader, crashes=crashes, volume=volume)
 
 

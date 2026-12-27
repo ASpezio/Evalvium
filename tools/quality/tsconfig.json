@@ -12,7 +12,9 @@
     "types": []
   },
   "files": [
-    "../../ui/appearance-shape.js"
+    "../../ui/appearance-shape.js",
+    "../../ui/i18n.js",
+    "../../ui/backend-i18n.js"
   ],
   "include": [
     "../../ui/modules/first-run.mjs",

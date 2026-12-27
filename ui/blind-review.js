@@ -11,18 +11,18 @@ window.BlindReview = (() => {
   const ext = name => String(name || "").match(/\.[a-z0-9]{1,6}$/i)?.[0] || "";
   const generic = /^(?:студент|практическая|практическаяработа|работа|отчет|документ|задание|вариант|семестр|часть|решение|неизвестно|определен|файл|база|данных|группа|excel|word|access|docx|xlsx|pdf|accdb|txt)$/;
   const token = /\p{L}{3,}/gu;
-  const shortFile = (name, i) => "Файл " + (i + 1) + ext(name);
+  const shortFile = (name, i) => uiTextBlindReview("Файл ", "File ") + (i + 1) + ext(name);
 
   function number(w, author) {
     const name = clean(author);
     // Не объединять всех неопознанных в одного студента.
     const key = name && name !== "не определен" && !generic.test(name)
       ? JSON.stringify([w.group, name]) : "work:" + w.id;
-    if (!people.has(key)) people.set(key, "Студент " + String(people.size + 1).padStart(2, "0"));
+    if (!people.has(key)) people.set(key, uiTextBlindReview("Студент ", "Student ") + String(people.size + 1).padStart(2, "0"));
     const alias = people.get(key);
     for (const word of name.match(token) || []) {
       if (generic.test(word)) continue;
-      personal.set(word, personal.has(word) && personal.get(word) !== alias ? "[имя]" : alias);
+      personal.set(word, personal.has(word) && personal.get(word) !== alias ? uiTextBlindReview("[имя]", "[name]") : alias);
     }
     return alias;
   }
@@ -46,14 +46,14 @@ window.BlindReview = (() => {
   function label(id) {
     if (!active()) return "";
     index();
-    return aliases.get(id)?.join(" и ") || "Студент";
+    return aliases.get(id)?.join(uiTextBlindReview(" и ", " and ")) || uiTextBlindReview("Студент", "Student");
   }
 
   function redact(text) {
     if (!active() || typeof text !== "string" || !text) return text;
     index();
     return text.replace(token, word => personal.get(clean(word)) || word)
-      .replace(/(Студент \d+)(?:[ \t]+\1(?!\d))+/g,"$1");
+      .replace(/((?:Студент|Student) \d+)(?:[ \t]+\1(?!\d))+/g,"$1");
   }
 
   // Данные для вывода. Не прогонять через эту функцию пути, ключи для API,
@@ -71,9 +71,9 @@ window.BlindReview = (() => {
     const student = label(raw.id);
     const w = { ...raw, student, authors: aliases.get(raw.id) || [student],
       name: raw.student_in_roster ? shortFile(raw.name, 0) : student + ext(raw.name), sources: (raw.sources || []).map((s, i) => shortFile(s, i+1)),
-      archive_hits: (raw.archive_hits || []).map((x, i) => ({...x, who:"Архивная работа " + (i+1)})),
+      archive_hits: (raw.archive_hits || []).map((x, i) => ({...x, who:uiTextBlindReview("Архивная работа ", "Archived submission ") + (i+1)})),
       file_meta: [], links: [], page_list: [],
-      team_twin: (raw.team_twin || []).map(() => "работа напарника") };
+      team_twin: (raw.team_twin || []).map(() => uiTextBlindReview("работа напарника", "partner’s submission")) };
     for (const key of ["notes","hidden","text","outcome","scan","variant_notes","excel_findings","excel_ok","free_note"]) {
       if (raw[key] != null) w[key] = mask(raw[key]);
     }
@@ -100,14 +100,14 @@ window.BlindReview = (() => {
         comment:redact(r.comment), violation:redact(r.violation)}))};
     }
     if (method === "compare_works") {
-      const column = (x, id) => ({...x, student:label(id), name:"Работа", segments:mask(x.segments)});
+      const column = (x, id) => ({...x, student:label(id), name:uiTextBlindReview("Работа", "Submission"), segments:mask(x.segments)});
       return {...result, a:column(result.a,payload.a), b:column(result.b,payload.b)};
     }
     return result;
   }
 
   async function toggle(on) {
-    if (S.run.running) return toast("Дождитесь окончания проверки.", "err");
+    if (S.run.running) return toast(uiTextBlindReview("Дождитесь окончания проверки.", "Wait for grading to finish."), "err");
     const previous = !on ? new Map(list().map(w => [w.id, w.student])) : new Map();
     if (!await saveSettings({blind_review:on})) { go(S.view); return; }
     snapshot = rows = null;
@@ -119,17 +119,17 @@ window.BlindReview = (() => {
     $("#drawerBody").replaceChildren();
     try { await refresh(); } catch (e) { toast(String(e), "err"); }
     go(S.view);
-    if (!on) toast(AppModules.journal() ? "Имена возвращены. Сверьте ведомость перед записью в журнал." : "Имена возвращены. Сверьте ведомость перед выгрузкой.");
+    if (!on) toast(AppModules.journal() ? uiTextBlindReview("Имена возвращены. Сверьте ведомость перед записью в журнал.", "Names restored. Check the grade sheet before updating the gradebook.") : uiTextBlindReview("Имена возвращены. Сверьте ведомость перед выгрузкой.", "Names restored. Check the grade sheet before exporting."));
   }
 
   function controls() {
     return `<div class="br-controls">
       <label class="switch"><input id="blindReview" type="checkbox" ${active()?"checked":""}><span class="track"></span>
-        <span class="lbl"><b>Без имён</b><small>${active()
-          ? "Вместо ФИО показаны номера. Верните ФИО в ведомости и сверьте оценки."
-          : "Скрыть ФИО и названия файлов в списке, очереди, разборе и ведомости."}
-        Только для экрана: текст самой работы может выдать автора. Данные для модели не меняются.</small></span></label>
-      <button class="btn sm" id="freeRubricEdit">Критерии «Без задания» · ${esc(FreeRubric.title())}</button>
+        <span class="lbl"><b>${uiTextBlindReview("Без имён", "Anonymous mode")}</b><small>${active()
+          ? uiTextBlindReview("Вместо ФИО показаны номера. Верните ФИО в ведомости и сверьте оценки.", "Numbers replace names. Restore names in the grade sheet before checking grades.")
+          : uiTextBlindReview("Скрыть ФИО и названия файлов в списке, очереди, разборе и ведомости.", "Hide names and file names in the list, queue, review and grade sheet.")}
+        ${uiTextBlindReview("Только для экрана: текст самой работы может выдать автора. Данные для модели не меняются.", "This affects the screen only. The submission itself may identify the author. The data sent to the model does not change.")}</small></span></label>
+      <button class="btn sm" id="freeRubricEdit">${uiTextBlindReview("Критерии «Без задания» ·", "No-assignment rubric ·")} ${esc(FreeRubric.title())}</button>
     </div>`;
   }
 
@@ -157,8 +157,8 @@ window.BlindReview = (() => {
 
   function guard(v, title) {
     if (!active()) return false;
-    v.innerHTML = `<h1 class="page-title">${esc(title)}</h1><p>Здесь видны настоящие имена. Чтобы продолжить, выйдите из режима «Без имён».</p>
-      <button class="btn" id="blindShowNames">Вернуть ФИО</button>`;
+    v.innerHTML = `<h1 class="page-title">${esc(title)}</h1><p>${uiTextBlindReview("Здесь видны настоящие имена. Чтобы продолжить, выйдите из режима «Без имён».", "Real names are visible here. Leave anonymous mode to continue.")}</p>
+      <button class="btn" id="blindShowNames">${uiTextBlindReview("Вернуть ФИО", "Restore names")}</button>`;
     $("#blindShowNames",v).onclick = () => toggle(false);
     return true;
   }
@@ -167,10 +167,10 @@ window.BlindReview = (() => {
     if (!active()) return;
     const button = $("#toJournal, #reportGrades",v);
     for (const b of $$(".head-actions button",v)) if (b !== button) withhold(b);
-    button.textContent = "Вернуть ФИО и сверить";
-    button.title = "Отключить режим «Без имён». Выгрузка не начнётся.";
+    button.textContent = uiTextBlindReview("Вернуть ФИО и сверить", "Restore names and review");
+    button.title = uiTextBlindReview("Отключить режим «Без имён». Выгрузка не начнётся.", "Turn off anonymous mode. This will not start the export.");
     button.onclick = () => toggle(false);
-    $(".page-lead",v).textContent = "Без имён. Перед выгрузкой и подготовкой отзывов сначала верните ФИО.";
+    $(".page-lead",v).textContent = uiTextBlindReview("Без имён. Перед выгрузкой и подготовкой отзывов сначала верните ФИО.", "Anonymous mode. Restore names before exporting or preparing feedback.");
   }
 
   function reportName(r,w) {
@@ -188,10 +188,14 @@ window.BlindReview = (() => {
     const comment = $("#ovrComment");
     if (comment && comments.get(w) !== comment.value) {
       comment.readOnly = true;
-      comment.title = "Верните имена, чтобы изменить исходный комментарий.";
+      comment.title = uiTextBlindReview("Верните имена, чтобы изменить исходный комментарий.", "Restore names to edit the original comment.");
     }
   }
 
   return {active, label, list, work, redact, present, controls, bind, report, guard, reportName, drawer, withhold,
     comment: (w, el) => el.readOnly && comments.has(w) ? comments.get(w) : el.value};
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextBlindReview(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

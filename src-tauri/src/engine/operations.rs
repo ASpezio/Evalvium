@@ -132,6 +132,11 @@ fn stamp(state: &Json, method: &str, p: &Json) -> Result<String, String> {
         .with("state", marks(state));
     if method == "import_planned" {
         doc.set("paths", p.get("paths").clone());
+        if !p.get("lms_mode").str_or("").is_empty() {
+            for field in ["lms_mode","lms_digest","group","semester","code","free_check","free_note"] {
+                doc.set(field,p.get(field).clone());
+            }
+        }
     } else {
         let mut params = p.clone();
         params.remove("tz");
@@ -526,6 +531,10 @@ fn apply(c: &Arc<Core>, method: &str, p: &Json, revision: &str) -> Result<Json, 
     if stamp(&before, method, p)? != revision {
         return Err(STALE.into());
     }
+    #[cfg(not(feature="checking-only"))]
+    super::journal_versions::capture(c,if matches!(method,"import_planned"|"journal_import_xlsx"|"moodle_import"|"moodle_ws_fetch"|"moodle_import_grades"|"moodle_ws_grades") {"import"}else{"bulk"})?;
+    #[cfg(not(feature="journal-only"))]
+    if matches!(method,"import_planned"|"moodle_import"|"moodle_ws_fetch"|"set_deadline"|"set_work_assignment"|"set_work_group"|"rubric_set"){super::workspace_preflight::capture(c)?;}
     let dir = backups(c);
     fs::create_dir_all(&dir).map_err(|e| format!("Нельзя создать резервную копию: {e}"))?;
     let id = format!(

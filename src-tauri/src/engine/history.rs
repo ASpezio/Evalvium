@@ -6,7 +6,9 @@
 //!   Сам текст работ в архив не кладётся — только отпечатки и подпись (ФИО, группа, дата).
 
 use super::json::{self, Json};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+#[cfg(test)]
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -137,6 +139,9 @@ fn fmt(x: f64) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct ArcEntry {
     pub id: String,
+    pub assignment_id: String,
+    pub semester: String,
+    pub raw_code: String,
     pub code: String,
     pub title: String,
     pub group: String,
@@ -153,6 +158,7 @@ impl ArcEntry {
             .with("id", self.id.as_str())
             .with("code", self.code.as_str())
             .with("title", self.title.as_str())
+            .with("assignment_id", &self.assignment_id).with("semester", &self.semester).with("raw_code", &self.raw_code)
             .with("group", self.group.as_str())
             .with("student", self.student.as_str())
             .with("date", self.date)
@@ -191,6 +197,7 @@ pub fn arc_load(dir: &Path) -> Vec<ArcEntry> {
             let Some(Ok(m)) = lines.next().map(json::parse) else { continue };
             let sh: Vec<u64> = lines.next().unwrap_or("").split_whitespace().filter_map(|x| u64::from_str_radix(x, 16).ok()).collect();
             out.push(ArcEntry {
+                assignment_id:m.get("assignment_id").str_or(""), semester:m.get("semester").str_or(""), raw_code:m.get("raw_code").str_or(""),
                 id: m.get("id").str_or(""),
                 code: m.get("code").str_or(""),
                 title: m.get("title").str_or(""),
@@ -214,16 +221,20 @@ fn invalidate() {
 /// Положить работы в архив. Та же работа (отпечаток файла + шифр) повторно не кладётся.
 /// Возвращает, сколько добавлено.
 pub fn arc_add(dir: &Path, entries: Vec<ArcEntry>) -> usize {
-    let have: HashSet<(String, String)> = arc_load(dir).into_iter().map(|e| (e.hash, e.code)).collect();
+    let dedup=|e:&ArcEntry| (e.hash.clone(), e.code.clone(),e.assignment_id.clone(),e.group.clone(),e.semester.clone());
+    let mut have: HashSet<_> = arc_load(dir).iter().map(dedup).collect();
     let d = arc_dir(dir);
     let _ = std::fs::create_dir_all(&d);
     let mut n = 0;
     for (i, mut e) in entries.into_iter().enumerate() {
-        if e.shingles.len() < 20 || have.contains(&(e.hash.clone(), e.code.clone())) {
+        if e.shingles.len() < 20 || !have.insert(dedup(&e)) {
             continue;
         }
         if e.id.is_empty() {
-            e.id = format!("a{}{:03}", super::core::now_s(), i);
+            let base = format!("a{}{:03}", super::core::now_s(), i);
+            e.id=base.clone();
+            let mut suffix=1;
+            while d.join(format!("{}.txt",e.id)).exists(){e.id=format!("{base}-{suffix}");suffix+=1;}
         }
         let body = format!("{}\n{}\n", e.meta().to_string(), e.shingles.iter().map(|x| format!("{:x}", x)).collect::<Vec<_>>().join(" "));
         if super::vault::write(d.join(format!("{}.txt", e.id)), body).is_ok() {
@@ -277,6 +288,7 @@ pub fn arc_summary(dir: &Path) -> Json {
 /// `works`: (id работы, шифр, отпечаток файла, шинглы без текста заданий).
 /// `all_codes` — сравнивать со всем архивом, а не только с той же работой.
 /// Ответ: id работы → [(подпись архивной работы, доля совпадения)].
+#[cfg(test)]
 pub fn arc_matches(dir: &Path, works: &[(String, String, String, HashSet<u64>)], threshold: f64, all_codes: bool) -> HashMap<String, Vec<(String, f64)>> {
     let arc = arc_load(dir);
     let mut res: HashMap<String, Vec<(String, f64)>> = HashMap::new();

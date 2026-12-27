@@ -18,7 +18,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict"),http
    navigator.mediaDevices.getUserMedia=async()=>{if(a.deny)throw new DOMException("denied","NotAllowedError");a.opened++;let stopped=false;const track={label:"Синтетический вход",getSettings:()=>({deviceId:"synth"}),stop(){if(!stopped){a.stopped++;stopped=true;}}};return {getAudioTracks:()=>[track],getTracks:()=>[track]};};
    window.__TAURI__={event:{listen:()=>Promise.resolve()},core:{invoke:async(cmd,p)=>{
     if(cmd!=="chat_bridge")throw Error("unexpected "+cmd);const body=JSON.parse(p.payload||"{}");let out={};
-    switch(p.method){case "shell":out={mic_state:1,theme:{},contexts:[]};break;case "chat_history_list":out={threads:[thread]};break;case "chat_history_new":case "chat_history_get":out=thread;break;case "chat_prefs_get":out={};break;
+    switch(p.method){case "shell":out={platform:"windows",mic_can_remember:true,mic_state:1,theme:{},contexts:[]};break;case "chat_history_list":out={threads:[thread]};break;case "chat_history_new":case "chat_history_get":out=thread;break;case "chat_prefs_get":out={};break;
      case "chat_stt_get":case "chat_stt_set":out=settings;break;
      case "mic_permission_get":out={remember:persist,granted:false};break;
      case "mic_permission_set":persist=body.remember;a.remember=persist;sessionStorage.setItem("mockConsent",JSON.stringify(persist));break;

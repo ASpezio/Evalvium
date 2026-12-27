@@ -1,6 +1,7 @@
 // Разбор папки, предварительный расчёт и откат. Не сохраняем привязки или ФИО в браузере.
 const Batch = (() => {
-  const BACKUP = "Перед применением сохраним копию. Откат: Настройки → История массовых изменений.";
+  const backupNote = () => uiTextBatch("Перед применением сохраним копию. Откат: Настройки → История массовых изменений.", "A copy will be saved before applying changes. To undo, go to Settings → Bulk change history.");
+  // Stable cancellation sentinel; callers do not display it.
   const CANCEL = "Изменения не применены";
   const methods = new Set([
     /* @edition checking */
@@ -34,8 +35,8 @@ const Batch = (() => {
   }
 
   async function restore(id, label) {
-    if (S.run.running) { toast("Откат массовой операции доступен после окончания проверки.", "err"); return; }
-    if (!await askConfirm(`Отменить «${label}»? Если после операции затронутые данные изменились, приложение остановит откат.`, {title:"Откат операции", ok:"Отменить операцию", cancel:"Оставить"})) return;
+    if (S.run.running) { toast(uiTextBatch("Откат массовой операции доступен после окончания проверки.", "You can undo bulk changes after grading is complete."), "err"); return; }
+    if (!await askConfirm(`${uiTextBatch("Отменить «", "Undo “")}${label}${uiTextBatch("»? Если после операции затронутые данные изменились, приложение остановит откат.", "”? If the affected records have changed since then, the app will stop the undo.")}`, {title:uiTextBatch("Откат операции", "Undo operation"), ok:uiTextBatch("Отменить операцию", "Undo operation"), cancel:uiTextBatch("Оставить", "Keep")})) return;
     try {
       S.state = await api("operation_restore", {id});
       S.journal = null;
@@ -44,7 +45,7 @@ const Batch = (() => {
       updateRail();
       closeDrawer();
       go(S.view);
-      toast("Операция отменена: " + S.state.undone);
+      toast(uiTextBatch("Операция отменена: ", "Operation undone: ") + S.state.undone);
     } catch (e) { toast(String(e), "err"); }
   }
 
@@ -56,8 +57,8 @@ const Batch = (() => {
       box.innerHTML = list.length ? list.map((item, i) =>
         `<div class="bk-row"><div><b>${esc(item.title)}</b><div class="small">${esc(fmtWhen(item.at))}</div>
           ${item.can_restore ? "" : `<div class="small muted">${esc(item.reason)}</div>`}</div>
-          <button type="button" class="btn sm" data-op-index="${i}" ${item.can_restore && !S.run.running ? "" : "disabled"} title="${S.run.running?"После окончания проверки":""}">Откатить</button></div>`
-      ).join("") : '<div class="small muted">Нет сохранённых операций.</div>';
+          <button type="button" class="btn sm" data-op-index="${i}" ${item.can_restore && !S.run.running ? "" : "disabled"} title="${S.run.running?uiTextBatch("После окончания проверки", "After grading finishes"):""}">${uiTextBatch("Откатить", "Undo")}</button></div>`
+      ).join("") : `<div class="small muted">${uiTextBatch("Нет сохранённых операций.", "No saved operations.")}</div>`;
       $$("[data-op-index]", box).forEach(button => button.onclick = () => {
         const item = list[+button.dataset.opIndex];
         return restore(item.id, item.title);
@@ -69,8 +70,8 @@ const Batch = (() => {
     const result = await api("operation_apply", {target, params, revision:plan.revision});
     if (result.operation_id) {
       const id = result.operation_id;
-      const label = plan.title || "Импорт работ";
-      toast("Копия перед изменением сохранена", "ok", {label:"Откатить", run:() => restore(id, label)});
+      const label = plan.title || uiTextBatch("Импорт работ", "Import submissions");
+      toast(uiTextBatch("Копия перед изменением сохранена", "A copy was saved before applying changes"), "ok", {label:uiTextBatch("Откатить", "Undo"), run:() => restore(id, label)});
       history();
     }
     return target === "set_settings" && result.operation_id ? result.settings : result;
@@ -95,48 +96,49 @@ const Batch = (() => {
       finally { if (journal) pendingAction(key); }
     };
     try {
-      const plan = await phase("Готовлю предварительный расчёт журнала…", () => api("operation_preview", {target, params}));
-      if (!plan.no_grades && !await askConfirm([...plan.lines, "", BACKUP].join("\n"),
-        {title:plan.title, ok:"Применить", cancel:"Отмена"})) throw CANCEL;
-      return await phase("Сохраняю изменения журнала…", () => commit(target, params, plan));
+      const plan = await phase(uiTextBatch("Готовлю предварительный расчёт журнала…", "Preparing gradebook preview…"), () => api("operation_preview", {target, params}));
+      if (!plan.no_grades && !await askConfirm([...plan.lines, "", backupNote()].join("\n"),
+        {title:plan.title, ok:uiTextBatch("Применить", "Apply"), cancel:uiTextBatch("Отмена", "Cancel")})) throw CANCEL;
+      return await phase(uiTextBatch("Сохраняю изменения журнала…", "Saving gradebook changes…"), () => commit(target, params, plan));
     } finally { if (journal) journalRuns.delete(target); }
   }
 
   /* @edition checking */
   async function intake(params) {
-    const plan = await withPendingAction(Symbol(), "Разбираю файлы и определяю, кому они принадлежат…", () => api("intake_plan", {
+    const plan = await withPendingAction(Symbol(), uiTextBatch("Разбираю файлы и определяю, кому они принадлежат…", "Reading files and identifying their owners…"), () => api("intake_plan", {
       ...params, review_authors: !S.run.running && !window.BlindReview?.active()
     }));
-    if (plan.single) return withPendingAction(Symbol(), "Читаю и добавляю работу…", () => api("add_paths", params));
-    if (window.BlindReview?.active()) throw "В разборе папки видны ФИО. Перед импортом выйдите из слепого режима.";
-    if (S.run.running) throw "Для разбора папки приостановите проверку. Один файл можно добавить прямо в очередь.";
+    if (plan.single) return withPendingAction(Symbol(), uiTextBatch("Читаю и добавляю работу…", "Reading and adding submission…"), () => api("add_paths", params));
+    if (window.BlindReview?.active()) throw uiTextBatch("В разборе папки видны ФИО. Перед импортом выйдите из слепого режима.", "Folder import shows real names. Leave anonymous mode before importing.");
+    if (S.run.running) throw uiTextBatch("Для разбора папки приостановите проверку. Один файл можно добавить прямо в очередь.", "Pause grading to import a folder. You can add a single file directly to the queue.");
+    if (plan.lms_digest) LMSArchive.localizePlan(plan);
     const rows = plan.rows.map((row,i) => ({...row, i, include:true, marked:false}));
-    const md = simpleModal("Разбор перед импортом", `
-      <div class="batch-info">Проверьте группу и ФИО в каждой строке. Соавтор получит ту же оценку и отдельный отзыв, только если вы выберете его из списка. Чтобы связать файлы, отметьте их слева. Щёлкните по полю, чтобы исправить привязку.</div>
+    const md = simpleModal(uiTextBatch("Разбор перед импортом", "Review before import"), `
+      <div class="batch-info">${uiTextBatch("Проверьте группу и ФИО в каждой строке. Соавтор получит ту же оценку и отдельный отзыв, только если вы выберете его из списка. Чтобы связать файлы, отметьте их слева. Щёлкните по полю, чтобы исправить привязку.", "Check the group and student in each row. A coauthor receives the same grade and separate feedback only if you select them from the list. Select files on the left to group them. Click a field to change the assignment.")}</div>
       <div class="batch-toolbar">
-        <label><input type="checkbox" id="batchUncertain"> Только сомнительные (${rows.filter(r=>r.warnings.length).length})</label>
-        <button class="btn sm" id="batchLink" disabled>Связать в одну работу</button>
-        <button class="btn sm" id="batchSplit" disabled>Разделить</button>
-        <button class="btn sm ghost" id="batchExclude" disabled>Пропустить / вернуть</button>
+        <label><input type="checkbox" id="batchUncertain"> ${uiTextBatch("Только сомнительные (", "Uncertain only (")}${rows.filter(r=>r.warnings.length).length})</label>
+        <button class="btn sm" id="batchLink" disabled>${uiTextBatch("Связать в одну работу", "Group as one submission")}</button>
+        <button class="btn sm" id="batchSplit" disabled>${uiTextBatch("Разделить", "Split")}</button>
+        <button class="btn sm ghost" id="batchExclude" disabled>${uiTextBatch("Пропустить / вернуть", "Skip / restore")}</button>
       </div>
       <div class="batch-scroll">
         <table class="batch-grid">
-        <thead><tr><th><input type="checkbox" id="batchAll" aria-label="Отметить видимые файлы"></th><th>Файл</th><th>Группа</th><th>Студент</th><th>Семестр</th><th>Задание</th></tr></thead>
+        <thead><tr><th><input type="checkbox" id="batchAll" aria-label="${uiTextBatch("Отметить видимые файлы", "Select visible files")}"></th><th>${uiTextBatch("Файл", "File")}</th><th>${uiTextBatch("Группа", "Group")}</th><th>${uiTextBatch("Студент", "Student")}</th><th>${uiTextBatch("Семестр", "Semester")}</th><th>${uiTextBatch("Задание", "Assignment")}</th></tr></thead>
         <tbody id="batchFiles"></tbody>
         </table>
-        <div id="batchEmpty" hidden>Нет файлов для показа.</div>
+        <div id="batchEmpty" hidden>${uiTextBatch("Нет файлов для показа.", "No files to display.")}</div>
       </div>
       <div id="batchRosters"></div>
-      ${plan.skipped.length ? `<details><summary>Не добавятся (${plan.skipped.length})</summary>${plan.skipped.map(x=>`<div class="small">${esc(x)}</div>`).join("")}</details>` : ""}
-      <div class="small batch-info">${esc(BACKUP)} Исходники останутся на диске. Совпадения между работами пересчитаются.</div>
+      ${plan.skipped.length ? `<details><summary>${uiTextBatch("Не добавятся (", "Will not be added (")}${plan.skipped.length})</summary>${plan.skipped.map(x=>`<div class="small">${esc(x)}</div>`).join("")}</details>` : ""}
+      <div class="small batch-info">${esc(backupNote())} ${uiTextBatch("Исходники останутся на диске. Совпадения между работами пересчитаются.", "The original files will remain on disk. Matches between submissions will be recalculated.")}</div>
     `, {width:1200, foot:`<span id="batchCount" aria-live="polite"></span><span style="flex:1"></span>
-      <button class="btn ghost" id="batchCancel">Отмена</button><button class="btn primary" id="batchApply">Импортировать</button>`});
+      <button class="btn ghost" id="batchCancel">${uiTextBatch("Отмена", "Cancel")}</button><button class="btn primary" id="batchApply">${uiTextBatch("Импортировать", "Import")}</button>`});
     const q = selector => $(selector,md.el);
     md.el.classList.add("batch-veil");
     const rosters = Object.entries(plan.rosters);
     const listId = group => "batchRoster" + rosters.findIndex(([name]) => name === group);
     q("#batchRosters").innerHTML = rosters.map(([g,names]) => `<datalist id="${listId(g)}">${names.map(n => `<option value="${esc(n)}"></option>`).join("")}</datalist>`).join("");
-    const partnerOptions = r => '<option value="">Без соавтора</option>' +
+    const partnerOptions = r => `<option value="">${uiTextBatch("Без соавтора", "No coauthor")}</option>` +
       (rosters.find(([g]) => g === r.group)?.[1] || []).filter(n => n !== r.student.trim())
         .map(n => `<option value="${esc(n)}" ${r.partner === n ? "selected" : ""}>${esc(n)}</option>`).join("");
     const marked = () => rows.filter(r=>r.marked);
@@ -149,7 +151,7 @@ const Batch = (() => {
       q("#batchSplit").disabled = !sel.some(x=>same(x).length>1);
       q("#batchExclude").disabled = !sel.length;
       q("#batchApply").disabled = !active.length || active.some(x=>!x.student.trim() || !x.group.trim() || !x.code);
-      q("#batchCount").textContent = `Файлов: ${active.length} из ${rows.length} · Работ: ${new Set(active.map(r=>r.bundle)).size} · Отмечено: ${sel.length}`;
+      q("#batchCount").textContent = `${uiTextBatch("Файлов:", "Files:")} ${active.length} ${uiTextBatch("из", "of")} ${rows.length} ${uiTextBatch("· Работ:", "· Submissions:")} ${new Set(active.map(r=>r.bundle)).size} ${uiTextBatch("· Отмечено:", "· Selected:")} ${sel.length}`;
       q("#batchAll").checked = rows.some(shown) && rows.filter(shown).every(x=>x.marked);
     }
     function render() {
@@ -158,19 +160,19 @@ const Batch = (() => {
       const draw = rows.filter(shown);
       q("#batchEmpty").hidden = !!draw.length;
       q("#batchFiles").innerHTML = draw.map(r=>`<tr data-bi="${r.i}" class="${!r.include?"batch-off":r.warnings.length?"batch-warn":""}">
-        <td><input type="checkbox" data-b="marked" aria-label="Отметить ${esc(r.name)}" ${r.marked?"checked":""}></td>
-        <td title="${esc(r.path)}"><b>${esc(r.name)}</b><small>${r.include ? (bundles.get(r.bundle)>1?`Комплект №${r.bundle+1} · ${bundles.get(r.bundle)} файла`:"Отдельная работа") : "Будет пропущен"}</small>
+        <td><input type="checkbox" data-b="marked" aria-label="${uiTextBatch("Отметить", "Select")} ${esc(r.name)}" ${r.marked?"checked":""}></td>
+        <td title="${esc(r.path)}"><b>${esc(r.name)}</b><small>${r.include ? (bundles.get(r.bundle)>1?`${uiTextBatch("Комплект №", "Set #")}${r.bundle+1} · ${bundles.get(r.bundle)} ${uiTextBatch("файла", "files")}`:uiTextBatch("Отдельная работа", "Separate submission")) : uiTextBatch("Будет пропущен", "Will be skipped")}</small>
           ${r.warnings.length ? `<small class="batch-check">${esc(r.warnings.join(" · "))}</small>` : ""}</td>
-        <td><input class="input sm" data-b="group" aria-label="Группа" value="${esc(r.group)}" maxlength="160"></td>
-        <td><input class="input sm" data-b="student" aria-label="Студент" value="${esc(r.student)}" list="${listId(r.group)}" maxlength="240">
-          <select class="select input sm" data-b="partner" aria-label="Соавтор" ${!plan.rosters[r.group]?.length ? "hidden" : ""}>${partnerOptions(r)}</select></td>
-        <td><select class="select input sm" data-b="semester" aria-label="Семестр">${termOptions(r.semester)}</select></td>
-        <td><select class="select input sm" data-b="code" aria-label="Задание">${options(r)}</select></td>
+        <td><input class="input sm" data-b="group" aria-label="${uiTextBatch("Группа", "Group")}" value="${esc(r.group)}" maxlength="160"></td>
+        <td><input class="input sm" data-b="student" aria-label="${uiTextBatch("Студент", "Student")}" value="${esc(r.student)}" list="${listId(r.group)}" maxlength="240">
+          <select class="select input sm" data-b="partner" aria-label="${uiTextBatch("Соавтор", "Coauthor")}" ${!plan.rosters[r.group]?.length ? "hidden" : ""}>${partnerOptions(r)}</select></td>
+        <td><select class="select input sm" data-b="semester" aria-label="${uiTextBatch("Семестр", "Semester")}">${termOptions(r.semester)}</select></td>
+        <td><select class="select input sm" data-b="code" aria-label="${uiTextBatch("Задание", "Assignment")}">${options(r)}</select></td>
       </tr>`).join("");
       status();
     }
     function options(r) {
-      return (r.code ? "" : '<option value="" selected disabled>Укажите задание</option>') +
+      return (r.code ? "" : `<option value="" selected disabled>${uiTextBatch("Укажите задание", "Select an assignment")}</option>`) +
         freeOption(r.code==="__free") + setsInSemester(r.semester).map(s =>
           `<option value="${esc(s.id)}" ${s.id===r.code?"selected":""}>${esc(s.code)}${s.scope?" · "+esc(s.scope):""}</option>`).join("");
     }
@@ -201,13 +203,13 @@ const Batch = (() => {
     q("#batchUncertain").onchange = () => { rows.forEach(r=>r.marked=false);render(); };
     q("#batchLink").onclick = async () => {
       const sel=marked(), main=sel[0];
-      if (sel.filter(x=>x.kind==="access").length>1) {toast("В одном комплекте может быть только одна база Access.","err");return;}
+      if (sel.filter(x=>x.kind==="access").length>1) {toast(uiTextBatch("В одном комплекте может быть только одна база Access.", "A set can contain only one Access database."),"err");return;}
       if (sel.some(r=>r.semester!==main.semester || r.group!==main.group)) {
-        toast("Сначала укажите для выбранных файлов одну группу и семестр.","err");return;
+        toast(uiTextBatch("Сначала укажите для выбранных файлов одну группу и семестр.", "First select the same group and semester for all selected files."),"err");return;
       }
       if (sel.some(r=>r.student!==main.student || r.partner!==main.partner || r.code!==main.code) && !await askConfirm(
-        `Присвоить выбранным файлам привязку первой строки: ${[main.student,main.partner].filter(Boolean).join(" и ")}, ${main.code==="__free"?"Без задания":main.code}?`,
-        {ok:"Связать",title:"Привязки отличаются"})) return;
+        `${uiTextBatch("Присвоить выбранным файлам привязку первой строки:", "Use the first row’s details for the selected files:")} ${[main.student,main.partner].filter(Boolean).join(uiTextBatch(" и ", " and "))}, ${main.code==="__free"?uiTextBatch("Без задания", "No assignment"):main.code}?`,
+        {ok:uiTextBatch("Связать", "Group"),title:uiTextBatch("Привязки отличаются", "Assignments differ")})) return;
       const bundle = Math.max(...rows.map(r=>r.bundle))+1;
       for (const r of sel) Object.assign(r,{student:main.student,partner:main.partner,code:main.code,bundle,confirmed:true,marked:false});
       render();
@@ -238,7 +240,7 @@ const Batch = (() => {
         const selected=included().map(({path,bundle,student,partner,group,semester,code,hash})=>
           ({path,bundle,student:student.trim(),partner:partner || "",group:group.trim(),semester,code,hash,confirmed:true}));
         md.close();
-        try { resolve(await withPendingAction(Symbol(), "Добавляю выбранные работы…", () => commit("import_planned",{paths:params.paths,free_note:params.free_note,rows:selected},plan))); }
+        try { resolve(await withPendingAction(Symbol(), uiTextBatch("Добавляю выбранные работы…", "Adding selected submissions…"), () => commit("import_planned",{...(plan.lms_digest ? {...params,lms_digest:plan.lms_digest} : {}),paths:params.paths,free_note:params.free_note,rows:selected},plan))); }
         catch (e) {reject(e);}
       };
     });
@@ -250,3 +252,7 @@ const Batch = (() => {
     /* @end */
   };
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextBatch(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

@@ -1,10 +1,12 @@
-# Первый вклад
+# Первый вклад в Evalvium
 
-**Путь пользователя:** [сайт](https://aspezio.github.io/Proverka-Zadaniy/) → [справочник](https://aspezio.github.io/Proverka-Zadaniy/handbook.html). **Путь разработчика:** [архитектура](ARCHITECTURE.md) → [первое изменение на стенде](https://aspezio.github.io/Proverka-Zadaniy/start.html) → [правила границ модулей](AGENTS.md). Код и интерфейс используют русский язык; обсуждать изменения можно и на английском.
+**Путь пользователя:** [сайт](https://aspezio.github.io/Evalvium/) → [справочник](https://aspezio.github.io/Evalvium/handbook.html). **Путь разработчика:** [архитектура](ARCHITECTURE.md) → [первое изменение на стенде](https://aspezio.github.io/Evalvium/start.html) → [правила границ модулей](AGENTS.md). Обсуждать изменения можно по-русски или по-английски.
+
+**Начать с нуля:** [первая локальная сборка для Windows, macOS и Linux](docs/contributing/quickstart.ru.md) · [English quickstart](docs/contributing/quickstart.en.md) · [три черновика good first issue](docs/contributing/good-first-issues.md) · [пример двух работ](tools/fixtures/contributor-demo/README.md).
 
 ## Воспроизвести без настоящего журнала
 
-Нужны Rust с Cargo, Node.js с npm, Python 3 и Chromium для Playwright. Установщики собираются отдельно на Windows. В новой копии репозитория запустите:
+Нужны Rust с Cargo, Node.js с npm, Python 3 и Chromium для Playwright. Нативные пакеты собираются отдельно на соответствующей ОС. В новой копии репозитория запустите:
 
 ```sh
 cargo test --locked --manifest-path tools/devserver/Cargo.toml
@@ -16,7 +18,7 @@ node tools/excel_to_journal_e2e.js
 
 Последняя команда сама создаёт учебный XLSX и временный профиль, запускает стенд и тестовый локальный ответчик. В Chromium файл проходит через «Работы студентов» и «Проверку», оценка попадает из ведомости в журнал. Затем через «Настройки» восстанавливается снимок: новая ячейка исчезает, ранее выполненная проверка остаётся. Ключ, Office и доступ к модели не нужны. На минимальном Linux для браузера может потребоваться `npx playwright install --with-deps chromium`.
 
-Для ручного запуска из корня: в PowerShell задайте `$env:PROVERKA_DATA = Join-Path $env:TEMP ("pz-test-" + [guid]::NewGuid())`, в Bash — `export PROVERKA_DATA="$(mktemp -d)"`. Затем `cargo run --release --manifest-path tools/devserver/Cargo.toml -- serve 8790 ui`. Откройте показанный локальный адрес. Не направляйте стенд в действующий профиль и не прикладывайте его к issue.
+Для ручного запуска из корня: в PowerShell задайте `$env:EVALVIUM_DATA = Join-Path $env:TEMP ("pz-test-" + [guid]::NewGuid())`, в Bash — `export EVALVIUM_DATA="$(mktemp -d)"`. Затем `cargo run --release --manifest-path tools/devserver/Cargo.toml -- serve 8790 ui`. Откройте показанный локальный адрес. Не направляйте стенд в действующий профиль и не прикладывайте его к issue.
 
 ## Что реально проверяет CI
 
@@ -29,11 +31,13 @@ node tools/excel_to_journal_e2e.js
 | `cargo deny --manifest-path src-tauri/Cargo.toml --config tools/quality/deny.toml check sources` | Только разрешённые источники зависимостей. Проверяется и манифест devserver; лицензии этим правилом не оцениваются. |
 | В `tools/devserver`: `cargo llvm-cov --locked --lcov --output-path coverage.lcov` | Запущены тесты переносимого ядра, получен LCOV. Показатель не относится ко всему Windows-приложению; порог не назначен без исходного измерения. |
 
+Два специальных теста не входят в стандартный `cargo test`. Задача `sqlite-volume` в [Release](.github/workflows/release.yml) проверяет 30 000 вымышленных оценок, индекс и атомарное изменение отдельной записи; `subject-runtime` проверяет реальный WinPython на Windows. Обе задачи обязательны перед выпуском и отвергают пустой прогон.
+
 Версии анализаторов и загрузка артефактов перечислены в [quality.yml](.github/workflows/quality.yml). Исторические предупреждения видны в CI; нельзя добавлять исключения ради зелёной галочки. При переносе неизменённого блока можно обосновать перенос старого лимита с исходного пути; новые предупреждения исправляются.
 
 ## Прежде чем открыть pull request
 
-1. Опишите наблюдаемое отклонение и ожидаемый результат на одном вымышленном примере. Для ошибки используйте [форму](https://github.com/ASpezio/Proverka-Zadaniy/issues/new/choose).
+1. Опишите наблюдаемое отклонение и ожидаемый результат на одном вымышленном примере. Для ошибки используйте [форму](https://github.com/ASpezio/Evalvium/issues/new/choose).
 2. Сохраните разделение редакций. Покажите и успешный сценарий, и отказ/отмену. Не отправляйте реальные ключи, записи микрофона, оценки, ФИО и профили преподавателей.
 3. Для изменений интерфейса приложите кадр с демонстрационными данными. Для формата проверьте отдельно просмотр и данные, доступные модели.
 4. Обновите соответствующую главу сайта и раздел «Не выпущено» в [CHANGELOG](CHANGELOG.md). Если поменялась граница модулей или процедура проверки, обновите AGENTS. README нужен только для начала работы.

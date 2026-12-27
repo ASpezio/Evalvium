@@ -1,0 +1,1 @@
+proverka-managed-msi:1

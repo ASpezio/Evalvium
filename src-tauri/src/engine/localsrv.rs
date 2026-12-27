@@ -27,29 +27,36 @@ fn ollama_child() -> &'static Mutex<Option<Child>> {
     static S: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
     S.get_or_init(|| Mutex::new(None))
 }
-/// Текущая долгая операция (установка, скачивание модели) — её pid для «Отменить».
-fn busy_pid() -> &'static Mutex<Option<u32>> {
-    static S: OnceLock<Mutex<Option<u32>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(None))
+// Reserve before launching the server/CLI. Cancellation is observed by the thread that
+// owns the child handle; no caller can accidentally kill another job or a reused PID.
+struct ActiveJob { owner:String, cancelled:bool }
+fn active_job()->&'static Mutex<Option<ActiveJob>> {
+    static S:OnceLock<Mutex<Option<ActiveJob>>>=OnceLock::new();
+    S.get_or_init(||Mutex::new(None))
 }
-
+struct Lease;
+impl Drop for Lease { fn drop(&mut self){ *active_job().lock().unwrap_or_else(|e|e.into_inner())=None; } }
+fn reserve(owner:&str)->Result<Lease,String>{
+    let mut slot=active_job().lock().unwrap_or_else(|e|e.into_inner());
+    if slot.is_some(){return Err("Уже идёт установка или скачивание — дождитесь окончания".into());}
+    *slot=Some(ActiveJob{owner:owner.into(),cancelled:false});Ok(Lease)
+}
+fn cancelled()->bool{active_job().lock().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|j|j.cancelled)}
 fn env_path(k: &str) -> Option<PathBuf> {
     std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// Найти программу в PATH.
 pub fn which(name: &str) -> Option<PathBuf> {
-    let file = format!("{}{}", name, EXE_SUFFIX);
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(&file)).find(|p| p.is_file())
+    super::os_paths::find(name)
 }
 
 fn first_file(c: Vec<Option<PathBuf>>) -> Option<PathBuf> {
-    c.into_iter().flatten().find(|p| p.is_file())
+    c.into_iter().flatten().find(|p| super::os_paths::executable(p))
 }
 
 pub fn lms_cli() -> Option<PathBuf> {
-    let home = env_path("USERPROFILE").or_else(|| env_path("HOME"));
+    let home = env_path(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     first_file(vec![
         home.as_ref().map(|h| h.join(".lmstudio").join("bin").join(format!("lms{}", EXE_SUFFIX))),
         home.as_ref().map(|h| h.join(".cache").join("lm-studio").join("bin").join(format!("lms{}", EXE_SUFFIX))),
@@ -58,6 +65,10 @@ pub fn lms_cli() -> Option<PathBuf> {
 }
 
 pub fn lms_app() -> Option<PathBuf> {
+    if cfg!(target_os="macos") {
+        return first_file(vec![Some(PathBuf::from("/Applications/LM Studio.app/Contents/MacOS/LM Studio")),env_path("HOME").map(|h|h.join("Applications/LM Studio.app/Contents/MacOS/LM Studio"))]);
+    }
+    if !cfg!(windows) {return which("lm-studio");}
     let la = env_path("LOCALAPPDATA");
     let pf = env_path("ProgramFiles");
     first_file(vec![
@@ -68,11 +79,15 @@ pub fn lms_app() -> Option<PathBuf> {
 }
 
 pub fn ollama_bin() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return first_file(vec![which("ollama"), cfg!(target_os="macos").then(||PathBuf::from("/Applications/Ollama.app/Contents/Resources/ollama"))]);
+    }
     let la = env_path("LOCALAPPDATA");
     first_file(vec![la.as_ref().map(|d| d.join("Programs").join("Ollama").join("ollama.exe")), which("ollama")])
 }
 
 fn winget() -> Option<PathBuf> {
+    if !cfg!(windows) {return None;}
     first_file(vec![env_path("LOCALAPPDATA").map(|d| d.join("Microsoft").join("WindowsApps").join("winget.exe")), which("winget")])
 }
 
@@ -114,7 +129,7 @@ pub fn status(core: &Core) -> Json {
     let lm_on = online(core, "lmstudio");
     Json::obj()
         .with("winget", winget().is_some())
-        .with("busy", busy_pid().lock().map(|g| g.is_some()).unwrap_or(false))
+        .with("busy", active_job().lock().map(|g| g.is_some()).unwrap_or(false))
         .with(
             "lmstudio",
             Json::obj()
@@ -183,15 +198,13 @@ pub fn pct_of(s: &str) -> Option<f64> {
 }
 
 /// Запустить программу, показывая ход по строкам; дождаться конца.
-fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Duration) -> Result<String, String> {
-    if busy_pid().lock().map(|g| g.is_some()).unwrap_or(false) {
-        return Err("Уже идёт установка или скачивание — дождитесь окончания".into());
-    }
+fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Duration, owner:&str) -> Result<String, String> {
+    if cancelled(){return Err("Загрузка отменена / Download cancelled".into());}
     let mut c = Command::new(exe);
+    if kind=="ollama" && args.first()==Some(&"pull") { c.env("OLLAMA_HOST","http://127.0.0.1:11434"); }
     c.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     hide(&mut c);
     let mut child = c.spawn().map_err(|e| format!("не удалось запустить {}: {}", exe.display(), e))?;
-    *busy_pid().lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let mut readers = Vec::new();
     for mut src in [child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>), child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>)].into_iter().flatten() {
@@ -239,7 +252,7 @@ fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Du
             }
             if last_emit.elapsed() >= Duration::from_millis(250) {
                 last_emit = Instant::now();
-                (core.emit)("local_progress", Json::obj().with("kind", kind).with("line", l.as_str()).with("pct", pct_of(&l)).to_string());
+                (core.emit)("local_progress", Json::obj().with("kind", kind).with("request_id",owner).with("line", l.as_str()).with("pct", pct_of(&l)).to_string());
             }
         }
         match child.try_wait() {
@@ -247,7 +260,11 @@ fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Du
             Ok(None) => {}
             Err(_) => break None,
         }
-        if start.elapsed() > limit {
+        if cancelled() || start.elapsed() > limit {
+            #[cfg(windows)] {
+                // winget can have installer children. The parent handle is still owned here.
+                if args.first()==Some(&"install"){let mut kill=Command::new("taskkill");kill.args(["/PID",&child.id().to_string(),"/T","/F"]);hide(&mut kill);let _=kill.status();}
+            }
             let _ = child.kill();
             let _ = child.wait();
             break None;
@@ -263,8 +280,8 @@ fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Du
             tail.push(l);
         }
     }
-    *busy_pid().lock().unwrap_or_else(|e| e.into_inner()) = None;
-    (core.emit)("local_progress", Json::obj().with("kind", kind).with("line", "").with("pct", Json::Null).with("done", true).to_string());
+
+    (core.emit)("local_progress", Json::obj().with("kind", kind).with("request_id",owner).with("line", "").with("pct", Json::Null).with("done", true).to_string());
     match status {
         Some(s) if s.success() => Ok(tail.last().cloned().unwrap_or_default()),
         Some(_) => Err(format!("не получилось: {}", tail.iter().rev().take(3).rev().cloned().collect::<Vec<_>>().join(" • "))),
@@ -273,25 +290,15 @@ fn run_progress(core: &Core, kind: &str, exe: &PathBuf, args: &[&str], limit: Du
 }
 
 /// Прервать установку или скачивание.
-pub fn cancel() -> bool {
-    let pid = busy_pid().lock().unwrap_or_else(|e| e.into_inner()).take();
-    let Some(pid) = pid else { return false };
-    #[cfg(windows)]
-    {
-        let mut c = Command::new("taskkill");
-        c.args(["/PID", &pid.to_string(), "/T", "/F"]);
-        hide(&mut c);
-        let _ = c.status();
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = Command::new("kill").arg(pid.to_string()).status();
-    }
-    true
+pub fn cancel(owner:&str)->bool{
+    let mut slot=active_job().lock().unwrap_or_else(|e|e.into_inner());
+    if let Some(job)=slot.as_mut().filter(|j|j.owner==owner) {job.cancelled=true;true}else{false}
 }
-
 /// Установить программу через winget (встроен в Windows 10/11).
 pub fn install(core: &Core, kind: &str) -> Result<String, String> {
+    if !cfg!(windows) {
+        return Err("Установите сервер для вашей ОС с официального сайта или через системный менеджер пакетов, затем обновите список.".into());
+    }
     let id = match kind {
         "lmstudio" => "ElementLabs.LMStudio",
         "ollama" => "Ollama.Ollama",
@@ -299,15 +306,16 @@ pub fn install(core: &Core, kind: &str) -> Result<String, String> {
     };
     let w = winget().ok_or("В Windows нет winget (Установщик приложений). Скачайте программу с сайта — кнопка «Открыть сайт».")?;
     core.log(&format!("Установка {} через winget", id));
+    let _lease=reserve("")?;
     run_progress(
         core,
         kind,
         &w,
         &["install", "-e", "--id", id, "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"],
-        Duration::from_secs(1800),
+        Duration::from_secs(1800),"",
     )?;
     let name = if kind == "ollama" { "Ollama" } else { "LM Studio" };
-    super::notify::send(core, "long", &format!("{} установлен", name), "Можно запускать сервер и скачивать модели.");
+    super::notify::bilingual(core,"long",(&format!("{} установлен",name),"Можно запускать сервер и скачивать модели."),(&format!("{name} installed"),"You can start the server and download models."));
     Ok(format!("{} установлен", name))
 }
 
@@ -339,7 +347,7 @@ pub fn start(core: &Core, kind: &str) -> Result<String, String> {
                 }
             }
             if let Some(app) = lms_app() {
-                let _ = Command::new(&app).spawn();
+                Command::new(&app).spawn().map_err(|e|format!("Не удалось открыть LM Studio: {e}"))?;
                 if wait_online(core, kind, 30) {
                     return Ok("LM Studio открыт, сервер работает".into());
                 }
@@ -350,7 +358,7 @@ pub fn start(core: &Core, kind: &str) -> Result<String, String> {
         "ollama" => {
             let bin = ollama_bin().ok_or("Ollama не найдена — нажмите «Установить»")?;
             let mut c = Command::new(&bin);
-            c.arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            c.env("OLLAMA_HOST","127.0.0.1:11434").arg("serve").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             hide(&mut c);
             let child = c.spawn().map_err(|e| format!("не удалось запустить Ollama: {}", e))?;
             *ollama_child().lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -372,7 +380,8 @@ pub fn stop(core: &Core, kind: &str) -> Result<String, String> {
             let mut c = Command::new(&lms);
             c.args(["server", "stop"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             hide(&mut c);
-            let _ = c.status();
+            let status = c.status().map_err(|e|format!("Не удалось остановить LM Studio: {e}"))?;
+            if !status.success() || online(core,kind) {return Err("LM Studio не подтвердила остановку сервера.".into());}
             Ok("Сервер LM Studio остановлен".into())
         }
         "ollama" => {
@@ -391,7 +400,7 @@ pub fn stop(core: &Core, kind: &str) -> Result<String, String> {
             }
             std::thread::sleep(Duration::from_millis(400));
             if online(core, kind) {
-                Err("Ollama продолжает работать — закройте её значок у часов".into())
+                Err("Ollama продолжает работать: остановите внешний сервер в приложении или в диспетчере служб своей ОС.".into())
             } else {
                 Ok("Сервер Ollama остановлен".into())
             }
@@ -406,25 +415,27 @@ pub fn valid_model(name: &str) -> bool {
 }
 
 /// Скачать модель: `ollama pull` или `lms get`.
-pub fn pull(core: &Core, kind: &str, model: &str) -> Result<String, String> {
+pub fn pull(core: &Core, kind: &str, model: &str,owner:&str) -> Result<String, String> {
     let model = model.trim();
     if !valid_model(model) {
         return Err("Название модели — латиница, цифры и знаки : / . _ - (например qwen2.5:7b)".into());
     }
+    let _lease=reserve(owner)?;
+    (core.emit)("local_progress",Json::obj().with("kind",kind).with("request_id",owner).with("line","").with("pct",Json::Null).to_string());
     match kind {
         "ollama" => {
             let bin = ollama_bin().ok_or("Ollama не найдена — нажмите «Установить»")?;
             if !online(core, kind) {
                 start(core, kind)?;
             }
-            run_progress(core, kind, &bin, &["pull", model], Duration::from_secs(4 * 3600))?;
-            super::notify::send(core, "long", "Модель скачана", &format!("{} готова к работе в Ollama.", model));
+            run_progress(core, kind, &bin, &["pull", model], Duration::from_secs(4 * 3600),owner)?;
+            super::notify::bilingual(core,"long",("Модель скачана",&format!("{} готова к работе в Ollama.",model)),("Model downloaded",&format!("{model} is ready in Ollama.")));
             Ok(format!("Модель {} скачана", model))
         }
         "lmstudio" => {
             let lms = lms_cli().ok_or("Не найдена командная строка LM Studio (lms): запустите LM Studio хотя бы один раз")?;
-            run_progress(core, kind, &lms, &["get", model, "--yes"], Duration::from_secs(4 * 3600))?;
-            super::notify::send(core, "long", "Модель скачана", &format!("{} готова к работе в LM Studio.", model));
+            run_progress(core, kind, &lms, &["get", model, "--yes"], Duration::from_secs(4 * 3600),owner)?;
+            super::notify::bilingual(core,"long",("Модель скачана",&format!("{} готова к работе в LM Studio.",model)),("Model downloaded",&format!("{model} is ready in LM Studio.")));
             Ok(format!("Модель {} скачана", model))
         }
         _ => Err("неизвестный сервер".into()),

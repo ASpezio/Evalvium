@@ -127,7 +127,7 @@ pub fn sample(core: &Core, model: &str, local: bool, tokens_out: i64, secs: f64)
             model, now, usual, times, raz, vram
         );
         core.log(&text);
-        super::notify::send(core, "speed", "Модель стала заметно медленнее", &text);
+        super::notify::bilingual(core,"speed",("Модель стала заметно медленнее",&text),("Model throughput has dropped",&format!("{model}: {now:.0} tokens/s (normally {usual:.0}). Check available memory, context length and parallel requests.")));
     }
 }
 

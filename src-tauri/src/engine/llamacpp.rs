@@ -46,7 +46,7 @@ fn home_dir(core: &Core) -> PathBuf {
 
 fn find_in(dir: &Path, depth: usize) -> Option<PathBuf> {
     let p = dir.join(EXE);
-    if p.is_file() {
+    if super::os_paths::executable(&p) {
         return Some(p);
     }
     if depth == 0 {
@@ -75,8 +75,7 @@ pub fn find_bin(core: &Core) -> Option<PathBuf> {
     if let Some(p) = find_in(&home_dir(core), 2) {
         return Some(p);
     }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path).map(|d| d.join(EXE)).find(|p| p.is_file())
+    super::os_paths::find("llama-server")
 }
 
 fn no_window(c: &mut Command) {
@@ -388,7 +387,7 @@ pub fn install(core: &Core, variant: &str) -> Result<String, String> {
     if !cfg!(windows) {
         return Err("Автоматическая установка llama.cpp есть только для Windows. Установите llama-server вручную и укажите папку.".into());
     }
-    let r = core.http.request("GET", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest", &[("Accept".into(), "application/vnd.github+json".into()), ("User-Agent".into(), "proverka-zadaniy".into())], None, 30)?;
+    let r = core.http.request("GET", "https://api.github.com/repos/ggml-org/llama.cpp/releases/latest", &[("Accept".into(), "application/vnd.github+json".into()), ("User-Agent".into(), "Evalvium".into())], None, 30)?;
     if r.status >= 400 {
         return Err(format!("GitHub ответил {}: {}", r.status, r.body.chars().take(200).collect::<String>()));
     }

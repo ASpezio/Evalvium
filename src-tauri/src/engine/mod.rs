@@ -1,4 +1,4 @@
-//! Ядро приложения «Проверка заданий». На Rust; криптографические примитивы берутся из RustCrypto, поэтому собирается и тестируется отдельно от оболочки Tauri
+//! Ядро приложения Evalvium. На Rust; криптографические примитивы берутся из RustCrypto, поэтому собирается и тестируется отдельно от оболочки Tauri
 //! (см. tools/devserver).
 
 
@@ -7,13 +7,17 @@
 #![cfg_attr(any(feature = "journal-only", feature = "checking-only"), allow(dead_code))]
 
 mod edition;
+pub mod enterprise;
 mod file_lock;
 mod mcp_data;
 // В автономном журнале общими остаются только формат ответов из старых
 // ведомостей и константы схемы. Сервера и клиента проверки в сборке нет.
 #[cfg(feature = "journal-only")]
 use mcp_data as mcp;
+#[cfg(unix)]
+mod autostart;
 pub mod api;
+mod os_paths;
 mod app_mode;
 #[cfg(not(feature = "journal-only"))]
 mod intake;
@@ -28,7 +32,13 @@ pub mod core;
 mod photo_edit;
 pub mod detect;
 pub mod diagnostics;
+#[cfg(not(feature = "checking-only"))]
+mod journal_versions;
+#[cfg(not(feature="journal-only"))]
+mod workspace_preflight;
+mod friendly_errors;
 mod evidence;
+mod document_review;
 mod grading_gate;
 mod free_rubric;
 mod excel;
@@ -68,8 +78,12 @@ pub mod calc;
 pub mod vault;
 #[cfg(not(feature = "journal-only"))]
 pub mod perf;
+#[cfg(not(feature = "journal-only"))]
+mod ollama_hardware;
 pub mod http;
 pub mod journal;
+#[cfg(not(feature = "checking-only"))]
+mod journal_workbench;
 mod journal_store;
 #[cfg(not(feature = "checking-only"))]
 mod journal_sqlite;
@@ -81,6 +95,12 @@ pub mod links;
 pub mod llamacpp;
 #[cfg(not(feature = "journal-only"))]
 pub mod localsrv;
+#[cfg(not(feature = "journal-only"))]
+mod semantic_compare;
+#[cfg(not(feature="journal-only"))]
+mod review_drafts;
+#[cfg(not(feature="journal-only"))]
+mod course_assist;
 pub mod anon;
 #[cfg(not(feature = "journal-only"))]
 pub mod taskphoto;
@@ -98,6 +118,7 @@ mod review;
 #[cfg(not(feature = "journal-only"))]
 mod research;
 mod pedagogy;
+mod teacher_exports;
 #[cfg(not(feature = "journal-only"))]
 mod feedback;
 pub mod roster;

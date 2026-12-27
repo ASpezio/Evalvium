@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-label="Evalvium">
+  <rect x="40" y="40" width="944" height="944" rx="220" fill="#0A1A5C"/>
+  <path d="M40 0H140L124 30H24Z M29 49H115L101 77H12Z M16 97H101V114L168 0H199L126 128H0Z" fill="#FFFFFF" transform="translate(204 298) scale(3.35)"/>
+</svg>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<policyDefinitionResources revision="1.0" schemaVersion="1.0">
+  <displayName>Evalvium</displayName><description>Машинная политика приложения</description>
+  <resources><stringTable>
+    <string id="Desktop">Windows с WebView2</string><string id="Evalvium">Evalvium</string>
+    <string id="PolicyName">Машинные ограничения (JSON)</string>
+    <string id="PolicyExplain">Введите JSON схемы 1 с документированными ограничениями. Политика применяется приложением после перезапуска, не содержит секретов и не меняет предпочтения пользователя. Некорректная политика блокирует запуск до исправления. При отмене политики убедитесь, что значение HKLM\SOFTWARE\Policies\Spezio\Evalvium\Policy удалено.</string>
+  </stringTable><presentationTable><presentation id="PolicyJson"><textBox refId="PolicyValue"><label>Политика JSON:</label><defaultValue>{"schema":1}</defaultValue></textBox></presentation></presentationTable></resources>
+</policyDefinitionResources>

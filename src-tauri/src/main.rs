@@ -7,6 +7,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod engine;
+mod desktop_ui;
+use desktop_ui::{english, text};
 fn journal_storage_fault(_: &std::path::Path, _: &str) {}
 mod model_transport;
 /// Only the native desktop host may opt into running student programs.
@@ -81,7 +83,7 @@ impl HttpClient for UreqClient {
         use std::io::Read;
         let seconds = timeout_s.max(5);
         let agent = model_transport::agent(!engine::llm::local_http_address(url), 10, Some(seconds), None, seconds);
-        let defaults = [("User-Agent", "proverka-zadaniy"),
+        let defaults = [("User-Agent", "evalvium"),
             ("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
             ("Accept-Language", "ru-RU,ru;q=0.9,en;q=0.6")];
         let r = model_transport::send(&agent, "GET", url, &defaults, headers, None).map_err(|e| friendly(&e))?;
@@ -113,47 +115,10 @@ impl HttpClient for UreqClient {
         Ok(HttpResponse { status, body: text })
     }
 
-    /// Update assets only. Reject non-GitHub redirects, wrong declared lengths
-    /// and oversized responses before they can exhaust a profile disk.
-    fn download_update(&self,url:&str,dest:&std::path::Path,size:u64,progress:&dyn Fn(u64,u64))->Result<u64,String>{
-        use std::io::{Read,Write};
-        let agent=ureq::Agent::new_with_config(ureq::Agent::config_builder()
-            .proxy(None).http_status_as_error(false).max_redirects(0)
-            .timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(120)))
-            .timeout_global(Some(Duration::from_secs(1800))).build());
-        let mut next=url.to_string();
-        let mut response=None;
-        for _ in 0..=8 {
-            if !engine::updater::allowed_download_host(&next){return Err("Переадресация за пределы GitHub запрещена.".into());}
-            let r=agent.get(&next).header("User-Agent","proverka-zadaniy").call().map_err(|e|format!("Не удалось скачать: {e}"))?;
-            if matches!(r.status().as_u16(),301|302|303|307|308) {
-                next=r.headers().get("Location").and_then(|v|v.to_str().ok()).ok_or("Некорректная переадресация GitHub.")?.to_owned();continue;
-            }
-            if r.status().as_u16()!=200{return Err(format!("GitHub ответил ошибкой {}",r.status()));}
-            response=Some(r);break;
-        }
-        let r=response.ok_or("Слишком много переадресаций GitHub.")?;
-        if let Some(len)=r.headers().get("Content-Length") {
-            if len.to_str().ok().and_then(|s|s.parse::<u64>().ok())!=Some(size){return Err("Размер файла не совпадает с релизом.".into());}
-        }
-        let mut reader=r.into_body().into_reader();let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(dest).map_err(|e|e.to_string())?;
-        let mut got=0u64;let mut buf=[0u8;65536];let mut last=std::time::Instant::now();
-        loop {
-            let n=reader.read(&mut buf).map_err(|e|format!("Обрыв загрузки: {e}"))?;
-            if n==0{break;}
-            got=got.saturating_add(n as u64);
-            if got>size{return Err("Получено больше данных, чем указано в релизе.".into());}
-            file.write_all(&buf[..n]).map_err(|e|e.to_string())?;
-            if last.elapsed().as_millis()>250 {progress(got,size);last=std::time::Instant::now();}
-        }
-        if got!=size{return Err("Загрузка оборвалась — попробуйте ещё раз.".into());}
-        file.sync_all().map_err(|e|e.to_string())?;progress(got,size);Ok(got)
-    }
-
     fn download(&self, url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64)) -> Result<u64, String> {
         use std::io::{Read, Write};
         let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(120))).max_redirects(8).build());
-        let r = agent.get(url).header("User-Agent", "proverka-zadaniy").call().map_err(|e| format!("не удалось скачать: {}", e))?;
+        let r = agent.get(url).header("User-Agent", "evalvium").call().map_err(|e| format!("не удалось скачать: {}", e))?;
         let len: u64 = r.headers().get("Content-Length").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
         let tmp = dest.with_extension("part");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
@@ -232,15 +197,63 @@ async fn api(window:tauri::Webview, state: tauri::State<'_, Arc<Core>>, method: 
         payload
     };
     let core = state.inner().clone();
+    #[cfg(not(windows))]
+    let is_info = method == "app_info";
+    #[cfg(not(windows))]
+    let is_restart = method == "app_restart";
     let result=tauri::async_runtime::spawn_blocking(move || engine::api::dispatch(&core, &method, &payload))
         .await.map_err(|e| e.to_string())?;
     #[cfg(not(feature = "journal-only"))]
     { use tauri::Manager; chat_window::invalidate(window.app_handle(),&state); }
+    #[cfg(not(windows))]
+    if is_restart && result.as_ref().is_ok_and(|s| engine::json::parse(s)
+        .is_ok_and(|r| r.get("restarting").as_bool() == Some(true))) {
+        // Engine has completed its save operations. Tauri handles the native
+        // launcher (including AppImage), window teardown and singleton release.
+        use tauri::Manager;
+        window.app_handle().request_restart();
+    }
+    #[cfg(not(windows))]
+    if is_info {
+        use tauri::Manager;
+        let mut info = engine::json::parse(&result?)?;
+        let name = text(english(window.app_handle()),"guide-ru.md","guide-en.md");
+        if let Ok(path) = window.path().resolve(name, tauri::path::BaseDirectory::Resource) {
+            if path.is_file() { info.set("guide_path",engine::json::Json::from(path.to_string_lossy().to_string())); }
+        }
+        return Ok(info.to_string());
+    }
     result
+}
+
+fn initialize_deployment(args:&[String])->Result<(),String> {
+    engine::enterprise::init_policy()?;
+    let exe=std::env::current_exe().map_err(|e|e.to_string())?;
+    if !engine::enterprise::status().get("allow_portable").bool_or(true) && engine::core::legacy_portable_requested() {
+        return Err("Переносной режим запрещён административной политикой.".into());
+    }
+    engine::enterprise::init_portable(args,&exe,&engine::core::portable_exclusions())
+}
+fn startup_error(message:&str,interactive:bool) {
+    eprintln!("{message}");
+    if !interactive { return; }
+    #[cfg(windows)]
+    {
+        #[link(name="user32")]
+        extern "system" { fn MessageBoxW(hwnd:isize,text:*const u16,caption:*const u16,kind:u32)->i32; }
+        let wide=|s:&str|s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+        let msg=wide(message);let title=wide("Evalvium");
+        unsafe { MessageBoxW(0,msg.as_ptr(),title.as_ptr(),0x10); }
+    }
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if let Err(e)=initialize_deployment(&args) {
+        // No profile has been opened; fail closed, not into APPDATA.
+        startup_error(&e,!args.iter().any(|a|matches!(a.as_str(),"--mcp"|"--backup-data"|"--wipe-data")));
+        std::process::exit(2);
+    }
 
     // Копия перед удалением, без запуска приложения и изменения исходных данных.
     if let Some(i) = args.iter().position(|a| a == "--backup-data") {
@@ -262,7 +275,9 @@ fn main() {
     #[cfg(not(feature = "journal-only"))]
     if args.iter().any(|a| a == "--mcp") {
         let core = Core::new(data_dir, Arc::new(UreqClient), Arc::new(|_: &str, _: String| {}));
-        engine::mcp::run_stdio(core);
+        engine::enterprise::record(&core.data_dir,"lifecycle","mcp_started",true);
+        engine::mcp::run_stdio(core.clone());
+        engine::enterprise::record(&core.data_dir,"lifecycle","mcp_stopped",true);
         return;
     }
 
@@ -275,7 +290,27 @@ fn main() {
     #[cfg(not(feature = "journal-only"))]
     let start_hidden = !request_subject_install(&args) && args.iter().any(|a| a == "--tray");
 
-    tauri::Builder::default()
+    let mut context = tauri::generate_context!();
+    if engine::enterprise::portable() {
+        // Distinct instance ID, so opening a portable copy cannot focus or
+        // change the installed profile. The OS lock is per canonical root.
+        let profile=engine::enterprise::profile().expect("portable profile");
+        let hash=engine::crypto::sha256(profile.as_os_str().as_encoded_bytes());
+        context.config_mut().identifier=format!("com.spezio.proverka.portable.{}",hash[..12].iter().map(|n|format!("{n:02x}")).collect::<String>());
+        for w in &mut context.config_mut().app.windows { w.create=false; }
+    }
+    let builder = tauri::Builder::default();
+    // Only the isolated chat overrides this policy. The main WebView and
+    // embedded documents cannot record, request a camera, or share the screen.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.on_permission_request(|_, kind| {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        match kind {
+            PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => PermissionResponse::Deny,
+            _ => PermissionResponse::Default,
+        }
+    });
+    builder
         // второй запуск не открывает второе окно (иначе две копии спорят за сессию),
         // а просто выводит уже открытое на передний план (в том числе из трея)
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -300,7 +335,19 @@ fn main() {
                 }
                 if matches!(event, "run_state" | "settings_saved") {
                     let app = handle.clone();
-                    let _ = handle.run_on_main_thread(move || refresh_tray(&app));
+                    let localize = event == "settings_saved";
+                    let _ = handle.run_on_main_thread(move || {
+                        if localize {
+                            desktop_ui::localize_windows(&app);
+                            #[cfg(windows)]
+                            if !engine::enterprise::portable() {
+                                if let Some(core)=app.try_state::<Arc<Core>>() {
+                                    register_toast_id(&core.data_dir,&app.config().identifier,english(&app));
+                                }
+                            }
+                        }
+                        refresh_tray(&app);
+                    });
                     if event == "settings_saved" {
                         return;
                     }
@@ -319,13 +366,18 @@ fn main() {
             app.manage(core);
             #[cfg(not(feature = "journal-only"))]
             app.manage(Arc::new(chat_window::Shell::default()));
-            register_toast_id(&data_dir, &app.config().identifier);
-            build_tray(app)?;
+            if let Some(browser)=engine::enterprise::browser() {
+                let w=app.config().app.windows.iter().find(|w|w.label=="main").ok_or("Missing main window")?;
+                tauri::WebviewWindowBuilder::from_config(app,w)?.data_directory(browser.join("main")).build()?;
+            } else {
+                register_toast_id(&data_dir, &app.config().identifier, english(app));
+            }
+            engine::enterprise::record(&data_dir,"lifecycle","started",true);
+            let tray_ready = desktop_ui::tray_supported() && build_tray(app).is_ok();
+            desktop_ui::localize_windows(app.handle());
             // окно создаётся скрытым: при автозапуске «свёрнутым в трей» оно так и остаётся
             if let Some(w) = app.get_window("main") {
-                #[cfg(feature = "journal-only")]
-                let _ = w.set_title("Журнал группы");
-                if !start_hidden {
+                if !start_hidden || !tray_ready {
                     let _ = w.show();
                     let _ = w.set_focus();
                 }
@@ -353,7 +405,7 @@ fn main() {
             match event {
                 // «Закрыть» уводит в трей (как в Spotify), если это включено в настройках
                 tauri::WindowEvent::CloseRequested { api, .. } => {
-                    if !QUITTING.load(std::sync::atomic::Ordering::SeqCst) && pref("close_to_tray") {
+                    if !QUITTING.load(std::sync::atomic::Ordering::SeqCst) && window.app_handle().tray_by_id("main").is_some() && desktop_ui::tray_supported() && pref("close_to_tray") {
                         api.prevent_close();
                         #[cfg(not(feature = "journal-only"))]
                         chat_window::host_hidden(window.app_handle(),"main");
@@ -365,7 +417,7 @@ fn main() {
                 }
                 // свернуть — тоже в трей
                 tauri::WindowEvent::Resized(_) => {
-                    if pref("minimize_to_tray") && window.is_minimized().unwrap_or(false) {
+                    if pref("minimize_to_tray") && window.is_minimized().unwrap_or(false) && window.app_handle().tray_by_id("main").is_some() && desktop_ui::tray_supported() {
                         let _ = window.hide();
                     }
                 }
@@ -375,15 +427,21 @@ fn main() {
         // Tauri's command list is compile-time and journal-only excludes chat entirely.
         .invoke_handler({
             #[cfg(not(feature = "journal-only"))]
-            { tauri::generate_handler![api,chat_window::chat_open,chat_window::chat_theme,chat_window::chat_bridge,chat_window::chat_transcribe,chat_window::chat_paste_image] }
+            { tauri::generate_handler![api,chat_window::chat_open,chat_window::chat_theme,chat_window::chat_bridge,chat_window::chat_transcribe,chat_window::chat_review_voice_cancel,chat_window::chat_paste_image] }
             #[cfg(feature = "journal-only")]
             { tauri::generate_handler![api] }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("не удалось запустить приложение")
         .run(|_app, ev| {
             // серверы llama.cpp, запущенные приложением, не должны остаться висеть
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = ev { show_main(_app); }
             if let tauri::RunEvent::Exit = ev {
+                use tauri::Manager;
+                if let Some(core)=_app.try_state::<Arc<Core>>() { engine::enterprise::record(&core.data_dir,"lifecycle","stopped",true); }
+                #[cfg(all(target_os = "linux", not(feature = "journal-only")))]
+                chat_window::clean_context();
                 #[cfg(not(feature = "journal-only"))]
                 engine::llamacpp::stop_all();
                 // расшифрованные копии файлов, открытые в Word, не должны оставаться на диске
@@ -396,6 +454,7 @@ fn main() {
 fn show_notification<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: &str) {
     use tauri::Manager;
     use tauri_plugin_notification::NotificationExt;
+    if engine::enterprise::portable() { return; }
     let Ok(j) = engine::json::parse(payload) else { return };
     let Some(core) = app.try_state::<Arc<Core>>() else { return };
     let st = core.settings();
@@ -403,7 +462,7 @@ fn show_notification<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: &str
         return;
     }
     // окно перед глазами — сообщение уже показано в самом приложении, отдельное уведомление Windows не нужно
-    if j.get("kind").str_or("") != "test" {
+    if j.get("kind").str_or("") != "test" && st.get("notify").get("only_background").bool_or(true) {
         let in_front = app
             .get_window("main")
             .map(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false) && w.is_focused().unwrap_or(false))
@@ -412,7 +471,7 @@ fn show_notification<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: &str
             return;
         }
     }
-    let fallback = if cfg!(feature = "journal-only") { "Журнал группы" } else { "Проверка заданий" };
+    let fallback = desktop_ui::title(english(app));
     let _ = app.notification().builder().title(j.get("title").str_or(fallback)).body(j.get("body").str_or("")).show();
 }
 
@@ -422,9 +481,16 @@ fn show_notification<R: tauri::Runtime>(app: &tauri::AppHandle<R>, payload: &str
 /// само регистрирует себя в HKCU (права администратора не нужны): имя и значок
 /// для уведомлений.
 #[cfg(windows)]
-fn register_toast_id(data_dir: &std::path::Path, id: &str) {
+fn register_toast_id(data_dir: &std::path::Path, id: &str, en: bool) {
     use std::os::windows::process::CommandExt;
     const NO_WINDOW: u32 = 0x0800_0000;
+    // Avoid spawning registry writes on every unrelated settings update.
+    static LAST: std::sync::Mutex<Option<(String,bool)>> = std::sync::Mutex::new(None);
+    static WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let mut last=LAST.lock().unwrap_or_else(|e|e.into_inner());
+    if last.as_ref().is_some_and(|(saved,language)|saved==id && *language==en) {return;}
+    *last=Some((id.to_string(),en));
+    drop(last);
     let id = id.to_string();
     #[cfg(feature = "journal-only")]
     let (file, bytes) = ("journal-icon.png", include_bytes!("../icons/journal/icon.png"));
@@ -434,9 +500,21 @@ fn register_toast_id(data_dir: &std::path::Path, id: &str) {
     let (file, bytes) = ("app-icon.png", include_bytes!("../icons/128x128.png"));
     let icon = data_dir.join(file);
     std::thread::spawn(move || {
+        use std::io::Write;
+        // Serialize the short registry updates; stale language requests do not win.
+        let _write=WRITE.lock().unwrap_or_else(|e|e.into_inner());
+        if !LAST.lock().unwrap_or_else(|e|e.into_inner()).as_ref().is_some_and(|(saved,language)|saved==&id && *language==en) {return;}
         let _ = std::fs::create_dir_all(icon.parent().unwrap_or(std::path::Path::new(".")));
-        if !icon.exists() {
-            let _ = std::fs::write(&icon, bytes);
+        // Refresh the existing reserved UI cache on upgrade. Stage a new
+        // regular file and atomically replace the directory entry, never
+        // truncate a link or write through a user-created path.
+        let regular=std::fs::symlink_metadata(&icon).map(|m|m.is_file()).unwrap_or_else(|e|e.kind()==std::io::ErrorKind::NotFound);
+        if regular {
+            if let Some(parent)=icon.parent() {
+                if let Ok(mut file)=tempfile::NamedTempFile::new_in(parent) {
+                    if file.write_all(bytes).is_ok() {let _=file.persist(&icon);}
+                }
+            }
         }
         let key = format!("HKCU\\Software\\Classes\\AppUserModelId\\{id}");
         let set = |name: &str, value: &str| {
@@ -445,14 +523,16 @@ fn register_toast_id(data_dir: &std::path::Path, id: &str) {
                 .creation_flags(NO_WINDOW)
                 .status();
         };
-        set("DisplayName", if cfg!(feature = "journal-only") { "Журнал группы" } else { "Проверка заданий" });
-        set("IconUri", &icon.to_string_lossy());
+        set("DisplayName", desktop_ui::title(en));
+        if std::fs::symlink_metadata(&icon).is_ok_and(|m|m.is_file()) {
+            set("IconUri", &icon.to_string_lossy());
+        }
         set("IconBackgroundColor", "FF1B2140");
     });
 }
 
 #[cfg(not(windows))]
-fn register_toast_id(_data_dir: &std::path::Path, _id: &str) {}
+fn register_toast_id(_data_dir: &std::path::Path, _id: &str, _en: bool) {}
 
 /// Пользователь выбрал «Выход» в меню трея — окно закрывается по-настоящему.
 static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -474,11 +554,11 @@ struct TrayInfo {
     done: i64,
     total: i64,
     started: Option<std::time::Instant>,
-    last: String,
+    last: Option<(usize, i64, i64)>,
 }
 
 #[cfg(not(feature = "journal-only"))]
-static TRAY: std::sync::Mutex<TrayInfo> = std::sync::Mutex::new(TrayInfo { run_id: 0, running: false, done: 0, total: 0, started: None, last: String::new() });
+static TRAY: std::sync::Mutex<TrayInfo> = std::sync::Mutex::new(TrayInfo { run_id: 0, running: false, done: 0, total: 0, started: None, last: None });
 
 /// Запомнить ход проверки из события `run_state`.
 #[cfg(not(feature = "journal-only"))]
@@ -493,15 +573,10 @@ fn tray_progress(j: &engine::json::Json) {
             t.started = Some(std::time::Instant::now());
         }
     } else if t.running {
-        t.last = if !j.get("error").str_or("").is_empty() {
-            format!("сбой проверки: {} из {}", t.done, t.total)
-        } else if j.get("paused").bool_or(false) {
-            format!("проверка на паузе: {} из {}", t.done, t.total)
-        } else if j.get("cancelled").bool_or(false) {
-            format!("проверка остановлена: {} из {}", t.done, t.total)
-        } else {
-            format!("проверка завершена: {} из {}", t.done, t.total)
-        };
+        let state = if !j.get("error").str_or("").is_empty() { 0 }
+            else if j.get("paused").bool_or(false) { 1 }
+            else if j.get("cancelled").bool_or(false) { 2 } else { 3 };
+        t.last = Some((state, t.done, t.total));
         t.started = None;
     }
     t.running = running;
@@ -509,10 +584,13 @@ fn tray_progress(j: &engine::json::Json) {
 
 /// Строка о ходе проверки: количеством, процентами или сколько осталось.
 #[cfg(not(feature = "journal-only"))]
-fn tray_status(mode: &str, full: bool) -> String {
+fn tray_status(mode: &str, full: bool, en: bool) -> String {
     let t = TRAY.lock().unwrap_or_else(|e| e.into_inner());
     if !t.running {
-        return if t.last.is_empty() { "проверка не идёт".to_string() } else { t.last.clone() };
+        let Some((state, done, total)) = t.last else { return text(en, "проверка не идёт", "not grading").into(); };
+        let msg = if en { ["grading failed", "grading paused", "grading stopped", "grading complete"] }
+            else { ["сбой проверки", "проверка на паузе", "проверка остановлена", "проверка завершена"] };
+        return format!("{}: {done} {} {total}", msg[state], text(en, "из", "of"));
     }
     let (d, n) = (t.done, t.total.max(1));
     let pct = d * 100 / n;
@@ -521,10 +599,14 @@ fn tray_status(mode: &str, full: bool) -> String {
     let eta = match t.started {
         Some(st) if d > 0 && left > 0 => {
             let sec = st.elapsed().as_secs_f64() / d as f64 * left as f64;
-            if sec < 60.0 { " · меньше минуты".to_string() } else { format!(" · ≈ {} мин", (sec / 60.0).round() as i64) }
+            if sec < 60.0 { text(en, " · меньше минуты", " · less than a minute").to_string() } else { format!(" · ≈ {} {}", (sec / 60.0).round() as i64, text(en, "мин", "min")) }
         }
         _ => String::new(),
     };
+    if en {
+        return if full { format!("Graded {d} of {n} ({pct}%) · {left} left{eta}") }
+            else { match mode { "percent" => format!("{pct}% graded{eta}"), "left" => format!("{left} of {n} left{eta}"), _ => format!("graded {d} of {n}{eta}") } };
+    }
     if full {
         return format!("Проверено {} из {} ({} %) · осталось {}{}", d, n, pct, left, eta);
     }
@@ -551,7 +633,8 @@ fn refresh_tray(app: &tauri::AppHandle) {
         (t.running, if t.total > 0 { (t.done * 100 / t.total).clamp(0, 100) as u64 } else { 0 })
     };
     if let Some(tray) = app.tray_by_id("main") {
-        let tip = format!("Проверка заданий — {}", tray_status(&mode, false));
+        let en = english(app);
+        let tip = format!("{} — {}", desktop_ui::title(en), tray_status(&mode, false, en));
         let _ = tray.set_tooltip(Some(tip.as_str()));
         if let Ok(menu) = tray_menu(app, sound, &mode, running) {
             let _ = tray.set_menu(Some(menu));
@@ -572,6 +655,7 @@ fn refresh_tray(app: &tauri::AppHandle) {
 fn refresh_tray(app: &tauri::AppHandle) {
     use tauri::Manager;
     if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_tooltip(Some(desktop_ui::title(english(app))));
         let sound = app.state::<Arc<Core>>().settings().get("sound").bool_or(true);
         if let Ok(menu) = tray_menu(app, sound, "", false) {
             let _ = tray.set_menu(Some(menu));
@@ -582,9 +666,10 @@ fn refresh_tray(app: &tauri::AppHandle) {
 #[cfg(not(feature = "checking-only"))]
 fn journal_menu<R: tauri::Runtime, M: tauri::Manager<R>>(app: &M, sound: bool) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{CheckMenuItem, Menu, MenuItem};
-    let show = MenuItem::with_id(app, "show", "Открыть журнал", true, None::<&str>)?;
-    let sound = CheckMenuItem::with_id(app, "sound", "Звуки", true, sound, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let en = english(app);
+    let show = MenuItem::with_id(app, "show", text(en, "Открыть журнал", "Open gradebook"), true, None::<&str>)?;
+    let sound = CheckMenuItem::with_id(app, "sound", text(en, "Звуки", "Sounds"), true, sound, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", text(en, "Выход", "Quit"), true, None::<&str>)?;
     Menu::with_items(app, &[&show, &sound, &quit])
 }
 
@@ -601,18 +686,19 @@ fn tray_menu<R: tauri::Runtime, M: tauri::Manager<R>>(app: &M, sound: bool, mode
     if app.try_state::<Arc<Core>>().is_some_and(|core| !core.checking_enabled()) {
         return journal_menu(app, sound);
     }
-    let show = MenuItem::with_id(app, "show", "Открыть «Проверку заданий»", true, None::<&str>)?;
-    let status = MenuItem::with_id(app, "status", tray_status(mode, true), false, None::<&str>)?;
-    let stop = MenuItem::with_id(app, "stop", "Остановить проверку", running, None::<&str>)?;
-    let snd = CheckMenuItem::with_id(app, "sound", "Звуки", true, sound, None::<&str>)?;
-    let pm_count = CheckMenuItem::with_id(app, "pm_count", "Количеством: «проверено 5 из 12»", true, mode != "percent" && mode != "left", None::<&str>)?;
-    let pm_percent = CheckMenuItem::with_id(app, "pm_percent", "Процентами: «проверено 42 %»", true, mode == "percent", None::<&str>)?;
-    let pm_left = CheckMenuItem::with_id(app, "pm_left", "Сколько осталось: «осталось 7 из 12»", true, mode == "left", None::<&str>)?;
-    let progress = Submenu::with_items(app, "Ход проверки в подсказке", true, &[&pm_count, &pm_percent, &pm_left])?;
+    let en = english(app);
+    let show = MenuItem::with_id(app, "show", text(en, "Открыть Evalvium", "Open Evalvium"), true, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", tray_status(mode, true, en), false, None::<&str>)?;
+    let stop = MenuItem::with_id(app, "stop", text(en, "Остановить проверку", "Stop grading"), running, None::<&str>)?;
+    let snd = CheckMenuItem::with_id(app, "sound", text(en, "Звуки", "Sounds"), true, sound, None::<&str>)?;
+    let pm_count = CheckMenuItem::with_id(app, "pm_count", text(en, "Количеством: «проверено 5 из 12»", "Count: “5 of 12 graded”"), true, mode != "percent" && mode != "left", None::<&str>)?;
+    let pm_percent = CheckMenuItem::with_id(app, "pm_percent", text(en, "Процентами: «проверено 42 %»", "Percent: “42% graded”"), true, mode == "percent", None::<&str>)?;
+    let pm_left = CheckMenuItem::with_id(app, "pm_left", text(en, "Сколько осталось: «осталось 7 из 12»", "Remaining: “7 of 12 left”"), true, mode == "left", None::<&str>)?;
+    let progress = Submenu::with_items(app, text(en, "Ход проверки в подсказке", "Grading progress"), true, &[&pm_count, &pm_percent, &pm_left])?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
-    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", text(en, "Выход", "Quit"), true, None::<&str>)?;
     Menu::with_items(app, &[&show, &sep1, &status, &stop, &sep2, &snd, &progress, &sep3, &quit])
 }
 
@@ -640,7 +726,7 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
         None => (true, "count".to_string()),
     };
     let menu = tray_menu(app, sound, &mode, false)?;
-    let title = if cfg!(feature = "journal-only") { "Журнал группы" } else { "Проверка заданий" };
+    let title = desktop_ui::title(english(app));
     let mut b = TrayIconBuilder::with_id("main").tooltip(title).menu(&menu).show_menu_on_left_click(false);
     if let Some(icon) = app.default_window_icon() {
         b = b.icon(icon.clone());

@@ -6751,8 +6751,12 @@ mod semester_tests {
 #[cfg(test)]
 mod free_check_tests {
     use super::*;
-    use super::super::{core::FREE_LABEL, http::StdHttp, office::XlsxFacts};
+    #[cfg(not(feature = "journal-only"))]
+    use super::super::core::FREE_LABEL;
+    use super::super::{http::StdHttp, office::XlsxFacts};
 
+    // The journal-only binary deliberately has no MCP client.
+    #[cfg(not(feature = "journal-only"))]
     #[test]
     fn free_check_without_tasks_survives_restart_and_reaches_journal() {
         let dir = std::env::temp_dir().join(format!("pv-free-grade-{}", std::process::id()));

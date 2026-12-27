@@ -26,9 +26,23 @@ public static class EditionWindow {
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect r);
     public static string Candidates { get; private set; }
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int command);
-    public static void MinimizeRestore(IntPtr h) {
-        ShowWindowAsync(h,6);System.Threading.Thread.Sleep(120);ShowWindowAsync(h,9);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
+    public static bool Restored(IntPtr h) {
+        Rect r; return IsWindowVisible(h) && !IsIconic(h) && GetClientRect(h, out r) && r.R>0 && r.B>0;
     }
+    static void WaitState(IntPtr h, bool minimized) {
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        while(timer.Elapsed.TotalSeconds<10) {
+            if(minimized ? IsIconic(h) : Restored(h)) return;
+            System.Threading.Thread.Sleep(50);
+        }
+        Rect r; GetClientRect(h,out r);
+        throw new InvalidOperationException(String.Format("HWND {0:X} did not reach {1}: iconic={2}, visible={3}, client={4}x{5}",h.ToInt64(),minimized?"minimized":"restored",IsIconic(h),IsWindowVisible(h),r.R,r.B));
+    }
+    public static void Minimize(IntPtr h) { ShowWindowAsync(h,6); WaitState(h,true); }
+    public static void Restore(IntPtr h) { ShowWindowAsync(h,9); WaitState(h,false); }
+    public static void ExpectRestored(IntPtr h) { WaitState(h,false); }
+    public static void MinimizeRestore(IntPtr h) { Minimize(h); Restore(h); }
     public static int VisibleCount(uint pid, string title) {
         int count=0;EnumWindows((h,_)=>{
             uint owner;var name=new StringBuilder(256);GetWindowText(h,name,name.Capacity);
@@ -215,21 +229,44 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     $value.SetValue('Черновик нативного теста')
                     Press-Control (Wait-Control $hwnd 'dockChat' 'Открыть в отдельном окне')
-                    [EditionWindow]::MinimizeRestore($hwnd)
                     $chat=Wait-Assistant $p.Id
                     [void](Wait-Control $chat 'chatIsolation' 'Изоляция подтверждена: window')
+                    [EditionWindow]::ExpectRestored($hwnd)
+                    # Confirm actual HWND states, not a timed pair of queued commands.
+                    [EditionWindow]::MinimizeRestore($hwnd)
+                    if ((Wait-Assistant $p.Id) -ne $chat) { throw 'После сворачивания главного окна меняется окно чата' }
                     Open-Assistant $hwnd
                     $again=Wait-Assistant $p.Id
                     if($again -ne $chat -or [EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 1){throw 'Повторное открытие создало другой диалог'}
                     $field=Wait-Control $chat 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'При отсоединении потерян черновик'}
+                    # Прикрепление к действительно свёрнутому главному окну должно восстановить
+                    # его до расчёта размеров WebView, иначе возникает нулевая геометрия.
+                    [EditionWindow]::Minimize($hwnd)
                     Press-Control (Wait-Control $chat 'dockChat' 'Прикрепить к основному окну')
+                    [EditionWindow]::ExpectRestored($hwnd)
                     [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
                     $field=Wait-Control $hwnd 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'При прикреплении потерян черновик'}
                     if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 0){throw 'Отдельное окно осталось открытым после прикрепления'}
+                    # Отдельный регрессионный сценарий: настоящий resize/minimize сразу после
+                    # Invoke (исходная гонка), плюс ожидание фактического восстановления, не sleep.
+                    Press-Control (Wait-Control $hwnd 'dockChat' 'Открыть в отдельном окне')
+                    [EditionWindow]::MinimizeRestore($hwnd)
+                    $stressChat=Wait-Assistant $p.Id
+                    [void](Wait-Control $stressChat 'chatIsolation' 'Изоляция подтверждена: window')
+                    if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 1){throw 'Гонка сворачивания создала несколько окон чата'}
+                    $field=Wait-Control $stressChat 'composer'
+                    $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                    if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'Гонка сворачивания потеряла черновик'}
+                    Press-Control (Wait-Control $stressChat 'dockChat' 'Прикрепить к основному окну')
+                    [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
+                    $field=Wait-Control $hwnd 'composer'
+                    $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+                    if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'Повторное прикрепление потеряло черновик'}
+                    if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 0){throw 'Отдельное окно осталось после повторного прикрепления'}
                     Press-Control (Wait-Control $hwnd 'backToApp')
                     [void](Wait-Control $hwnd 'chatGlobalBtn')
                     Open-Assistant $hwnd

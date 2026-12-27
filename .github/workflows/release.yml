@@ -264,9 +264,57 @@ jobs:
             throw "Обязательный тест WinPython не был выполнен ровно один раз"
           }
 
+  # Transitional v2.6.4 only ships Windows installers. The main branch already
+  # requires the three upcoming cross-platform package contexts. Keep those
+  # contexts and run meaningful native bridge/core contract tests on their
+  # respective OS/CPU runners; no Linux/macOS packages are claimed or uploaded.
+  # The v3.0.0 workflow replaces this with the native package build/launch gate.
+  desktop-packages:
+    name: desktop-packages (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+          - platform: macos-aarch64
+            runner: macos-15
+            target: aarch64-apple-darwin
+          - platform: macos-x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with: { toolchain: stable }
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          workspaces: tools/devserver
+      - name: Реальные тесты переходного обновления (Windows-only, без desktop-пакетов)
+        shell: bash
+        working-directory: tools/devserver
+        run: |
+          set -euo pipefail
+          version=$(awk -F '"' '/^version = /{print $2; exit}' ../../src-tauri/Cargo.toml)
+          test "$version" = 2.6.4
+          target='${{ matrix.target }}'
+          test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
+          for edition in full checking-only journal-only; do
+            args=(--locked --target "$target" --bin devserver)
+            if [ "$edition" != full ]; then args+=(--features "$edition"); fi
+            cargo test "${args[@]}" engine::updater::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bridge-updater-$edition.log"
+            grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/bridge-updater-$edition.log"
+          done
+          printf '%s\n' 'Windows-only bridge v2.6.4: native updater contract (21 tests); Linux/macOS installation packages not applicable and not built.' >> "$GITHUB_STEP_SUMMARY"
+
   windows:
     if: github.event_name != 'pull_request'
-    needs: [ui, sqlite-volume, subject-runtime, quality]
+    needs: [ui, sqlite-volume, subject-runtime, quality, desktop-packages]
     runs-on: windows-latest
     permissions:
       contents: write

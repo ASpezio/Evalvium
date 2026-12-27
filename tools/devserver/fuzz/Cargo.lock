@@ -231,7 +231,7 @@ dependencies = [
 
 [[package]]
 name = "devserver"
-version = "1.0.0"
+version = "3.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",

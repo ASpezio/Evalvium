@@ -305,9 +305,9 @@ jobs:
           target='${{ matrix.target }}'
           test "$(rustc -vV | sed -n 's/^host: //p')" = "$target"
           for edition in full checking-only journal-only; do
-            args=()
+            args=(--locked --target "$target" --bin devserver)
             if [ "$edition" != full ]; then args+=(--features "$edition"); fi
-            cargo test --locked --target "$target" --bin devserver "${args[@]}" engine::updater::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bridge-updater-$edition.log"
+            cargo test "${args[@]}" engine::updater::tests -- --test-threads=1 2>&1 | tee "$RUNNER_TEMP/bridge-updater-$edition.log"
             grep -Eq '^test result: ok\. 7 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/bridge-updater-$edition.log"
           done
           printf '%s\n' 'Windows-only bridge v2.6.4: native updater contract (21 tests); Linux/macOS installation packages not applicable and not built.' >> "$GITHUB_STEP_SUMMARY"

@@ -24,8 +24,8 @@ sha2 = "=0.10.9"
 zeroize = "=1.9.1"
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
-tauri-plugin-notification = "2"
-tauri-plugin-single-instance = "2"
+tauri-plugin-notification = { version = "=2.8.1", path = "vendor/tauri/notification" }
+tauri-plugin-single-instance = { version = "=2.5.5", path = "vendor/tauri/single-instance" }
 ureq = "3"
 
 [target.'cfg(windows)'.dependencies]
@@ -53,3 +53,9 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "unwind"
+
+# Проверки локальных портов используют тот же lock-файл, что и приложение.
+[workspace]
+resolver = "2"
+members = ["vendor/tauri/single-instance", "vendor/tauri/notification"]
+default-members = ["."]

@@ -3,6 +3,9 @@
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path"),http=require("node:http");
 const {once}=require("node:events"),{setTimeout:delay}=require("node:timers/promises");
 const servers=require("./audit_smoke_server")();
+const {chromium}=require("playwright");
+// Resolve the installed browser before replacing HOME for the no-keyring fixture.
+const browserPath=process.env.CHROMIUM||process.env.PV_CHROMIUM||chromium.executablePath();
 (async()=>{
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-chat-"));
  const syntheticKeyring=process.platform==="linux"&&process.env.PV_DIAGNOSTICS_EXPECT==="synthetic-keyring"&&!!process.env.PV_QA_KEYRING_COOKIE;
@@ -166,7 +169,7 @@ const servers=require("./audit_smoke_server")();
   await stop();
   ({api,base}=await servers.server(profile));
   const resumed=await api("chat_history_get",{id:t.id});assert.ok(JSON.stringify(resumed).includes("контекст получен"));
-  const {chromium}=require("playwright"), browser=await chromium.launch({executablePath:process.env.CHROMIUM||process.env.PV_CHROMIUM||undefined});
+  const browser=await chromium.launch({executablePath:browserPath});
   try{
     const page=await browser.newPage({viewport:{width:1250,height:850},reducedMotion:"reduce"}),errors=[];
     page.on("pageerror",e=>errors.push(String(e)));

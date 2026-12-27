@@ -796,6 +796,8 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         return Err(RESTRICTED.into());
     }
     core.ensure_loaded()?;
+    #[cfg(not(feature = "checking-only"))]
+    let history = super::journal_versions::MigrationCapture::begin(core)?;
     let d = &core.data_dir;
     let p = d.join("journal.json");
     let mut live = core.journal.lock().unwrap_or_else(|e| e.into_inner());
@@ -815,16 +817,12 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
     }
     let mut copy = String::new();
     if !m {
-        let bytes = match vault::read_document(&p) {
-            Ok(b) => b,
+        let (bytes, fresh) = match vault::read_document(&p) {
+            Ok(b) => (b, false),
             Err(e) if !has && e.kind() == io::ErrorKind::NotFound => {
-                let fresh = live.checked_document()?.pretty().into_bytes();
-                if target == "sqlite" {
-                    // Один явно зафиксированный исходный документ даже в профиле
-                    // без сделанной ранее записи; это даёт восстановление на первой границе.
-                    put_verified(&p, &fresh)?;
-                }
-                fresh
+                // Do not turn an unreadable live journal into a fresh source.
+                live.ensure_readable()?;
+                (live.checked_document()?.pretty().into_bytes(), true)
             }
             Err(e) => return Err(error(e)),
         };
@@ -839,7 +837,16 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         if has && checked_db(d)? != raw {
             return Err(ERR_AMBIG.into());
         }
+        if target == "sqlite" || has {
+            #[cfg(not(feature = "checking-only"))]
+            history.capture(&raw)?;
+        }
         if target == "sqlite" {
+            if fresh {
+                // Один явно зафиксированный исходный документ даже в профиле
+                // без сделанной ранее записи; это даёт восстановление на первой границе.
+                put_verified(&p, &bytes)?;
+            }
             copy = backup(d, &bytes)?;
             if !has {
                 let staging = staging(d)?;
@@ -878,6 +885,8 @@ pub(super) fn switch(core: &super::core::Core, target: &str, confirmed: bool) ->
         {
             return Err("Обратный экспорт не совпал; SQLite остаётся основным.".into());
         }
+        #[cfg(not(feature = "checking-only"))]
+        history.capture(&raw)?;
         crate::journal_storage_fault(d, "before_json_marker");
         put_verified(&p, &bytes)?;
         crate::journal_storage_fault(d, "after_json_marker");

@@ -21,6 +21,9 @@ jobs:
   # ошибка JavaScript или пустой экран — сборка останавливается до выпуска релиза
   ui:
     runs-on: ubuntu-latest
+    env:
+      # Isolated HOME/keyring fixtures must not lose the installed Playwright browser.
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 

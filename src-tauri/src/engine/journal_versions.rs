@@ -156,6 +156,9 @@ fn capture_locked(c: &Core, reason: &str) -> Result<String, String> {
     }
     let doc = j.checked_document()?;
     drop(j);
+    capture_document(c, reason, doc)
+}
+fn capture_document(c: &Core, reason: &str, doc: Json) -> Result<String, String> {
     let r = existing_root(c, true)?.ok_or("Папка истории журнала недоступна.")?;
     let digest = hash(&doc);
     let reason = code(reason);
@@ -204,15 +207,29 @@ pub(super) fn capture(c: &Core, reason: &str) -> Result<(), String> {
     let _g = guard(c)?;
     capture_locked(c, reason).map(|_| ())
 }
+// Migration recovery deliberately has an unreadable live journal until the
+// physical JSON and SQLite documents have been compared. Hold the history
+// lock before the storage lock (the same order as version restore), but
+// snapshot only the verified document supplied by journal_store::switch.
+pub(super) struct MigrationCapture<'a> {
+    core: &'a Core,
+    _guard: HeldFileLock,
+}
+impl<'a> MigrationCapture<'a> {
+    pub(super) fn begin(core: &'a Core) -> Result<Self, String> {
+        allowed(core)?;
+        Ok(Self {
+            core,
+            _guard: guard(core)?,
+        })
+    }
+    pub(super) fn capture(&self, verified: &Json) -> Result<(), String> {
+        capture_document(self.core, "migration", verified.clone()).map(|_| ())
+    }
+}
 // Determine only actual operations. Previews never write a backup.
 pub(super) fn before(c: &Core, method: &str, p: &Json) -> Result<(), String> {
     let reason = match method {
-        "journal_storage_switch"
-            if p.get("confirmed").bool_or(false)
-                && matches!(p.get("target").as_str(), Some("json" | "sqlite")) =>
-        {
-            "migration"
-        }
         "journal_import_xlsx" | "moodle_ws_dates" | "moodle_ics_dates"
             if !p.get("dry").bool_or(true) =>
         {

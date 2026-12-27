@@ -3696,6 +3696,8 @@ impl Core {
             .with("pdf_sources", Json::Arr(w.pending_pdf.iter().enumerate().map(|(i, x)| Json::obj().with("i", i).with("name", file_name(x).as_str())).collect()))
             .with("strong", scan.strong_count())
             .with("evidence_count", scan.evidence.len())
+            .with("ai_observations", scan.evidence.iter().filter(|e| matches!(e.kind.as_str(), "marker" | "style" | "style_jump" | "placeholder" | "prompt_leak")).count())
+            .with("assignment_text_observations", scan.evidence.iter().filter(|e| matches!(e.kind.as_str(), "leak" | "hidden_copy")).count())
             .with("size", w.size);
         if with_text {
             o.set("text", w.visible.as_str());

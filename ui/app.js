@@ -1056,6 +1056,7 @@ function batchScope(semester, addedIds) {
   S.workSemester = semester;
   S.checkGroup = "";
   S.qf = { st: "all", q: "" };
+  S.qAdvancedOpen = false;
   S.reportFilter = "all";
   S.sel.clear();
   ReviewFilters.clearActive();
@@ -2437,7 +2438,10 @@ VIEWS.works = (v, opts = {}) => {
   const F = S.filters;
   const q = trimText(F.wQuery).toLowerCase();
   const groups = groupsList();
+  const integrityPairs = IntegrityLabels.pairs(S.state.plag);
+  const integrity = new Map(st.works.map(w => [w.id, IntegrityLabels.work(w, integrityPairs)]));
   const statusOk = (w) => {
+    if (IntegrityLabels.keys.includes(F.wStatus)) return IntegrityLabels.matches(F.wStatus, integrity.get(w.id));
     const o = w.outcome;
     switch (F.wStatus) {
       case "new": return o.status !== "done" && o.override_grade == null;
@@ -2449,7 +2453,8 @@ VIEWS.works = (v, opts = {}) => {
     }
   };
   const groupOk = (w) => F.wGroup === "all" || w.group === F.wGroup || (F.wGroup.startsWith("prog:") && w.program === F.wGroup.slice(5));
-  const shown = st.works.filter((w) => groupOk(w) && statusOk(w) && ReviewFilters.matches("works", w) && (!q || `${w.name} ${w.student} ${w.group}`.toLowerCase().includes(q)));
+  const scope = st.works.filter((w) => groupOk(w) && ReviewFilters.matches("works", w) && (!q || `${w.name} ${w.student} ${w.group}`.toLowerCase().includes(q)));
+  const shown = scope.filter(statusOk);
   S.sel = new Set([...S.sel].filter((id) => st.works.some((w) => w.id === id)));
   const progs = [...new Set(groups.map((g) => g.program).filter(Boolean))];
   v.innerHTML = `
@@ -2467,14 +2472,15 @@ VIEWS.works = (v, opts = {}) => {
         ${progs.length ? `<optgroup label="${checkingText("Направления", "Programs")}">${progs.map((p) => `<option value="prog:${esc(p)}" ${F.wGroup === "prog:" + p ? "selected" : ""}>${esc(p)} (${st.works.filter((w) => w.program === p).length})</option>`).join("")}</optgroup>` : ""}
         <optgroup label="${checkingText("Группы", "Groups")}">${groups.filter((g) => g.works).map((g) => `<option value="${esc(g.name)}" ${F.wGroup === g.name ? "selected" : ""}>${esc(g.name)}${g.program ? ` • ${esc(g.program)}` : ""} (${g.works})</option>`).join("")}</optgroup>
       </select>
-      <div class="fchips">${[["all", checkingText("Все", "All")], ["new", checkingText("Не проверены", "Not graded")], ["done", checkingText("Проверены", "Graded")], ["signs", checkingText("Есть признаки ИИ", "AI indicators")], ["viol", checkingText("Нарушения", "Violations")], ["look", checkingText("На ручную проверку", "Needs manual review")]].map(([k, l]) => `<button type="button" class="chip ${F.wStatus === k ? "on" : ""}" data-ws="${k}" aria-pressed="${F.wStatus === k}">${l}</button>`).join("")}</div>
+      <div class="fchips">${[["all", checkingText("Все", "All")], ["new", checkingText("Не проверены", "Not graded")], ["done", checkingText("Проверены", "Graded")], ["signs", checkingText("Наблюдения", "Observations")], ["viol", checkingText("Отметки проверки", "Recorded flags")], ["look", checkingText("На ручную проверку", "Needs manual review")]].map(([k, l]) => `<button type="button" class="chip ${F.wStatus === k ? "on" : ""}" data-ws="${k}" aria-pressed="${F.wStatus === k}">${l}</button>`).join("")}</div>
     </div>
+    ${IntegrityLabels.toolbar(scope.map(w=>integrity.get(w.id)),F.wStatus,"ws")}
     <div data-rv-filters></div>
     <div id="bulkBox"></div>
     <h3 class="sec">${checkingText("Показано", "Shown")} <span class="count">${shown.length} ${checkingText("из", "of")} ${st.works.length}</span></h3>
     <div class="table-scroll" role="region" aria-label="${checkingText("Работы студентов", "Student submissions")}" tabindex="0"><table class="table">
       <thead><tr><th class="check"><input type="checkbox" class="cbx lock-ok" id="selAll" title="${checkingText("Выбрать все показанные", "Select all visible")}"></th><th style="width:34px"></th><th>${checkingText("Студент / файл", "Student / file")}</th><th>${checkingText("Группа", "Group")}</th><th>${checkingText("Вариант", "Variant")}</th><th>${checkingText("Задание", "Assignment")}</th><th class="num">${checkingText("Слов", "Words")}</th><th>${checkingText("Признаки", "Indicators")}</th><th style="width:60px">${checkingText("Оценка", "Grade")}</th><th></th></tr></thead>
-      <tbody>${shown.map((w, i) => workRow(w, i, opts.fresh && i >= shown.length - opts.fresh)).join("")}</tbody>
+      <tbody>${shown.map((w, i) => workRow(w, i, opts.fresh && i >= shown.length - opts.fresh, integrity.get(w.id))).join("")}</tbody>
     </table></div>`}`;
   bindPick(v);
   $("#grpBtn").onclick = openGroups;
@@ -2520,6 +2526,7 @@ VIEWS.works = (v, opts = {}) => {
     const open=()=>openWork(tr.dataset.id,shown.map(w=>w.id));
     tr.onclick=e=>{if(!e.target.closest("select,button,input"))open();};
     $(".review-open",tr)?.addEventListener("click",open);
+    $$("[data-integrity-open]",tr).forEach(b=>b.onclick=e=>{e.stopPropagation();openWork(tr.dataset.id,shown.map(w=>w.id),true);});
   });
   const change = async (control, params) => {
     try { await changeWorkAssignment(params); }
@@ -2688,7 +2695,7 @@ function pagesChip(w) {
   return `${files}<div class="item-sub"><span class="chip ${w.transcribed ? "ok" : "uv"}" title="${esc(tip)}">${esc(parts.join(" • "))}${w.transcribed ? checkingText(" • распознано", " • transcribed") : ""}</span> ${lk}</div>`;
 }
 
-function workRow(w, i, fresh) {
+function workRow(w, i, fresh, integrityMarks=[]) {
   const VSRC = { name: checkingText("из названия файла", "from filename"), text: checkingText("из текста работы", "from submission text"), roster: checkingText("по списку группы", "from group roster"), single: checkingText("в задании один вариант", "single variant") };
   const vNotes = (w.variant_notes || []).join("\n");
   const varCell = w.free_check ? "—" : w.variant
@@ -2711,7 +2718,7 @@ function workRow(w, i, fresh) {
     <td>${varCell}</td>
     <td>${w.semester ? `<div class="small muted">${esc(w.semester)}</div>` : ""}${w.assignment_foreign ? `<div><span class="chip warn" title="${checkingText("Подходящего по группе задания нет, взято задание для «", "No assignment matches the group. Using one for “")}${esc(w.assignment_scope)}${checkingText("». Загрузите задание для этой группы или выберите вручную.", "”. Upload an assignment for this group or select one manually.")}">${checkingText("задание для", "assignment for")} ${esc(w.assignment_scope)}</span></div>` : ""}<select class="select input" data-code-w="${w.id}" style="width:auto;max-width:235px"><option value="">${w.free_check ? checkingText("автоматически", "Automatically") : checkingText("авто: ", "auto: ") + esc(w.assignment || "—")}${w.assignment_scope ? ` • ${esc(w.assignment_scope)}` : ""}</option>${freeOption(w.free_check)}${(fitting.length ? fitting : termSets).map((s) => `<option value="${esc(s.id)}" ${w.assignment_manual === s.id || w.assignment_manual === s.code ? "selected" : ""}>${esc(s.code)}${s.scope ? ` • ${esc(s.scope)}` : ""}</option>`).join("")}</select>${w.free_check ? `<label class="field small muted" style="max-width:235px">${FREE_HINT()}<input class="input sm" maxlength="500" data-free-note="${w.id}" ${w.masked_note?"readonly title=\"Верните ФИО, чтобы изменить пожелание\"":""} value="${esc(w.free_note || "")}" placeholder="${checkingText("Например, проверь расчёты", "For example: check the calculations")}"></label>${w.free_rubric ? `<small class="muted">${checkingText("Шаблон:", "Template:")} ${esc(w.free_rubric.title)}</small>` : ""}` : ""}</td>
     <td class="num">${w.pages && !w.transcribed && w.words < 20 ? `<span class="muted small" title="${checkingText("Текст с изображений распознает модель при проверке", "The model will read the images during grading")}">${checkingText("фото", "photo")}</span>` : w.words}</td>
-    <td>${signs}</td>
+    <td>${IntegrityLabels.badges(integrityMarks,{button:true})}${signs}</td>
     <td>${gradeSvg(w.outcome.final_grade, null, "sm")}</td>
     <td style="white-space:nowrap"><button class="btn ghost sm lock-ok" data-view-doc="${esc(w.path)}" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}</button><button class="btn ghost sm" data-del-w="${w.id}" title="${checkingText("Убрать", "Remove")}">${ICON.x}</button></td>
   </tr>`;
@@ -3427,19 +3434,27 @@ function markCriterion(root, criterion, unique = false) {
 }
 
 
-const quoteBadge = checkingText('<span class="chip warn quote-badge">Цитата не подтверждена</span>', "<span class=\"chip warn quote-badge\">Quote not verified</span>");
+const quoteBadge = () => `<span class="chip warn quote-badge">${checkingText("Цитата не подтверждена", "Quote not verified")}</span>`;
 function quoteWarning(item) {
-  if (!item?.hallucinated) return "";
-  const missing = (item.quotes || []).filter((q) => q.hallucinated).map((q) =>
-    "«" + esc(q.text) + "» (" + (q.match === "multiple" ? checkingText("несколько мест", "multiple matches") : q.match === "similar" ? checkingText("похоже, но не точно", "similar but not exact") : checkingText("не найдено", "not found")) + ")");
-  return ` ${quoteBadge}${missing.length ? ` <small>${missing.join(", ")}</small>` : ""}`;
+  if (!item?.hallucinated) return (item?.quotes||[]).some(q=>q.text&&!/\s/u.test(q.text.trim()))?` <span class="chip warn quote-badge">${checkingText("Короткая цитата — нужен контекст", "Short quotation — context needed")}</span>`:"";
+  const unverified=(item.quotes||[]).filter(q=>q.hallucinated);
+  if(!unverified.length)return ` ${quoteBadge()}`;
+  return unverified.map(q=>{
+    const title=q.match==="multiple"?checkingText("Цитата найдена в нескольких местах", "Quotation found in multiple places"):
+      q.match==="similar"?checkingText("Только похожий фрагмент", "Only a similar excerpt"):
+      checkingText("Цитата не подтверждена", "Quote not verified");
+    const detail=q.match==="multiple"?checkingText("точное место не указано", "specific location not stated"):
+      q.match==="similar"?checkingText("не дословно", "not verbatim"):checkingText("не найдено", "not found");
+    return ` <span class="chip warn quote-badge">${title}</span> <small>«${esc(q.text)}» (${detail})</small>`;
+  }).join("");
 }
 
 // Учитываем и закрытие, и повторное открытие того же id, и ответ не по порядку.
 let drawerRevision = 0;
-async function openWork(id, order = works().map((w) => w.id)) {
+async function openWork(id, order = works().map((w) => w.id), focusEvidence=false) {
   const request = ++drawerRevision, view = S.view;
   const pos = order.indexOf(id);
+  const previous = pos > 0 ? order[pos-1] : null;
   const next = pos < 0 ? null : order[pos + 1];
   let w;
   const loading = startDrawerLoading(checkingText("Открываю работу…", "Opening submission…"));
@@ -3450,6 +3465,7 @@ async function openWork(id, order = works().map((w) => w.id)) {
   const o = w.outcome;
   o.ai_evidence = textItems(o.ai_evidence);
   const ev = w.scan.evidence || [];
+  const integrityMarks=IntegrityLabels.work(w,IntegrityLabels.pairs(S.state.plag));
   const llm = { ...(o.llm || {}) };
   llm.errors = textItems(llm.errors);
   llm.ai_evidence = textItems(llm.ai_evidence);
@@ -3464,6 +3480,7 @@ async function openWork(id, order = works().map((w) => w.id)) {
     <h2>${esc(w.student_in_roster ? w.student : w.name)}</h2>
     <div class="chat-work-action">${settings().ai_assist?.ab?`<button class="btn sm" id="caThisAB">${checkingText("A/B этой работы","A/B this submission")}</button>`:""}<button class="btn sm" id="caMicro">${checkingText("Микро-задания по пробелам", "Micro-tasks for gaps")}</button><button class="btn sm" id="caMicroAI">${checkingText("Спросить локальную модель","Ask local model")}</button><div id="caMicroOut" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><button class="btn sm" id="chatWorkBtn" data-chat-id="${esc(w.id)}">${checkingText("Обсудить с моделью", "Discuss with model")}</button></div>
     ${ReviewFilters.editor(w)}
+    ${integrityMarks.length?`<section class="integrity-work-summary" aria-label="${checkingText("ИИ и списывание","AI and copying")}">${IntegrityLabels.badges(integrityMarks)}<p class="small muted">${checkingText("Наблюдения и совпадения не доказывают нарушение. Решение принимает преподаватель.","Observations and matches do not establish misconduct. The instructor decides.")}</p><button class="btn sm ghost lock-ok" id="wkIntegrityOpen">${checkingText("К наблюдениям и сравнению","Go to observations and comparison")}</button></section>`:""}
     ${w.source_unavailable ? checkingText('<p class="review">Не удалось прочитать весь комплект. Верните исходные файлы и обновите список. Новая проверка и выгрузка отзыва пока недоступны.</p>', "<p class=\"review\">Couldn’t read all the files. Restore the originals and try again.</p>") : ""}
     ${w.prior_grades?.length ? `<div class="review revision-notice">
       ${w.stale_grade ? checkingText("<b>Оценка устарела.</b> Изменились файлы или условия проверки. Проверьте эту работу заново.", "<b>Grade out of date.</b> The files or grading conditions changed. Regrade this submission.") : ""}
@@ -3475,7 +3492,7 @@ async function openWork(id, order = works().map((w) => w.id)) {
     ${o.checked_at || o.tokens_in || o.tokens_out ? `<div class="muted small" style="margin:-10px 0 16px">${o.checked_at && (o.status === "done" || o.override_grade != null) ? `${checkingText("Проверено:", "Graded:")} <b>${esc(fmtWhen(o.checked_at))}</b>` : ""}${o.model ? ` ${checkingText("• модель", "• model")} ${esc(o.model)}` : ""}${o.duration_ms ? ` • ${(o.duration_ms / 1000).toFixed(0)} ${checkingText("с", "s")}` : ""}${o.tokens_in || o.tokens_out ? ` ${checkingText("• токенов: отправлено", "• tokens sent:")} ${fmtTok(o.tokens_in)}${checkingText(", получено", ", received")} ${fmtTok(o.tokens_out)}` : ""}${o.from_cache ? ` • <span title="${checkingText("Работа, задание и модель не менялись — нейросеть не вызывалась", "The submission, assignment and model are unchanged. No model call was made.")}">${checkingText("результат прошлой проверки (", "Previous grading result (")}${esc(fmtWhen(o.from_cache))})</span>` : ""}${o.status === "done" && !w.stale_grade && !w.source_unavailable && !S.run.running ? ` <button class="btn ghost sm lock-ok" id="wdFresh" title="${checkingText("Проверить нейросетью ещё раз, не беря сохранённый результат", "Regrade with the model without reusing the saved result")}">${checkingText("Проверить заново", "Regrade")}</button>` : ""}</div>` : ""}
     <div style="display:flex;gap:18px;align-items:center;margin-bottom:8px">
       ${gradeSvg(o.final_grade, "d" + id, "lg")}
-      <div>${o.status === "done" ? `<b>${o.violation === "ai" ? checkingText("Использование ИИ", "AI use") : o.violation === "plagiarism" ? checkingText("Списывание", "Copying") : checkingText("Нарушений не найдено", "No violations found")}</b>` : `<b>${o.status === "error" ? checkingText("Ошибка проверки", "Grading error") : checkingText("Ещё не проверена", "Not graded yet")}</b>`}
+      <div>${o.status === "done" ? `<b>${o.violation ? checkingText("Есть отметка проверки", "A review flag was recorded") : checkingText("Нарушение не записано", "No violation recorded")}</b>` : `<b>${o.status === "error" ? checkingText("Ошибка проверки", "Grading error") : checkingText("Ещё не проверена", "Not graded yet")}</b>`}
       <div class="small muted">${esc(o.status === "error" ? (PVFriendlyErrors.message(o.message) || checkDisplayError(o.message)) : (llm.summary || ""))}</div></div>
     </div>
     ${llm.summary_detail?.hallucinated ? `<div class="small">${checkingText("Вывод модели.", "Model conclusion.")} ${esc(llm.summary_detail.text)}${quoteWarning(llm.summary_detail)}</div>` : ""}
@@ -3499,7 +3516,7 @@ async function openWork(id, order = works().map((w) => w.id)) {
       `<li>${e.type ? `<b>${esc(e.type)}</b> · ` : ""}${remarks.render(e.text,hl.errIds[i],null,e)}${quoteWarning(e)}</li>`).join("")}</ul>` : ""}
     ${!BlindReview.active()? `<h3 class="sec">${checkingText("Локальная сверка работы","Local submission review")}</h3>
       <div class="section-actions"><button class="btn sm lock-ok" id="wkDocumentAudit">${checkingText("Оформление и полнота","Document and completeness")}</button><button class="btn sm lock-ok" id="wkMaterialsCompare">${checkingText("Сравнить материалы","Compare materials")}</button></div>`:""}
-    <h3 class="sec">${checkingText("Наблюдения для ручной проверки", "Observations for manual review")} <span class="count">${ev.length + (w.plag || []).length + (w.archive_hits || []).length}</span></h3>
+    <h3 class="sec" id="wkIntegrityEvidence" tabindex="-1">${checkingText("Наблюдения для ручной проверки", "Observations for manual review")} <span class="count">${ev.length + (w.plag || []).length + (w.archive_hits || []).length}</span></h3>
     ${(w.archive_hits || []).map((h) => `<div class="ev"><span class="w medium"></span><div>${checkingText("Совпадение с работой прошлых лет:", "Match in previous years’ archive:")} <b>${esc(h.who)}</b> — ${Math.round(h.score * 100)} %<small>${checkingText("Работа из архива («Работы студентов» → «Архив прошлых лет»). Оценку приложение само не снижает: решите, списана ли работа, и поставьте оценку вручную.", "This submission comes from the archive under Student submissions. Review the evidence yourself before assigning a penalty.")}</small></div></div>`).join("")}
     ${ev.map((e) => `<div class="ev"><span class="w ${e.weight}"></span><div>${esc(e.what)}${e.snippet ? `<small>${esc(e.snippet)}</small>` : ""}${remarks.proof(e.what,e)}</div></div>`).join("") || `<p class="muted">${checkingText("Ловушки не сработали, следов скрытого текста нет.", "No traps triggered; no hidden text found.")}</p>`}
     ${w.shared_files ? checkingText('<p class="small muted">В другой работе есть такой же файл, но комплекты различаются. За общий шаблон оценка не снижена.</p>', "<p class=\"small muted\">A different submission contains the same file, but the complete sets differ. A shared template alone is not treated as copying.</p>") : ''}
@@ -3564,6 +3581,12 @@ async function openWork(id, order = works().map((w) => w.id)) {
     </div></section>`);
   workspace.mount($("#drawerBody"));
   const auditRev=drawerRevision;
+  const goEvidence=()=>{const h=$("#wkIntegrityEvidence");if(h){
+    if(!h.getClientRects().length&&$("#drawer").classList.contains("review-focus"))$("#reviewFocus")?.click();
+    h.scrollIntoView({block:"start",behavior:reducedMotion()?"instant":"smooth"});h.focus({preventScroll:true});
+  }};
+  $("#wkIntegrityOpen")?.addEventListener("click",goEvidence);
+  if(focusEvidence)requestAnimationFrame(()=>{if(auditRev===drawerRevision&&$("#drawer").classList.contains("on"))goEvidence();});
   $("#wkDocumentAudit")?.addEventListener("click", async()=>{
     try {
       const {openDocumentReview}=await import("./modules/checking/document-review.mjs");
@@ -3649,6 +3672,7 @@ async function openWork(id, order = works().map((w) => w.id)) {
   const draftComment=$("#ovrComment");
   const draft=ReviewUX.mount(w,{
     next,
+    previous:previous?async()=>openWork(previous,order):null,
     snapshot:()=>({preset,custom,explicit,exact:exact.value,comment:draftComment.value,violation:viol}),
     restore:d=>{preset=d.preset;custom=d.custom;explicit=d.explicit;exact.value=d.exact;draftComment.value=d.comment;viol=d.violation;
       $$("#ovrViol [data-v]").forEach(b=>{b.classList.toggle("on",b.dataset.v===viol);b.setAttribute("aria-checked",String(b.dataset.v===viol));});displayGrade();},
@@ -5294,7 +5318,7 @@ function renderReadiness(box, candidates) {
   </div>`);
   $("#runReady", box)?.addEventListener("click", () => checkWorks(ready));
   $$("[data-issue]", box).forEach((b) => b.onclick = () => {
-    S.qf = { st: "all", q: "", issue: b.dataset.issue, issueIds: new Set(rows.filter((x) => x.issues.includes(b.dataset.issue)).map((x) => x.id)) };
+    S.qf = { ...S.qf, st: "all", q: "", issue: b.dataset.issue, issueIds: new Set(rows.filter((x) => x.issues.includes(b.dataset.issue)).map((x) => x.id)) };
     S.qOpen = {};
     renderQueueFilters();
     renderQueue();
@@ -5626,7 +5650,9 @@ function openPickWorks() {
     $("#pkGo").textContent = S.run.running ? `${checkingText("Добавить в проверку (", "Add to queue (")}${n})` : `${checkingText("Проверить выбранные (", "Grade selected (")}${n})`;
     $("#pkGo").disabled = !n;
     const redo = [...sel].filter((id) => all.find((w) => w.id === id)?.outcome.status === "done").length;
-    $("#pkInfo").textContent = redo ? `${checkingText("Из них уже проверены:", "Already graded:")} ${redo} ${checkingText("— их оценки обновятся", "· their grades will be updated")}` : "";
+    const shownIds=new Set(shown().map(w=>w.id));
+    const hidden=[...sel].filter(id=>!shownIds.has(id)&&!busy(all.find(w=>w.id===id)||{outcome:{}})).length;
+    $("#pkInfo").textContent = [redo?`${checkingText("Из них уже проверены:", "Already graded:")} ${redo} ${checkingText("— их оценки обновятся", "· their grades will be updated")}`:"",hidden?`${checkingText("Отмечено вне текущего списка:", "Selected outside the visible list:")} ${hidden}`:""].filter(Boolean).join(" · ");
   };
   const close = () => { m.classList.remove("on"); setTimeout(() => m.remove(), 250); };
   $$("#pkTabs [data-f]", m).forEach((b) => (b.onclick = () => { filter = b.dataset.f; $$("#pkTabs button", m).forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
@@ -5713,8 +5739,9 @@ function renderQueueFilters() {
     <div class="q-f-row">
       ${setsIn.length > 1 ? `<select class="select input" id="qfSet" aria-label="${checkingText("Работа", "Submission")}"><option value="">${checkingText("все задания", "all assignments")}</option>${setsIn.map((c) => `<option value="${esc(c)}" ${S.qf.set === c ? "selected" : ""}>${esc(c === "__none" ? checkingText("без задания", "no assignment") : setTitle(c))}</option>`).join("")}</select>` : ""}
       ${groupsIn.length > 1 ? `<select class="select input" id="qfGroup" aria-label="${checkingText("Группа", "Group")}"><option value="">${checkingText("все группы", "all groups")}</option>${groupsIn.map((g) => `<option ${S.qf.group === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>` : ""}
-      <input class="input" id="qfQ" placeholder="${checkingText("Поиск: фамилия или файл", "Search by name or filename")}" value="${esc(S.qf.q)}">
-    </div><div data-rv-filters></div>`;
+      <input class="input" id="qfQ" type="search" aria-label="${checkingText("Поиск: фамилия или файл", "Search by name or filename")}" placeholder="${checkingText("Поиск: фамилия или файл", "Search by name or filename")}" value="${esc(S.qf.q)}">
+    </div>${ReviewFilters.queueControls()}<div data-rv-filters></div>`;
+  ReviewFilters.bindQueue();
   ReviewFilters.bind("check");
   $("#clearIssue", box)?.addEventListener("click", () => { delete S.qf.issue; renderQueueFilters(); renderQueue(); });
   $$("[data-qst]", box).forEach((b) => (b.onclick = () => { delete S.qf.issue; S.qf.st = b.dataset.qst; renderQueueFilters(); renderQueue(); }));
@@ -5780,10 +5807,7 @@ function qfMatch(w) {
   const f = S.qf || { st: "all" }, o = w.outcome, s = o.status;
   if (!inCheckScope(w) || !ReviewFilters.matches("check", w)) return false;
   if (f.issue && !f.issueIds.has(w.id)) return false;
-  if (f.q) {
-    const q = f.q.toLowerCase();
-    if (![w.name, w.student, w.group, ...(w.sources || [])].some((x) => (x || "").toLowerCase().includes(q))) return false;
-  }
+  if (!ReviewFilters.queueMatches(w, f.q)) return false;
   switch (f.st) {
     case "active": return s === "running" || s === "queued";
     case "done": return s === "done";
@@ -5798,29 +5822,37 @@ function renderQueue() {
   if (!q) return;
   const ws = works();
   if ($("#qFilters") && !$("#qFilters").children.length && ws.length) renderQueueFilters();
-  // Статус не определяет порядок: при обновлении строка остаётся на месте.
-  const list = ws.filter(qfMatch);
+  // По умолчанию сохраняется старый порядок групп/заданий; явная сортировка
+  // применена ко всему отобранному списку и к переходам между карточками.
+  const sorted = ReviewFilters.queueState().sort !== "default";
+  ReviewFilters.refreshQueueGrades();
+  const list = ReviewFilters.queueSort(ws.filter(qfMatch));
   const old = new Map($$(".q-item", q).map(el => [el.dataset.id,el.dataset.status]));
   const restore = queueFocus(q);
   const sc = ws.filter(inCheckScope);
   const errors = sc.filter(w => w.outcome.status === "error").length;
+  const note=$("#qfScopeNote");
+  if(note){
+    const text=`${checkingText("Показано", "Showing")} ${list.length} ${checkingText("из", "of")} ${sc.length}. ${checkingText("Фильтры очереди меняют только список. Запуск проверки — по выбранной группе и заданию; в окне выбора — по отмеченным работам.", "Queue filters affect the list only. The main grading action uses the selected group and assignment; the picker uses checked submissions.")}`;
+    if(note.textContent!==text)note.textContent=text;
+  }
   $("#qCount").textContent = sc.length ? `${checkingText("готово", "done")} ${sc.filter(w=>w.outcome.status==="done").length} ${checkingText("из", "of")} ${sc.length}${errors ? ` ${checkingText("· ошибок:", "· errors:")} ${errors}` : ""}` : "";
   // разделы: работа (задание) и группа — чтобы было видно, что к чему относится
   const multiGroup = new Set(ws.map((w) => w.group)).size > 1;
   const sections = new Map();
   for (const w of list) {
-    const key = `${setKey(w)}|${multiGroup ? w.group : ""}`;
+    const key = sorted ? "__sorted" : `${setKey(w)}|${multiGroup ? w.group : ""}`;
     if (!sections.has(key)) sections.set(key, []);
     sections.get(key).push(w);
   }
   S.qOpen = S.qOpen || {};
   S.qMore = S.qMore || {};
-  const one = sections.size === 1 && !multiGroup && new Set(ws.map(setKey)).size <= 1;
+  const one = sorted || (sections.size === 1 && !multiGroup && new Set(ws.map(setKey)).size <= 1);
   q.innerHTML = !ws.length ? emptyArt(checkingText("Очередь пуста", "Queue is empty"), checkingText("Загрузите работы на шаге 2", "Add submissions in step 2"))
     : !list.length ? emptyArt(checkingText("Ничего не найдено", "No results"), checkingText("Поменяйте фильтр", "Change the filter"))
     : [...sections.entries()].map(([key, items]) => {
       const [code, grp] = key.split("|");
-      const all = sc.filter((w) => setKey(w) === code && (!multiGroup || w.group === grp));
+      const all = sorted ? list : sc.filter((w) => setKey(w) === code && (!multiGroup || w.group === grp));
       const done = all.filter((w) => w.outcome.status === "done").length;
       const active = all.filter((w) => ["running", "queued"].includes(w.outcome.status)).length;
       const closed = S.qOpen[key] === false;
@@ -5828,7 +5860,7 @@ function renderQueue() {
       const head = one ? "" : `<button class="q-sec" data-qsec="${esc(key)}" aria-expanded="${!closed}">
           <span class="q-sec-t">${esc(code !== "__none" ? setTitle(code) : checkingText("Без задания", "No assignment"))}${grp ? ` <span class="q-sec-g">${esc(grp)}</span>` : ""}</span>
           <span class="q-sec-n">${active ? `${checkingText("проверяется", "grading")} ${active} • ` : ""}${checkingText("готово", "done")} ${done} ${checkingText("из", "of")} ${all.length}</span><span class="q-sec-arrow">${closed ? "▸" : "▾"}</span></button>`;
-      const body = closed ? "" : items.slice(0, lim).map((w) => queueItem(w,old.get(w.id))).join("") + (items.length > lim ? `<button class="btn sm ghost q-more" data-qmore="${esc(key)}">${checkingText("Показать ещё", "Show more")} ${items.length - lim}</button>` : "");
+      const body = closed ? "" : items.slice(0, lim).map((w) => queueItem(w,old.get(w.id),sorted)).join("") + (items.length > lim ? `<button class="btn sm ghost q-more" data-qmore="${esc(key)}">${checkingText("Показать ещё", "Show more")} ${items.length - lim}</button>` : "");
       return `<div class="q-group">${head}${body}</div>`;
     }).join("");
   $$("[data-qsec]", q).forEach((b) => (b.onclick = () => { const k = b.dataset.qsec; S.qOpen[k] = S.qOpen[k] === false; renderQueue(); }));
@@ -5867,16 +5899,16 @@ function queueFocus(q) {
     else if (section) $(`[data-qsec="${CSS.escape(section)}"]`,q)?.focus({preventScroll:true});
   };
 }
-function queueItem(w, oldStatus) {
+function queueItem(w, oldStatus, sorted = false) {
   const o = w.outcome, s = o.status;
   const state = s === "running" ? `<div class="spinner"></div>` : s === "done" || o.override_grade ? gradeSvg(o.final_grade, "q" + w.id, "sm") : s === "error" ? `<span class="chip bad">!</span>` : `<span class="muted small">${s === "queued" ? "…" : ""}</span>`;
   const phase = s === "running" ? (o.message || PHASE()[o.phase] || "") : s === "error" ? o.message : s === "done" ? (o.violation === "ai" ? checkingText("Использование ИИ", "AI use") : o.violation === "plagiarism" ? checkingText("Списывание", "Copying") : (o.llm?.summary || checkingText("проверено", "graded"))) : s === "queued" ? checkingText("в очереди", "queued") : checkingText("не проверена", "not graded");
   const issues = S.qf?.issue ? readinessIssues(w).map((k) => READY_REASONS()[k]).join(" · ") : "";
-  const when = s === "done" && o.checked_at ? `<span class="q-when" title="${checkingText("Проверка закончилась", "Grading finished")}${o.tokens_in || o.tokens_out ? `${checkingText("; токенов: отправлено", "; tokens sent:")} ${fmtTok(o.tokens_in)}${checkingText(", получено", ", received")} ${fmtTok(o.tokens_out)}` : ""}">${esc(fmtWhen(o.checked_at))}</span>` : "";
+  const when = Number.isSafeInteger(o.checked_at) && o.checked_at > 0 && Number.isFinite(new Date(o.checked_at*1000).getTime()) ? `<span class="q-when" title="${checkingText("Сохранённая дата проверки", "Saved grading date")}${o.tokens_in || o.tokens_out ? `${checkingText("; токенов: отправлено", "; tokens sent:")} ${fmtTok(o.tokens_in)}${checkingText(", получено", ", received")} ${fmtTok(o.tokens_out)}` : ""}">${esc(fmtWhen(o.checked_at))}</span>` : "";
   const student = w.student_in_roster && w.student ? w.student + " · " + w.name : w.name;
   return `<div class="q-item ${s}${oldStatus && oldStatus!==s ? " q-changed" : ""}" data-id="${w.id}" data-status="${s}" style="cursor:pointer">
     <div class="q-state">${state}</div>
-    <div style="min-width:0"><button class="q-name lock-ok" title="${esc(w.name)}">${esc([w.group,student].filter(Boolean).join(" / "))}</button><div class="q-phase" title="${esc(issues || phase)}">${when}${esc(issues || phase)}</div>${ReviewFilters.badges(w)}</div>
+    <div style="min-width:0"><button class="q-name lock-ok" title="${esc(w.name)}">${esc([w.group,student].filter(Boolean).join(" / "))}</button>${sorted?`<div class="q-sort-assignment small muted">${esc(setKey(w)==="__none"?checkingText("Без задания","No assignment"):setTitle(setKey(w)))}</div>`:""}<div class="q-phase" title="${esc(issues || phase)}">${when}${esc(issues || phase)}</div>${ReviewFilters.badges(w)}</div>
     <div class="q-act">${S.run.running ? (s === "queued" || s === "running" ? `<button class="q-btn lock-ok" data-deq="${w.id}" title="${checkingText("Снять с проверки", "Remove from queue")}${s === "running" ? checkingText(" (прервать)", " (interrupt)") : ""}" aria-label="${checkingText("Снять с проверки", "Remove from queue")}">✕</button>` : `<button class="q-btn lock-ok" data-enq="${w.id}" title="${checkingText("Добавить в проверку", "Add to grading queue")}" aria-label="${checkingText("Добавить в проверку", "Add to grading queue")}">+</button>`) : ""}${o.violation && s === "done" ? `<span class="chip solid-bad">${o.violation === "ai" ? checkingText("ИИ", "AI") : checkingText("списано", "copied")}</span>` : ""}${o.manual_review && (s === "done" || s === "error") ? `<span class="chip look" title="${esc(o.review.join("\n"))}">${checkingText("На ручную проверку", "Needs manual review")}</span>` : ""}</div></div>`;
 }
 function updateCurrentWork() {
@@ -5998,7 +6030,7 @@ onEvent("progress", (p) => {
       return;
     }
     const restore = queueFocus(q);
-    el.outerHTML = queueItem(w,el.dataset.status);
+    el.outerHTML = queueItem(w,el.dataset.status,ReviewFilters.queueState().sort!=="default");
     restore();
   }
 });
@@ -6269,20 +6301,25 @@ VIEWS.report = async (v) => {
   const f = S.reportFilter;
   const workIndex = new Map(works().map(w => [w.id, w]));
   const byId = id => workIndex.get(id);
-  const rows = rep.rows.filter((r) => ReviewFilters.matches("report", byId(r.id)) && (f === "all" || (f === "viol" ? (r.violation_kind != null ? !!r.violation_kind : /^(Да|Yes)\b/u.test(r.violation) || String(r.violation).startsWith("Да")) : f === "none" ? r.grade == null : f === "quotes" ? r.hallucinations > 0 : f === "look" ? byId(r.id)?.outcome.manual_review : String(Math.floor(r.grade)) === f)));
+  const reportScope=rep.rows.filter(r=>ReviewFilters.matches("report",byId(r.id)));
+  const pairIndex=IntegrityLabels.pairs(S.state.plag);
+  const integrity=new Map(reportScope.map(r=>[r.id,IntegrityLabels.work(byId(r.id),pairIndex,r)]));
+  const integrityCounts=IntegrityLabels.counts([...integrity.values()]);
+  const rows = reportScope.filter((r) => IntegrityLabels.keys.includes(f) ? IntegrityLabels.matches(f,integrity.get(r.id)) : f === "all" || (f === "viol" ? (r.violation_kind != null ? !!r.violation_kind : /^(Да|Yes)\b/u.test(r.violation) || String(r.violation).startsWith("Да")) : f === "none" ? r.grade == null : f === "quotes" ? r.hallucinations > 0 : f === "look" ? byId(r.id)?.outcome.manual_review : String(Math.floor(r.grade)) === f));
   const groups = [...new Set(rep.rows.map((r) => r.group))];
   ($("#repBody") || {}).innerHTML = `
     <div class="stats">
       <div class="card stat"><div class="dist">${[5, 4, 3, 2].map((g) => `<div class="bar"><i data-h="${(s["g" + g] / max) * 100}" style="background:var(--g${g})"></i><span style="color:var(--g${g})">${g}</span></div>`).join("")}</div><div class="k">${checkingText("Распределение оценок", "Grade distribution")}</div></div>
       <div class="card stat"><div class="v" data-count="${s.avg}" data-dec="2">0</div><div class="k">${checkingText("средний балл", "average grade")}</div></div>
       <div class="card stat"><div class="v" data-count="${s.checked}">0</div><div class="k">${checkingText("проверено из", "graded of")} ${s.total}</div></div>
-      <div class="card stat"><div class="v" style="color:var(--pen)" data-count="${s.ai}">0</div><div class="k">${checkingText("использование ИИ", "AI use")}</div></div>
-      <div class="card stat"><div class="v" style="color:var(--pen)" data-count="${s.plagiarism}">0</div><div class="k">${checkingText("списывание", "copying")}</div></div>
+      <div class="card stat"><div class="v" data-count="${integrityCounts['integrity-ai']}">0</div><div class="k">${checkingText("ИИ: признаки или отметки", "AI: indicators or flags")}</div></div>
+      <div class="card stat"><div class="v" data-count="${integrityCounts['integrity-copy']}">0</div><div class="k">${checkingText("Списывание: сходство или отметки", "Copying: similarity or flags")}</div></div>
     </div>
     <div class="filters" style="margin-bottom:6px">
-      ${[["all", checkingText("Все", "All")], ["5", "«5»"], ["4", "«4»"], ["3", "«3»"], ["2", "«2»"], ["viol", checkingText("Нарушения", "Violations")], ["look", checkingText("На ручную проверку", "Needs manual review")], ["quotes", `${checkingText("Галлюцинации ·", "Unsupported claims ·")} ${s.hallucinations} ${checkingText("из", "of")} ${s.quotes_checked} ${checkingText("цитат", "quotes")}`], ["none", checkingText("Не проверены", "Not graded")]].map(([k, l]) => `<span class="chip ${f === k ? "on" : ""}" data-f="${k}">${l}</span>`).join("")}
+      ${[["all", checkingText("Все", "All")], ["5", "«5»"], ["4", "«4»"], ["3", "«3»"], ["2", "«2»"], ["viol", checkingText("Отметки проверки", "Recorded flags")], ["look", checkingText("На ручную проверку", "Needs manual review")], ["quotes", `${checkingText("Галлюцинации ·", "Unsupported claims ·")} ${s.hallucinations} ${checkingText("из", "of")} ${s.quotes_checked} ${checkingText("цитат", "quotes")}`], ["none", checkingText("Не проверены", "Not graded")]].map(([k, l]) => `<button type="button" class="chip lock-ok ${f === k ? "on" : ""}" data-f="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}
       <span class="small muted" style="margin-left:auto">${rows.length} ${checkingText("строк", "rows")}</span>
     </div>
+    ${IntegrityLabels.toolbar([...integrity.values()],f,"f")}
     <div data-rv-filters></div>
     <div class="section-actions"><button class="btn sm" id="filterReport">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn sm" id="repTeacherExports" ${rows.length ? "" : "disabled"}>${checkingText("Экспорт и анализ","Exports and analysis")}</button><button class="btn sm" id="repFgos" ${rows.length ? "" : "disabled"}>${checkingText("Матрица компетенций ФГОС", "Competency matrix (FGOS)")}</button></div>
     <div class="section-actions research-actions">
@@ -6300,9 +6337,9 @@ VIEWS.report = async (v) => {
           <td style="max-width:220px"><button type="button" class="item-title review-open lock-ok">${esc(BlindReview.reportName(r,w))}</button>${ReviewFilters.badges(w)}</td>
           ${groups.length > 1 ? `<td>${esc(r.group)}</td>` : ""}
           <td>${esc(r.variant)}</td>
-          <td><span class="viol ${(r.violation_kind != null ? !!r.violation_kind : /^(Да|Yes)\b/u.test(r.violation) || String(r.violation).startsWith("Да")) ? "yes" : ""}">${esc(r.violation)}</span>${aiPending(w) ? `<div><span class="chip solid-bad" title="${checkingText("Нужно решить: по содержанию или «2»", "Choose the content-based grade or a 2")}">${checkingText("ИИ? решить", "AI? Review")}</span></div>` : ""}${w?.outcome.review?.length ? `<div><span class="chip look" title="${esc(w.outcome.review.join("\n"))}">${w.outcome.manual_review ? checkingText("На ручную проверку", "Needs manual review") : checkingText("Проверено вручную", "Reviewed manually")}</span></div>` : ""}</td>
+          <td class="integrity-report-cell">${integrity.get(r.id)?.length?IntegrityLabels.badges(integrity.get(r.id),{button:!!w}):`<span class="muted small">${checkingText("Нет отметок", "No flags")}</span>`}${w?.outcome.review?.length ? `<div><span class="chip look" title="${esc(w.outcome.review.join("\n"))}">${w.outcome.manual_review ? checkingText("На ручную проверку", "Needs manual review") : checkingText("Проверено вручную", "Reviewed manually")}</span></div>` : ""}</td>
           <td>${gradeSvg(r.grade, w ? "r" + w.id : null, "sm")}</td>
-          <td class="comment">${r.hallucinations ? `<div>${quoteBadge}</div>` : ""}${esc(r.comment)}</td></tr>`;
+          <td class="comment">${r.hallucinations ? `<div>${quoteBadge()}</div>` : ""}${esc(r.comment)}</td></tr>`;
       }).join("")}</tbody></table></div>`;
   requestAnimationFrame(() => {
     $$(".dist i").forEach((i) => (i.style.height = Math.max(4, +i.dataset.h) + "%"));
@@ -6335,8 +6372,13 @@ VIEWS.report = async (v) => {
       }, path);
     } catch (e) { toast(String(e), "err"); }
   });
-  $$(".filters [data-f]").forEach((c) => (c.onclick = () => { S.reportFilter = c.dataset.f; VIEWS.report(v); }));
-  $$("tr.row", v).forEach((tr) => (tr.onclick = () => tr.dataset.id && openWork(tr.dataset.id, rows.map((r) => r.id).filter(Boolean))));
+  $$('[data-f]',v).forEach(c=>c.onclick=async()=>{const key=c.dataset.f,focused=document.activeElement===c;S.reportFilter=key;await VIEWS.report(v);if(focused&&S.view==="report")$$('[data-f]',v).find(b=>b.dataset.f===key)?.focus({preventScroll:true});});
+  const order=rows.map(r=>r.id).filter(Boolean);
+  $$("tr.row", v).forEach(tr=>{
+    tr.onclick=e=>{if(tr.dataset.id&&!e.target.closest("input,button"))openWork(tr.dataset.id,order);};
+    $(".review-open",tr)?.addEventListener("click",()=>openWork(tr.dataset.id,order));
+    $$("[data-integrity-open]",tr).forEach(b=>b.onclick=e=>{e.stopPropagation();openWork(tr.dataset.id,order,true);});
+  });
 };
 
 async function exportReport(fmt) {
@@ -7557,14 +7599,15 @@ function renderJournal() {
     const value=x?.auto_test_grade===5?JText("Автомат 5","Automatic grade 5"):
       x?.stale_grade?JText("Оценка устарела","Outdated grade"):
       x?.grade!=null?fmtG(x.grade):x?.returned?JText("Возврат на доработку","Returned for revision"):JText("Нет оценки","No grade");
-    const keys=`tabindex="-1" aria-keyshortcuts="Enter Space" aria-label="${esc([s.name,journalCode(t),t.subject,t.semester,value,JText("Enter или пробел — изменить","Enter or Space to edit")].filter(Boolean).join(" · "))}"`;
+    const integrity=t.kind==="custom"?[]:IntegrityLabels.journal(x);
+    const keys=`tabindex="-1" aria-keyshortcuts="Enter Space" aria-label="${esc([s.name,journalCode(t),t.subject,t.semester,value,...integrity.map(m=>`${IntegrityLabels.name(m.kind)}: ${IntegrityLabels.stateLabel(m.state)}`),JText("Enter или пробел — изменить","Enter or Space to edit")].filter(Boolean).join(" · "))}"`;
 
     if (x?.auto_test_grade === 5) return `<td class="cell at-auto-five" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${JText("5 за автомат. Фактический балл за тест не выставлен.", "Automatic grade of 5. No actual test score has been entered.")}"><span class="at-test-five" aria-label="${JText("5 за автомат", "Automatic grade of 5")}">${JText("5 · А", "5 · A")}</span></td>`;
     if (x?.stale_grade) return `<td class="cell" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${JText("Оценка устарела. Нужна повторная проверка", "Grade is outdated. Review this submission again.")}"><span class="chip warn" aria-label="${JText("Оценка устарела", "Outdated grade")}">↻</span></td>`;
     const tip = x ? [x.file, x.violation ? `${JText("нарушение:", "violation:")} ${violName(x.violation)}${x.viol_debt ? JText(" — считается долгом", " — counts as outstanding") : ""}` : "", (x.rules || []).length ? `${JText("правило: «", "rule: “")}${x.rules.join("», «")}»${x.rule_debt ? JText(" — долг", " — outstanding") : ""}` : "", x.returned ? JText("Возвращена на доработку", "Returned for revision") + (x.returned_debt ? JText(" (долг)", " (outstanding)") : "") : x.raw != null && x.raw !== x.grade ? `${JText("исходный балл:", "original score:")} ${fmtG(x.raw)}` : "", x.comment, hasFlag(x, "ai_text") ? JText("в отзыве упоминается ИИ", "feedback mentions AI use") : "", hasFlag(x, "copy_text") ? JText("в отзыве говорится о списывании", "feedback mentions copying") : "", hasFlag(x, "no_variant") ? JText("в работе не указан вариант", "no variant specified in the submission") : ""].filter(Boolean).join(" — ") : t.kind === "custom" ? JText("пусто — щёлкните, чтобы вписать", "empty; click to enter a value") : t.due ? JText("нет оценки — долг", "no grade; outstanding") : JText("нет оценки", "no grade");
     if (t.kind === "custom") return `<td class="cell custom" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${esc(tip)}">${x && x.grade != null ? `<span class="cv">${fmtNum(x.grade)}</span>` : `<span class="miss">·</span>`}</td>`;
     const gr = x?.grade;
-    return `<td class="cell" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${esc(tip)}">${gr != null ? `<span class="gm g${gradeTone(gr)} ${fmtG(gr).length > 3 ? "long" : ""} ${x.violation ? "v" : ""} ${hasFlag(x, "ai_text") ? "f" : ""} ${hasFlag(x, "copy_text") ? "cp" : ""}">${fmtG(gr)}</span>${hasFlag(x, "no_variant") ? `<sup class="nv" title="${JText("в работе не указан вариант", "no variant specified in the submission")}">${JText("в?", "v?")}</sup>` : ""}${x.comment ? `<i class="cm" aria-label="${JText("есть комментарий", "has a comment")}"></i>` : ""}${x.viol_debt || x.rule_debt ? `<sup class="vdebt" title="${esc(x.rule_debt && !x.viol_debt ? `${JText("долг по правилу: «", "outstanding under rule: “")}${(x.rules || []).join("», «")}»` : JText("не зачтено — долг", "not passed; outstanding"))}">${JText("долг", "outstanding")}</sup>` : ""}` : x?.returned ? "" : `<span class="miss ${t.due ? "due" : ""}">—</span>`}</td>`;
+    return `<td class="cell" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${esc(tip)}">${gr != null ? `<span class="gm g${gradeTone(gr)} ${fmtG(gr).length > 3 ? "long" : ""} ${x.violation ? "v" : ""} ${hasFlag(x, "ai_text") ? "f" : ""} ${hasFlag(x, "copy_text") ? "cp" : ""}">${fmtG(gr)}</span>${hasFlag(x, "no_variant") ? `<sup class="nv" title="${JText("в работе не указан вариант", "no variant specified in the submission")}">${JText("в?", "v?")}</sup>` : ""}${x.comment ? `<i class="cm" aria-label="${JText("есть комментарий", "has a comment")}"></i>` : ""}${x.viol_debt || x.rule_debt ? `<sup class="vdebt" title="${esc(x.rule_debt && !x.viol_debt ? `${JText("долг по правилу: «", "outstanding under rule: “")}${(x.rules || []).join("», «")}»` : JText("не зачтено — долг", "not passed; outstanding"))}">${JText("долг", "outstanding")}</sup>` : ""}` : x?.returned ? "" : `<span class="miss ${t.due ? "due" : ""}">—</span>`}${IntegrityLabels.badges(integrity,{compact:true})}</td>`;
   };
   body.innerHTML = `${filterBar}
     <div class="group-tabs">${j.groups.map((x) => `<button data-g="${esc(x.name)}" class="${x.name === S.jGroup ? "on" : ""}">${esc(x.name || JText("без группы", "no group"))}${x.program ? ` <span class="tab-prog">${esc(x.program)}</span>` : ""} <span class="muted small">${x.students.length}</span></button>`).join("")}
@@ -7596,7 +7639,7 @@ function renderJournal() {
         ${hid.violations ? "" : `<th class="sum">${JText("Нарушения", "Violations")}</th>`}${hid.missing ? "" : `<th class="sum">${JText("Долги", "Outstanding work")}</th>`}</tr></thead>
       <tbody>${sortStudents(g.students, g).map((s, i) => `<tr style="animation:fadeIn .4s ${Math.min(i, 30) * 18}ms both">
         <td class="num">${i + 1}</td>
-        <td class="name ${s.in_roster || !g.roster.length ? "" : "notroster"}" data-stud="${esc(s.name)}" title="${s.in_roster || !g.roster.length ? JText("Щёлкните: история студента, переименовать, удалить", "Click to open student history, rename or remove.") : JText("Нет в списке группы — щёлкните: история, переименовать, объединить или удалить", "Not on the roster: click for history, rename, merge or remove.")}">${esc(s.name)}${g.teams?.[s.name] ? ` <span class="j-var" title="${JText("Работает в паре", "Works in a pair")}">${JText("пара", "pair")} ${esc(g.teams[s.name])}</span>` : ""}${!g.roster.length && g.variants?.[s.name] ? ` <span class="j-var" title="${JText("Вариант по списку группы", "Variant from roster")}">${JText("в.", "v.")} ${esc(g.variants[s.name])}</span>` : ""}</td>
+        <td class="name ${s.in_roster || !g.roster.length ? "" : "notroster"}" data-stud="${esc(s.name)}" title="${s.in_roster || !g.roster.length ? JText("Щёлкните: история студента, переименовать, удалить", "Click to open student history, rename or remove.") : JText("Нет в списке группы — щёлкните: история, переименовать, объединить или удалить", "Not on the roster: click for history, rename, merge or remove.")}">${esc(s.name)}${g.teams?.[s.name] ? ` <span class="j-var" title="${JText("Работает в паре", "Works in a pair")}">${JText("пара", "pair")} ${esc(g.teams[s.name])}</span>` : ""}${!g.roster.length && g.variants?.[s.name] ? ` <span class="j-var" title="${JText("Вариант по списку группы", "Variant from roster")}">${JText("в.", "v.")} ${esc(g.variants[s.name])}</span>` : ""}${IntegrityLabels.journalSummary(s,topics)}</td>
         ${g.roster.length ? `<td class="jvar ${s.in_roster ? "" : "off"}" ${s.in_roster ? `data-var="${esc(s.name)}" title="${JText("Щёлкните, чтобы поставить или сменить вариант", "Click to assign or change a variant.")}"` : `title="${JText("Студента нет в списке группы — вариант не ставится", "Cannot assign a variant to a student who is not on the roster.")}"`}>${g.variants?.[s.name] ? esc(g.variants[s.name]) : `<span class="miss">·</span>`}</td>` : ""}
         ${gradeColumns.cells(s, cell)}
         ${hid.avg ? "" : `<td class="avg">${fmtNum(s.avg)}</td>`}${hid[resultKey] ? "" : `<td class="avg" data-j-total="${resultKey}">${JournalInsights.gradeButton(s)}</td>`}${showW ? `<td class="avg sub">${fmtNum(s.avg_works)}</td>` : ""}${showT ? `<td class="avg sub">${fmtNum(s.avg_tests)}</td>` : ""}${hid.own ? "" : own.map((a) => `<td class="avg sub">${fmtNum(s.avg_own?.[a.name])}</td>`).join("")}
@@ -7604,7 +7647,7 @@ function renderJournal() {
         ${hid.violations ? "" : `<td>${s.violations ? `<span class="chip solid-bad" title="${JText("ИИ:", "AI:")} ${s.viol_ai || 0}${JText(", списано:", ", copied:")} ${s.viol_copy || 0}">${s.violations}</span>` : `<span class="muted">0</span>`}</td>`}
         ${hid.missing ? "" : `<td>${s.missing ? `<span class="chip warn">${s.missing}</span>` : `<span class="muted">0</span>`}</td>`}
       </tr>`).join("")}</tbody></table></div>
-      <p class="small muted j-legend"><span class="gm g2 v mini">2</span> ${JText("«2» за ИИ или списывание ·", "2 for AI use or copying ·")} <span class="gm g4 f mini">4</span> ${JText("в отзыве (например, из Moodle) упоминается ИИ ·", "feedback (e.g. from Moodle) mentions AI use ·")} <span class="gm g4 cp mini">4</span> ${JText("в отзыве говорится о списывании или чужой работе · «2» без заливки — работа оценена на «2» или не сдана ·", "feedback mentions copying or someone else’s work; an unshaded 2 is an ordinary grade ·")} <span class="nv-l">${JText("в?", "v?")}</span> ${JText("по отзыву не указан вариант ·", "feedback mentions a missing variant ·")} <i class="cm-l"></i> ${JText("есть комментарий (наведите на оценку) ·", "has a comment (hover over the grade) ·")} <span class="miss due">—</span> ${JText("долг: возврат на доработку, есть оценки у других или прошёл срок · положительный балл за тест ниже 2 считается двойкой", "outstanding: returned for revision, already graded for other students or overdue. A positive score")}${j.opts?.tests_min2 ? JText(" · ноль за обычный тест тоже считается «2»", " · a zero on a regular test also counts as 2") : ""}${vdLegend()}${JText(". Щёлкните по заголовку темы, чтобы задать даты, вид, удалить её или поставить «2» несдавшим.", ". Click a topic heading to change dates or type, delete the topic or grade missing work 2.")}</p>`
+      <p class="small muted j-legend">${JText("ИИ! / Спис.! — записанная отметка; ИИ? / Спис.? — упоминание в комментарии. Источник старой отметки может быть неизвестен; это не подтверждение преподавателем. Нажмите оценку для подробностей. ","AI! / Copy! indicates a recorded flag; AI? / Copy? indicates a feedback mention. The source of a legacy flag may be unknown; this does not establish instructor confirmation. Select a grade for details. ")}<span class="gm g2 v mini">2</span> ${JText("«2» за ИИ или списывание ·", "2 for AI use or copying ·")} <span class="gm g4 f mini">4</span> ${JText("в отзыве (например, из Moodle) упоминается ИИ ·", "feedback (e.g. from Moodle) mentions AI use ·")} <span class="gm g4 cp mini">4</span> ${JText("в отзыве говорится о списывании или чужой работе · «2» без заливки — работа оценена на «2» или не сдана ·", "feedback mentions copying or someone else’s work; an unshaded 2 is an ordinary grade ·")} <span class="nv-l">${JText("в?", "v?")}</span> ${JText("по отзыву не указан вариант ·", "feedback mentions a missing variant ·")} <i class="cm-l"></i> ${JText("есть комментарий (наведите на оценку) ·", "has a comment (hover over the grade) ·")} <span class="miss due">—</span> ${JText("долг: возврат на доработку, есть оценки у других или прошёл срок · положительный балл за тест ниже 2 считается двойкой", "outstanding: returned for revision, already graded for other students or overdue. A positive score")}${j.opts?.tests_min2 ? JText(" · ноль за обычный тест тоже считается «2»", " · a zero on a regular test also counts as 2") : ""}${vdLegend()}${JText(". Щёлкните по заголовку темы, чтобы задать даты, вид, удалить её или поставить «2» несдавшим.", ". Click a topic heading to change dates or type, delete the topic or grade missing work 2.")}</p>`
       : emptyArt(JText("В группе пока никого", "No students in this group yet"), AppModules.checking() ? JText("Добавьте список группы, запишите проверку или загрузите оценки из Moodle.", "Add a roster, record a review or import grades from Moodle.") : JText("Добавьте список группы или загрузите журнал из Excel.", "Add a roster or import an Excel gradebook."))}`}`;
   if (S.jMode !== "att" && g.students.length) {
     gradeColumns.periods($(".jt thead", body), !!settings().journal_opts?.hide_semester_year);
@@ -10170,6 +10213,7 @@ function editCell(group, student, code) {
   openDrawer(`<h2>${esc(student)}</h2><p class="muted">${esc(journalCode(code))}${t.title ? ` — ${esc(t.title)}` : ""} • ${esc([group, t.subject, t.semester].filter(Boolean).join(" • "))}</p>
     ${x ? `<p class="small">${JText("Сейчас: «", "Current: “")}${fmtG(x.grade)}»${x.returned ? JText(" (возвращена на доработку)", " (returned for revision)") : x.raw != null && x.raw !== x.grade ? ` ${JText("(исходный балл:", "(original score:")} ${fmtG(x.raw)})` : ""}${x.violation ? ` (${violName(x.violation)})` : ""}${x.file ? `, ${esc(x.file)}` : ""}${x.date ? `, ${new Date(x.date * 1000).toLocaleDateString("ru-RU")}` : ""}</p>` : `<p class="small muted">${JText("Оценки нет.", "No grade.")}</p>`}
     ${x?.stale_grade ? ('<p class="review">' + JText("Оценка устарела. Предыдущий балл не учитывается в итогах. Проверьте изменённую работу заново.", "Outdated grade. The previous score is excluded until this submission is reviewed again.") + '</p>') : ""}
+    ${IntegrityLabels.badges(IntegrityLabels.journal(x))}
     ${x?.attempt ? `<p class="small muted">${JText("Попытка", "Attempt")} ${+x.attempt}${x.prior_grades?.length ? JText(" · Прежние оценки: ", " · Previous grades: ") + esc(x.prior_grades.map(g => fmtG(g)).join("; ")) : ""}</p>` : ""}
     ${hasFlag(x, "ai_text") ? `<div class="ev"><span class="w medium"></span><div>${JText("В отзыве упоминается ИИ или нейросеть. Проверьте, нужно ли считать это нарушением.", "Feedback mentions AI. Check the context before flagging a violation.")}</div></div>` : ""}
     ${hasFlag(x, "copy_text") ? `<div class="ev"><span class="w medium"></span><div>${JText("В отзыве говорится о списывании или чужой работе. Проверьте, нужно ли считать это нарушением.", "Feedback mentions copying or someone else’s work. Check the context before flagging a violation.")}</div></div>` : ""}

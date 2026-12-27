@@ -994,6 +994,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "edit_photo_page" => super::photo_edit::apply(core,p),
         #[cfg(not(feature="journal-only"))]
         "edit_photo_source" => super::photo_edit::source(core,p),
+        #[cfg(not(feature="journal-only"))]
+        "save_annotated_png" => super::photo_edit::export_annotation(core,p),
 
         // уменьшенное интерфейсом большое фото (или failed — отправим как есть)
         #[cfg(not(feature = "journal-only"))]
@@ -6894,8 +6896,12 @@ mod semester_tests {
 #[cfg(test)]
 mod free_check_tests {
     use super::*;
-    use super::super::{core::FREE_LABEL, http::StdHttp, office::XlsxFacts};
+    #[cfg(not(feature = "journal-only"))]
+    use super::super::core::FREE_LABEL;
+    use super::super::{http::StdHttp, office::XlsxFacts};
 
+    // The journal-only binary deliberately has no MCP client.
+    #[cfg(not(feature = "journal-only"))]
     #[test]
     fn free_check_without_tasks_survives_restart_and_reaches_journal() {
         let dir = std::env::temp_dir().join(format!("pv-free-grade-{}", std::process::id()));
@@ -6935,8 +6941,24 @@ mod free_check_tests {
         assert_eq!(verdict.get("final_grade").as_f64(), Some(5.0));
         let report = handle(&core, "report_preview", &Json::obj().with("set", "__free")).unwrap();
         assert!(report.get("rows").as_arr()[0].get("file").str_or("").contains(FREE_LABEL));
-        assert_eq!(core.journal_add_scoped("", "__free").unwrap(), 1);
-        assert_eq!(core.journal.lock().unwrap().entries[0].code, FREE_LABEL);
+        #[cfg(not(feature = "checking-only"))]
+        {
+            assert_eq!(core.journal_add_scoped("", "__free").unwrap(), 1);
+            assert_eq!(core.journal.lock().unwrap().entries[0].code, FREE_LABEL);
+        }
+        #[cfg(feature = "checking-only")]
+        {
+            // The grading workflow still succeeds, but this physical edition
+            // must not write a grade to the unavailable group journal.
+            assert_eq!(core.journal_add_scoped("", "__free").unwrap_err(), super::super::edition::NEED_FULL);
+            assert!(core.journal.lock().unwrap().entries.is_empty());
+            drop(client);
+            drop(core);
+            let reopened = open();
+            let journal = reopened.journal.lock().unwrap();
+            journal.ensure_readable().unwrap();
+            assert!(journal.entries.is_empty());
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 

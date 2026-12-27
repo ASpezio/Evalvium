@@ -149,8 +149,13 @@ module.exports = async function checkEvidenceWorkspace(page,shots) {
     await page.locator(".rub-table .wk-source").filter({hasText:phrase}).waitFor();
     await originalQuote(phrase);
     await why("Неясно","несколько раз");
-    await why("Цитата без опоры","Подтверждение не найдено");
-    await why("Отвергнутая","Подтверждение не найдено");
+    const repeated=page.locator(".wk-details li").filter({hasText:"Неясно"});
+    assert.equal(await repeated.locator(".wk-match-option").filter({hasText:"Пример отчёта.txt"}).count(),2);
+    await repeated.locator(".wk-match-option").filter({hasText:"Пример отчёта.txt · строка 3"}).click();
+    await page.waitForFunction(({content})=>{const ta=document.querySelector("#wkReader textarea.dv-ta");return ta&&ta.selectionStart===content.lastIndexOf("Первое повторение")&&ta.value.slice(ta.selectionStart,ta.selectionEnd)==="Первое повторение";},{content});
+    await why("Цитата без опоры","Цитата не найдена");
+    assert.equal(await page.locator(".wk-details li").filter({hasText:"Цитата без опоры"}).locator(".wk-match-option").count(),0);
+    await why("Отвергнутая","Исходная проверка не подтвердила");
     await why("Разметка","<span>Значение</span>");
     assert.equal(await page.locator(".wk-source span span").count(),0);
     await why("В форме «Заказы»","Форма «Заказы»");

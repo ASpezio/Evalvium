@@ -6,12 +6,15 @@ const fs=require("node:fs"),os=require("node:os"),path=require("node:path"),{spa
 const root=path.resolve(__dirname,"..");
 const names={
   journal:["attestation_smoke","attestation_score_source_smoke","backup_restore_smoke","group_subjects_smoke","journal_assign_subject_smoke","journal_attendance_smoke","journal_debt_export_smoke","journal_group_attestation_smoke","journal_locale_smoke","journal_period_averages_smoke","journal_semester_import_smoke","journal_student_profile_smoke","journal_template_smoke","journal_versions_smoke","journal_workbench_smoke","schedule_sections_smoke","scoped_topics_smoke","teacher_analytics_smoke","teacher_exports_smoke","evalvium_journal_keyboard_smoke"],
-  review:["assignment_scope_smoke","check_safety_smoke","document_review_smoke","grading_gate_smoke","group_reference_smoke","lms_archive_smoke","manual_quick_errors_smoke","revision_smoke","review_drafts_transfer_smoke","review_ux_smoke","review_voice_smoke","source_project_import_smoke","export_result_smoke"],
-  formats:["diagram_formats_smoke","drawio_smoke","legacy_office_smoke","open_formats_smoke","ppt_reference_smoke","pptx_fidelity_smoke","raster_formats_smoke","smartart_grid_smoke","source_formats_smoke"],
+  review:["assignment_scope_smoke","check_safety_smoke","document_review_smoke","grading_gate_smoke","group_reference_smoke","integrity_labels_smoke","evidence_navigation_smoke","photo_annotation_smoke","queue_filters_smoke","lms_archive_smoke","manual_quick_errors_smoke","revision_smoke","review_drafts_transfer_smoke","review_ux_smoke","review_voice_smoke","source_project_import_smoke","export_result_smoke"],
+  formats:["diagram_formats_smoke","drawio_smoke","legacy_office_smoke","open_formats_smoke","ppt_reference_smoke","pptx_fidelity_smoke","raster_formats_smoke","smartart_grid_smoke","source_formats_smoke","xlsx_chart_dashboard_smoke","pptx_chart_smoke"],
   ai:["course_assist_advisory_smoke","course_assist_pdf_smoke","course_assist_smoke","course_assist_transfer_smoke","curriculum_transfer_smoke","ollama_onboarding_smoke","passport_intervals_smoke","chat_language_smoke"],
   shell:["editions_smoke","evalvium_brand_smoke","evalvium_ui_brand_smoke","platform_smoke","precision_appearance_smoke","precision_workflow_smoke","ui_language_smoke"]
 };
 const entries=Object.entries(names).flatMap(([group,tests])=>tests.map(id=>({group,id,command:process.execPath,args:[path.join("tools",id+".js")]})));
+entries.push({group:"formats",id:"office_chart_render_unit",command:process.execPath,args:["--test","tools/office_chart_render_unit.cjs"]});
+entries.push({group:"formats",id:"ppt_chart_renderer_unit",command:process.execPath,args:["--test","tools/ppt_chart_renderer_unit.cjs"]});
+entries.push({group:"formats",id:"xlsx_chart_occupied",command:process.execPath,args:["tools/xlsx_chart_dashboard_smoke.js"],env:{PV_CHART_OCCUPIED:"1"}});
 const devserver=path.join(process.env.CARGO_TARGET_DIR||path.join(root,"tools","devserver","target"),process.env.PV_BUILD||"release",process.platform==="win32"?"devserver.exe":"devserver");
 const python=process.env.PYTHON||(process.platform==="win32"?"python":"python3");
 entries.push({group:"shell",id:"locale_checking_harness",command:process.execPath,args:["tools/feature_locale_harness.js"]});
@@ -39,7 +42,7 @@ const run=async t=>{
   try {
     console.log("START",t.id);
     // Keep path/timeout isolated to the spawned test and its synthetic subprocesses.
-    const env={...process.env,TMPDIR:profileTemp,TEMP:profileTemp,TMP:profileTemp};
+    const env={...process.env,...t.env,TMPDIR:profileTemp,TEMP:profileTemp,TMP:profileTemp};
     delete env.EVALVIUM_DATA;delete env.PROVERKA_DATA;
     const isolated=process.platform!=="win32";
     const status=await new Promise((resolve,reject)=>{

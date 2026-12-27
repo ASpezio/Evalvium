@@ -107,7 +107,7 @@ fn record(id: u64, o: &Outcome, subject: Option<String>, level: Option<String>, 
         .as_f64()
         .or_else(|| llm.get("model_grade").as_f64())
         .or_else(|| llm.get("grade").as_f64());
-    let version = llm.get("prompt_version").as_str().filter(|v| *v == evidence::PROMPT_VERSION || *v == "quotes-v1");
+    let version = llm.get("prompt_version").as_str().filter(|v| *v == evidence::PROMPT_VERSION || matches!(*v, "rubric-v2" | "quotes-v1"));
     let checked = llm.get("quotes_checked").as_f64();
     let bad = llm.get("hallucinations").as_f64();
     let ratio = checked.filter(|n| *n > 0.0).zip(bad).map(|(n, b)| b / n);

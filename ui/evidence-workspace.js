@@ -9,29 +9,86 @@ const ReviewWorkspace = (() => {
   const short = s => String(s).length > 420 ? String(s).slice(0,417) + "…" : String(s);
   let current = null;
 
-  // Старые проверки могут не иметь quotes. Из текста модели берём только
-  // дословные цитаты. Не подбираем похожие слова или фрагмент середины.
-  function findQuote(source, {item, text}) {
-    const literals = [item.quote, item.snippet, ...(item.quotes || []).map(q => q.text || q)];
-    if (!literals.some(Boolean)) {
-      for (const match of text.matchAll(/«([^»]{6,600})»|"([^"\n]{6,600})"|“([^”]{6,600})”/gu)) {
-        literals.push(match[1] || match[2] || match[3]);
-        if (literals.length >= 12) break;
+  const t=uiTextEvidenceWorkspace;
+  const LIMIT=16, SEARCH_LIMIT=2000000;
+  const normal=s=>norm(String(s??"")).replace(/\s+/gu," ").trim();
+  const cleanQuote=s=>String(s??"").trim().replace(/^[«"“\x60](.*)[»"”\x60]$/su,"$1");
+  // Unicode-aware boundaries mirror the grading audit. A1 is not A10,
+  // 12.7 is not -12.7 or 12.7%, and a word is not part of a larger word.
+  function exactOffsets(haystack,needle,limit=LIMIT){
+    let offsets=[],pos=0,truncated=false;if(!needle)return {offsets,truncated};
+    const word=/[\p{L}\p{N}$_]/u;
+    const startsWord=/^[\p{L}\p{N}$_]/u.test(needle),endsWord=/[\p{L}\p{N}$_]$/u.test(needle);
+    while((pos=haystack.indexOf(needle,pos))>=0){
+      const end=pos+needle.length;
+      const lowSurrogate=pos>1&&/[\uDC00-\uDFFF]/u.test(haystack[pos-1]);
+      const l=pos?haystack.slice(pos-(lowSurrogate?2:1),pos):"",r=end<haystack.length?String.fromCodePoint(haystack.codePointAt(end)):"";
+      // The normalized source has at most one intervening space.
+      const previous=l===" "?haystack[pos-2]||"":l;
+      if(!(startsWord&&word.test(l)||endsWord&&word.test(r)||/^\d/u.test(needle)&&(/[−+\-]/u.test(previous)||/\d[,.]$/u.test(haystack.slice(Math.max(0,pos-2),pos)))||/\d$/u.test(needle)&&/^(?:%|[,.]\d)/u.test(haystack.slice(end,end+2)))){
+        if(offsets.length===limit){truncated=true;break;}offsets.push([pos,end]);
+      }
+      pos=end;
+    }
+    return {offsets,truncated};
+  }
+  // Maintain original UTF-16 boundaries while collapsing whitespace and case.
+  // Labels and selected context always come from the original extraction.
+  function mappedText(source){
+    const raw=String(source??"").slice(0,SEARCH_LIMIT),starts=[],ends=[];let text="",pos=0,pending=null;
+    for(const ch of raw){
+      const end=pos+ch.length;
+      if(/\s/u.test(ch)){if(text&&pending==null)pending=pos;pos=end;continue;}
+      if(pending!=null){text+=" ";starts.push(pending);ends.push(pos);pending=null;}
+      const value=norm(ch);text+=value;
+      for(let i=0;i<value.length;i++){starts.push(pos);ends.push(end);}
+      pos=end;
+    }
+    return {text,raw,starts,ends,limited:String(source??"").length>raw.length};
+  }
+  function literals({item,text}){
+    const explicit=Array.isArray(item.quotes);
+    const list=explicit?item.quotes.map(q=>typeof q==="string"?{text:q}:q||{}):[];
+    if(!explicit){
+      if(item.quote)list.push({text:item.quote});
+      if(item.snippet)list.push({text:String(item.snippet).replace(/^…|…$/gu,"")});
+      // Older reviews: only literal quoted spans, not inferred fragments.
+      if(!list.length&&!Object.hasOwn(item,"quote"))for(const m of String(text||"").matchAll(/«([^»]{1,600})»|"([^"\n]{1,600})"|“([^”]{1,600})”/gu)){
+        list.push({text:m[1]||m[2]||m[3]});if(list.length>=12)break;
       }
     }
-    const haystack = norm(source);
-    let repeated = false;
-    for (const literal of literals.slice(0,12)) {
-      if (typeof literal !== "string") continue;
-      const key = norm(literal.trim().replace(/^[«"“\x60](.*)[»"”\x60]$/su,"$1").replace(/\s+/gu, " "));
-      if (key.length < 6 || key.length > 600) continue;
-      const first = haystack.indexOf(key);
-      if (first < 0) continue;
-      if (haystack.indexOf(key,first+1) >= 0) { repeated = true; continue; }
-      const quote = source.slice(first,first+key.length);
-      if (norm(quote) === key) return {quote, label:uiTextEvidenceWorkspace("Текст работы", "Submission text"), detail:`«${quote}»`};
+    const seen=new Set();return list.flatMap(q=>{
+      const literal=cleanQuote(q.text),key=normal(literal);
+      if(!key||key.length>600||seen.has(key))return [];
+      seen.add(key);return [{...q,text:literal,key}];
+    }).slice(0,12);
+  }
+  function textMatches(mapped,quote){
+    const found=exactOffsets(mapped.text,quote.key);
+    return {truncated:found.truncated||mapped.limited,choices:found.offsets.map(([start,end])=>{
+      const a=mapped.starts[start],b=mapped.ends[end-1],raw=mapped.raw;
+      const line=raw.slice(0,a).split("\n").length;
+      const from=Math.max(0,a-90),to=Math.min(raw.length,b+90);
+      return {type:"text",quote:raw.slice(a,b),start:a,end:b,from,to,line,context:raw.slice(from,to),label:`${t("Извлечённый текст, строка", "Extracted text, line")} ${line}`};
+    })};
+  }
+  const cellPieces=data=>[String(data?.v??""),String(data?.raw??"")].filter(Boolean);
+  const cellHas=(data,quote)=>cellPieces(data).some(v=>exactOffsets(normal(v),quote.key,1).offsets.length>0);
+  function actualCells(model,quote,path,filename,preferredSheet){
+    const found=[];let visits=0,truncated=false;
+    if(model.kind!=="xlsx")return {found,truncated};
+    for(const sheet of model.sheets||[]){
+      if(preferredSheet&&sheet.name.toLowerCase()!==preferredSheet.toLowerCase())continue;
+      truncated ||= !!sheet.truncated;
+      for(const [ref,data] of Object.entries(sheet.cells||{})){
+        if(++visits>150000||found.length>=LIMIT){truncated=true;break;}
+        if(!cellHas(data,quote))continue;
+        const detail=verifyCell(model,{sheet:sheet.name,ref});if(detail.note)continue;
+        found.push({type:"cell",path,cell:{sheet:sheet.name,ref},quote:quote.text,query:quote,label:`${filename(path)} · ${sheet.name}!${ref}`,context:detail.detail});
+      }
+      if(visits>150000||found.length>=LIMIT)break;
     }
-    return missing(repeated ? uiTextEvidenceWorkspace("Фрагмент встречается несколько раз. Точное место не определено.", "The excerpt occurs more than once. Its exact position is unknown.") : "");
+    return {found,truncated};
   }
 
   // Тип обязателен: в Access форма и отчёт могут называться одинаково.
@@ -111,7 +168,7 @@ const ReviewWorkspace = (() => {
     const filename = path => blind ? uiTextEvidenceWorkspace("Файл ", "File ") + (paths.indexOf(path)+1) : base(path);
     const proofs = [];
     let root, host, textBox, files, viewer, cached, masked = blind, alive = true;
-    let navigation = 0, lookup = 0, normalizedText;
+    let navigation = 0, lookup = 0, extracted;
     const panel = (legend, html) => `<section class="wk-preview" aria-label="${uiTextEvidenceWorkspace("Работа студента", "Student submission")}">
       <div class="wk-bar">
         <select class="input select sm lock-ok" id="wkFile" aria-label="${uiTextEvidenceWorkspace("Файлы работы", "Submission files")}">${paths.map((path, i) =>
@@ -124,7 +181,7 @@ const ReviewWorkspace = (() => {
       </div>
       <p class="small muted" role="status" id="wkNotice" hidden></p>
       <div id="wkReader"></div>
-      <div id="wkSnapshot" hidden>${legend}<div class="work-text" id="wdText" tabindex="0" aria-label="${uiTextEvidenceWorkspace("Текст работы", "Submission text")}">${html || uiTextEvidenceWorkspace("Извлечённого текста нет.", "No extracted text.")}</div></div>
+      <div id="wkSnapshot" hidden>${legend}<div id="wkMatchContext" class="wk-match-context" hidden></div><div class="work-text" id="wdText" tabindex="0" aria-label="${uiTextEvidenceWorkspace("Текст работы", "Submission text")}">${html || uiTextEvidenceWorkspace("Извлечённого текста нет.", "No extracted text.")}</div></div>
     </section>
     <section class="wk-review" aria-label="${uiTextEvidenceWorkspace("Проверка работы", "Submission review")}">
       <nav class="wk-nav" aria-label="${uiTextEvidenceWorkspace("Разделы проверки", "Review sections")}">
@@ -152,25 +209,85 @@ const ReviewWorkspace = (() => {
       return cached.promise;
     }
     async function resolve(info) {
-      const {text, item, books, cells} = info;
-      const rejected = item.hallucinated || item.quotes?.some(q => q?.hallucinated);
-      const dbs = paths.filter(path => /\.(?:accdb|mdb)$/i.test(path));
-      const ref = dbs.length && databaseRef(text,info.source === "access");
-      const sheet = !cells.length && /(?:^|[^\p{L}])лист(?:а|е)?\s+[«“"]([^»”"]{1,31})[»”"]/iu.exec(text);
-      if (ref || cells.length || (sheet && books.length)) {
-        if (masked) return missing(uiTextEvidenceWorkspace("В режиме без имён оригинал скрыт. Чтобы сверить адрес, откройте «Документ».", "Anonymous mode hides the original. Open Document to check the address."));
-        const named = ref ? dbs.filter(p => text.startsWith(base(p) + ": ")) : [];
-        const candidates = ref ? named.length ? named : dbs : books;
-        if (candidates.length !== 1) return missing(uiTextEvidenceWorkspace("Не удалось однозначно определить файл работы.", "The submission file could not be uniquely identified."));
-        const path = candidates[0], model = await read(path);
-        const result = ref ? verifyObject(model,ref) : verifyCell(model,cells[0] || {sheet:sheet[1]});
-        // Даже если имя есть в базе, оно могло отсутствовать в извлечённом
-        // тексте. Отказ проверки цитат остаётся в силе и виден преподавателю.
-        return {...result, path, model, rejected, label:filename(path) + uiTextEvidenceWorkspace(" · текущий файл", " · current file")};
+      const {text,item,books,cells}=info;
+      const rejected=item.hallucinated||item.quotes?.some(q=>q?.hallucinated);
+      const qs=literals(info);
+      const dbs=paths.filter(path=>/\.(?:accdb|mdb)$/i.test(path));
+      const ref=dbs.length&&databaseRef(text,info.source==="access");
+      const sheet=!cells.length&&/(?:^|[^\p{L}])лист(?:а|е)?\s+[«“"]([^»”"]{1,31})[»”"]/iu.exec(text);
+      // Explicit named objects/addresses are useful to inspect, even when the
+      // claim itself is unverified. Never imply that existence proves an error.
+      if(ref||cells.length||(sheet&&books.length&&(!qs.length||qs.every(q=>q.key===normal(sheet[1]))))){
+        if(masked)return missing(t("В режиме без имён оригинал скрыт. Чтобы сверить адрес, откройте «Документ».","Anonymous mode hides the original. Open Document to check the address."));
+        const named=ref?dbs.filter(p=>text.startsWith(base(p)+": ")):[];
+        const candidates=ref?(named.length?named:dbs):books;
+        const choices=[],failures=new Set();
+        let sheetUnknown=false,truncated=candidates.length>6;
+        for(const path of candidates.slice(0,6)){
+          let model;try{model=await read(path);}catch(_){truncated=true;continue;}
+          // A bare address in a workbook with several sheets is ambiguous
+          // even if only one currently contains data at that cell.
+          sheetUnknown ||= !ref&&cells.some(c=>c.sheet==null)&&(model.sheets||[]).length>1;
+          const targets=ref?[ref]:(cells.length?cells:[{sheet:sheet[1]}]).flatMap(c=>c.sheet==null?(model.sheets||[]).map(sh=>({...c,sheet:sh.name})): [c]);
+          for(const target of targets){
+            const result=ref?verifyObject(model,target):verifyCell(model,target);
+            if(result.note){failures.add(result.note);continue;}
+            const key=result.cell?`${result.cell.sheet}!${result.cell.ref}`:result.sheet!=null?model.sheets[result.sheet].name:result.detail;
+            if(choices.some(x=>x.path===path&&x.key===key))continue;
+            if(choices.length>=LIMIT){truncated=true;break;}
+            choices.push({...result,type:"address",key,path,label:filename(path)+" · "+key,context:result.detail});
+          }
+          if(choices.length>=LIMIT){truncated=true;break;}
+        }
+        if(choices.length===1&&!sheetUnknown&&!truncated)return {...choices[0],rejected,addressOnly:true,noQuote:!qs.length};
+        if(choices.length)return {claims:[{state:sheetUnknown?"sheetUnknown":"address",choices,truncated}],rejected};
+        // If a real quotation exists but a model-proposed address is wrong,
+        // do not hide other actual text locations.
+        if(!qs.length||ref){
+          if(sheetUnknown)return missing(t("Лист не указан. В доступном предпросмотре нет подтверждённого места с данными по этому адресу. Выберите лист по ссылке с адресом ячейки для ручной сверки.","Sheet not specified. No location with data was established at this address in the available preview. Select the sheet using the cell reference to inspect it manually."));
+          if(failures.size===1&&!truncated)return {note:[...failures][0]};
+          return missing(t("Указанный объект или адрес не найден. Отсутствие элемента следует проверять в самом документе.","The specified object or address was not found. Check a claimed absence in the actual document."));
+        }
       }
-      if (rejected || info.source === "access") return missing();
-      normalizedText ??= (w.text || "").replace(/\s+/gu," ");
-      return findQuote(normalizedText,info);
+      if(!qs.length||info.source==="access")return {noQuote:true};
+      extracted??=mappedText(w.text||"");
+      const claims=qs.map(q=>{
+        const found=textMatches(extracted,q);
+        return {quote:q,state:found.choices.length>1?"multiple":found.choices.length===1?"exact":q.match==="similar"?"similar":found.truncated?"limited":"missing",textChoices:found.choices,choices:[],truncated:found.truncated};
+      });
+      if(!masked&&books.length){
+        for(const path of books.slice(0,6)){
+          let model;try{model=await read(path);}catch(_){claims.forEach(c=>c.truncated=true);continue;}
+          for(const claim of claims){
+            const result=actualCells(model,claim.quote,path,filename,sheet?.[1]);
+            claim.truncated ||= result.truncated||books.length>6;
+            claim.choices.push(...result.found.slice(0,Math.max(0,LIMIT-claim.choices.length)));
+          }
+        }
+      }
+      if(!masked&&claims.some(c=>c.state!=="exact"||c.quote.key.length<6||!c.quote.key.includes(" ")||rejected)){
+        const plain=paths.filter(path=>/\.(?:txt|text|md|markdown|log|csv|tsv|py|js|rs|c|cpp|java)$/iu.test(path));
+        for(const path of plain.slice(0,6)){
+          let model;try{model=await read(path);}catch(_){continue;}
+          if(typeof model.text!=="string")continue;
+          const original=mappedText(model.text.replace(/\r\n?/gu,"\n"));
+          for(const claim of claims){
+            const hits=textMatches(original,claim.quote);claim.truncated ||= hits.truncated||plain.length>6;
+            for(const choice of hits.choices.slice(0,Math.max(0,LIMIT-claim.choices.length)))claim.choices.push({...choice,type:"original_text",path,query:claim.quote,label:`${filename(path)} · ${t("строка","line")} ${choice.line}`});
+          }
+        }
+      }
+      for(const claim of claims){
+        // Current workbook addresses are more useful than identical extracted
+        // fragments; retain separate text alternatives if the workbook does not
+        // offer that occurrence or if the original is unavailable.
+        claim.choices.push(...claim.textChoices.slice(0,Math.max(0,LIMIT-claim.choices.length)));
+        if(claim.choices.length>1)claim.truncated ||= claim.choices.length>=LIMIT;
+      }
+      if(!rejected&&claims.length===1&&claims[0].state==="exact"&&claims[0].choices.length===1&&claims[0].choices[0].type==="text"&&claims[0].quote.key.length>=6&&claims[0].quote.key.includes(" ")){
+        const only=claims[0].choices[0];return {quote:only.quote,label:t("Текст работы","Submission text"),detail:`«${only.quote}»`};
+      }
+      return {claims,rejected};
     }
 
     function mode(doc, notice = "") {
@@ -223,6 +340,7 @@ const ReviewWorkspace = (() => {
     }
     function showText() {
       ++navigation;
+      const panel=$("#wkMatchContext",root);if(panel)panel.hidden=true;
       mode(false,masked ? uiTextEvidenceWorkspace("Режим без имён. Оригинал может содержать ФИО.", "Anonymous mode. The original may contain names.") : "");
     }
     async function showQuote(result,item) {
@@ -246,6 +364,66 @@ const ReviewWorkspace = (() => {
         : uiTextEvidenceWorkspace("В оригинале точное место не установлено. Показан извлечённый текст.", "No exact location established in the original. Showing the extracted text."));
       markCriterion($("#wdText",root),criterion,true);
     }
+    function showTextCandidate(choice){
+      showText();
+      const panel=$("#wkMatchContext",root);if(!panel)return;
+      const label=document.createElement("b"),pre=document.createElement("pre"),mark=document.createElement("mark");
+      label.textContent=choice.label+" · "+t("выбранный фрагмент","selected excerpt");
+      mark.textContent=choice.quote;mark.className="criterion-mark";
+      const raw=extracted.raw;
+      pre.append(document.createTextNode((choice.from?"…":"")+raw.slice(choice.from,choice.start)),mark,document.createTextNode(raw.slice(choice.end,choice.to)+(choice.to<raw.length?"…":"")));
+      panel.replaceChildren(label,pre);panel.hidden=false;panel.tabIndex=-1;panel.focus({preventScroll:true});
+      mode(false,t("Показан точный фрагмент сохранённого извлечённого текста. Его наличие само по себе не подтверждает утверждение.","Exact excerpt from the saved extraction. Its presence alone does not establish the claim."));
+    }
+    async function showCandidate(choice,out){
+      if(!alive||out.hidden)return;
+      if(choice.type==="text"){showTextCandidate(choice);return;}
+      if(masked)return;
+      const step=++lookup,view=navigation;
+      try{
+        // Read again before a jump. A cached preview from a changed workbook
+        // cannot turn into a newly verified quote or a false cell address.
+        cached=null;const model=await read(choice.path);if(!alive||out.hidden||step!==lookup||view!==navigation)return;
+        if(choice.type==="original_text"){
+          if(typeof model.text!=="string")throw Error();
+          const actual=mappedText(model.text.replace(/\r\n?/gu,"\n"));
+          const valid=textMatches(actual,choice.query).choices.some(x=>x.start===choice.start&&x.end===choice.end&&x.quote===choice.quote);
+          if(!valid)throw Error();
+          const ok=await show(choice.path,{model,textRange:{start:choice.start,end:choice.end,expected:choice.quote}});
+          if(ok!==true&&alive&&!out.hidden)out.append(document.createTextNode(" "+t("Не удалось выделить выбранный фрагмент в оригинале. Сверьте извлечённый текст.","The selected excerpt could not be highlighted in the original. Check the extraction.")));
+        }else if(choice.type==="cell"){
+          const sh=(model.sheets||[]).find(x=>x.name===choice.cell.sheet);
+          if(!sh||!cellHas(sh.cells?.[choice.cell.ref],choice.query))throw Error();
+          const checked=verifyCell(model,choice.cell);if(checked.note)throw Error();
+          await show(choice.path,{...checked,model});
+        }else{
+          let checked;
+          if(choice.object)checked=verifyObject(model,choice.object);
+          else if(choice.cell)checked=verifyCell(model,choice.cell);
+          else if(choice.sheet!=null)checked=verifyCell(model,{sheet:choice.key});
+          if(!checked||checked.note)throw Error();
+          await show(choice.path,{...checked,model});
+        }
+      }catch(_){if(alive&&!out.hidden&&step===lookup)out.append(document.createTextNode(" "+t("Источник изменился или недоступен. Откройте замечание заново.","The source changed or is unavailable. Reopen this comment.")));}
+    }
+    function claimResults(out,result){
+      const lead=document.createElement("p");lead.className="wk-source-note";
+      lead.textContent=t("Совпадение текста или наличие адреса не доказывает вывод модели. Сверьте замечание вручную.","A matching excerpt or existing address does not prove the model's claim. Check the comment manually.")+(result.rejected?" "+t("Исходная проверка не подтвердила цитату. Результат и оценка не изменены.","The original audit did not verify the quotation. Its result and the grade are unchanged."):"");
+      out.replaceChildren(lead);
+      for(const claim of result.claims){
+        const h=document.createElement("b");
+        const label={multiple:t("Дословная цитата найдена несколько раз; место не уточнено.","The quotation occurs more than once; no specific location was given."),exact:t("Дословный фрагмент найден.","An exact excerpt was found."),similar:t("Похожий фрагмент, но дословного совпадения в проверенном тексте нет.","Similar excerpt only; no verbatim match in the graded text."),missing:t("Цитата не найдена в сохранённом извлечённом тексте.","The quotation was not found in the saved extraction."),limited:t("Точное место не установлено в доступной части текста.","No exact location established in the available text."),address:t("Возможные адреса. Выберите место для ручной сверки.","Possible addresses. Choose a location to inspect."),sheetUnknown:t("Лист не указан. Показаны доступные адреса с данными; выберите лист для ручной сверки.","Sheet not specified. Available cells with data are shown; choose a sheet to inspect manually.")}[claim.state];
+        h.textContent=label+(claim.quote?` «${claim.quote.text}»`:"");out.append(h);
+        const items=document.createElement("div");items.className="wk-match-list";
+        for(const choice of claim.choices){
+          const b=document.createElement("button");b.type="button";b.className="wk-match-option btn sm lock-ok";
+          const title=document.createElement("strong"),context=document.createElement("small");title.textContent=choice.label;context.textContent=short(choice.context);b.append(title,context);
+          b.onclick=()=>showCandidate(choice,out);items.append(b);
+        }
+        if(claim.choices.length)out.append(items);
+        if(claim.truncated){const note=document.createElement("small");note.textContent=t("Показана только доступная часть совпадений.","Only the available portion of matches is shown.");out.append(note);}
+      }
+    }
     async function explain(button) {
       const out = button.nextElementSibling;
       const expanded = button.getAttribute("aria-expanded") === "true";
@@ -258,16 +436,23 @@ const ReviewWorkspace = (() => {
       try { result = await resolve(info); }
       catch (_) { result = missing(uiTextEvidenceWorkspace("Не удалось прочитать файл работы.", "Could not read the submission file.")); }
       if (!alive || out.hidden) return;
+      if (result.noQuote&&!result.addressOnly) {
+        out.textContent=t("Модель не привела дословную цитату. Если замечание об отсутствии элемента, текстовой цитатой это не подтверждается: сверьте документ, лист или требование вручную.","The model supplied no verbatim quotation. A claim that something is absent cannot be substantiated by quoting it: inspect the document, sheet or requirement manually.");
+        const open=document.createElement("button");open.className="btn sm lock-ok";open.type="button";open.textContent=t("Открыть файл для сверки","Open file to inspect");open.onclick=()=>show(paths[+files.value]);out.append(open);return;
+      }
+      if (result.claims) {claimResults(out,result);return;}
       if (result.note) { out.textContent = result.note; return; }
       const heading = document.createElement("b");
       heading.textContent = result.label;
       const detail = document.createElement("span");
       detail.textContent = result.detail;
-      out.replaceChildren(heading,detail,result.rejected
-        ? uiTextEvidenceWorkspace("Подтверждение не найдено. Этот адрес есть в файле, но цитата не прошла проверку.", "No supporting evidence found. The address exists in the file, but the quotation could not be verified.")
-        : uiTextEvidenceWorkspace("Сверьте вывод по найденному источнику.", "Check the finding against the source found."));
+      out.replaceChildren(heading,detail,result.addressOnly
+        ? (result.rejected?t("Этот адрес существует, но цитата не прошла проверку. Сверьте утверждение вручную.","This address exists, but the quotation could not be verified. Check the claim manually."):
+          t("Это место в текущем файле, а не доказательство замечания. Сверьте утверждение вручную.","This is a location in the current file, not proof of the comment. Check the claim manually."))
+        :t("Дословный фрагмент найден. Сверьте вывод модели по источнику.","Exact wording found. Check the model's conclusion against the source."));
       if (step !== lookup || view !== navigation) return;
       if (result.quote) await showQuote(result,info.item);
+      else if(result.type==="address")await showCandidate(result,out);
       else await show(result.path,result);
     }
     async function expand(path) {

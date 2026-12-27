@@ -25,6 +25,7 @@ SCREENSHOTS = {"works", "check", "docview", "report", "journal", "attendance", "
                "competencies", "tasks", "report-dark", "report-teacher", "subject-checks", "model", "look", "settings", "generator", "passport", "mcplog", "task-photo", "model-checkers", "drawio-preview", "legacy-doc", "legacy-xls", "legacy-ppt", "open-rtf", "open-ods", "open-odp", "export-result", "visio-preview", "xmind-preview", "ai-assistant-entry", "ai-assistant-workspace", "ai-assistant-conversation", "provider-wizard", "first-run-dialog", "journal-storage-sqlite", "handwritten-photo-editor", "journal-student", "passport-intervals", "comparison-excel", "pptx-fidelity", "review-compact", "ppt-reference", "smartart-cache", "shape-paint"}
 CLIPS = {"journal-export", "journal-practice", "task-creation", "work-intake", "model-diagnostics", "two-pass-setup", "task-editor-live", "journal-entry-live"}
 SCREENSHOTS.update({'evalvium-precision-works', 'evalvium-precision-journal', 'evalvium-precision-report', 'evalvium-precision-settings', 'evalvium-precision-onboarding', 'evalvium-precision-dark', 'evalvium-precision-styles'})
+SCREENSHOTS.update({'xlsx-charts-current', 'pptx-chart-arrows-current', 'review-citation-current', 'photo-annotation-current', 'queue-filters-current'})
 MEDIA_FILES = {"assets/media/" + name + ".png" for name in SCREENSHOTS}
 MEDIA_FILES.update("assets/media/" + name + ext for name in CLIPS for ext in (".gif", ".webm", "-poster.webp"))
 MEDIA_FILES.update({"assets/media/journal-practice-missing.webp", "assets/media/journal-practice-review.webp"})

@@ -183,58 +183,62 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
 
   /** Рисунки, диаграммы и надписи листа Excel — поверх таблицы, по якорям ячеек (как в Excel). */
   /** Значения диаграммы по ссылкам на ячейки ('Лист'!$B$2:$B$5), когда файл не хранит их копию. */
-  function dvChartFill(ch, sheets, cur) {
-    const colN = (s) => [...s].reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
-    const colS = (n) => { let s = ""; while (n > 0) { const m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); } return s; };
-    const read = (f) => {
-      const m = /^(?:'((?:[^']|'')+)'|([^!]+))?!?\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?$/.exec(trimText(String(f || "")).replace(/^\(|\)$/g, ""));
-      if (!m) return null;
-      const name = m[1] ? m[1].replace(/''/g, "'") : m[2] || "";
-      const sh = (name && sheets.find((x) => x.name === name)) || cur;
-      if (!sh) return null;
-      const c0 = colN(m[3]), r0 = +m[4], c1 = m[5] ? colN(m[5]) : c0, r1 = m[6] ? +m[6] : r0, out = [];
-      for (let r = r0; r <= Math.min(r1, r0 + 500); r++) for (let c = c0; c <= Math.min(c1, c0 + 50); c++) out.push(sh.cells[colS(c) + r]?.v ?? "");
-      return out;
-    };
-    for (const s of ch?.series || []) {
-      if (!s.ref) continue;
-      if (!s.vals.some((v) => v != null) && s.ref.vals) { const v = read(s.ref.vals); if (v) s.vals = v.map((x) => (x === "" || isNaN(+String(x).replace(",", ".")) ? null : +String(x).replace(",", "."))); }
-      if (!s.cats.some((v) => v) && s.ref.cats) { const v = read(s.ref.cats); if (v) s.cats = v.map(String); }
-      if (!s.name && s.ref.name) { const v = read(s.ref.name); if (v) s.name = v.join(" "); }
-    }
-    return ch;
-  }
-
-  function placeDrawings(sh, body, sheets = []) {
+  // Spreadsheet cells (and chart references) are resolved from saved local data
+  // by the engine. Never guess a missing/external sheet.
+  const drawingViewState = new WeakMap();
+  function placeDrawings(sh, body, _sheets = []) {
     const wrap = $(".dv-grid-wrap", body), table = $(".dv-grid", body);
     if (!wrap || !table || !sh.drawings?.length) return;
     const heads = $$("thead th", table);
-    const colX = (c) => (heads[c + 1] ? heads[c + 1].offsetLeft : null);
-    const rowY = (r) => { const th = $(`th[data-xr="${r + 1}"]`, table); return th ? th.closest("tr").offsetTop : null; };
-    const layer = document.createElement("div");
-    layer.className = "dv-draw";
-    for (const d of sh.drawings) {
-      const x0 = colX(d.from.c), y0 = rowY(d.from.r);
-      if (x0 == null || y0 == null) continue;
-      const x = x0 + (d.from.co || 0), y = y0 + (d.from.ro || 0);
-      let w = d.ext?.w, h = d.ext?.h;
-      if (d.to) { const x1 = colX(d.to.c), y1 = rowY(d.to.r); if (x1 != null) w = x1 + (d.to.co || 0) - x; if (y1 != null) h = y1 + (d.to.ro || 0) - y; }
-      w = Math.max(40, w || 320); h = Math.max(30, h || 200);
-      const el = document.createElement("div");
-      el.className = `dv-dobj dv-d-${d.kind}`;
-      el.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-      el.innerHTML = d.kind === "img" ? (d.src ? `<img src="${esc(d.src)}" alt="${esc(d.name || "")}">` : `<span class="dv-noimg">${uiText("рисунок", "picture")} ${esc(d.name || "")}</span>`)
-        : d.kind === "chart" ? officeChart(dvChartFill(d.chart, sheets, sh), w, h, esc) : `<div class="dv-dtext">${esc(d.text || "")}</div>`;
-      el.title = d.kind === "img" ? `${uiText("Рисунок", "Picture")} ${d.name || ""}` : d.kind === "chart" ? `${uiText("Диаграмма", "Chart")}${d.chart?.title ? ` «${d.chart.title}»` : ""}` : uiText("Надпись", "Text box");
-      layer.appendChild(el);
+    const corner=heads[0]?.offsetWidth || 45, headH=$("thead",table)?.offsetHeight || 24;
+    const cols=[corner];
+    // Use real displayed columns where possible; extrapolate only beyond
+    // rendered cells, with the dimensions saved in the workbook.
+    for(let i=0;i<Math.max(sh.cols||0,sh.widths?.length||0);i++) cols.push(cols.at(-1)+(heads[i+1]?.offsetWidth ?? sh.widths[i] ?? 64));
+    const colX=c=>Number.isSafeInteger(c)&&c>=0&&c<cols.length?cols[c]:null;
+    const actualH=new Map($$("tbody th[data-xr]",table).map(th=>[Number(th.dataset.xr),th.closest("tr").offsetHeight]));
+    const rowCount=Math.min(3000,Math.max(sh.rows||0,...sh.drawings.map(d=>(d.to?.r??d.from?.r??0)+1)));
+    const rows=[headH],defaultH=Number(sh.defaultRowHeight)||22;
+    const normal=actualH.get([...actualH.keys()].find(r=>sh.heights[r]==null))??defaultH;
+    for(let i=0;i<rowCount;i++)rows.push(rows.at(-1)+(sh.heights[i+1]===0?0:actualH.get(i+1)??sh.heights[i+1]??normal));
+    const rowY=r=>Number.isSafeInteger(r)&&r>=0&&r<rows.length?rows[r]:null;
+    const state=drawingViewState.get(sh)||{hidden:false,list:false};drawingViewState.set(sh,state);
+    const layer=document.createElement("div");layer.className="dv-draw"+(state.hidden?" off":"");
+    const items=[];
+    for (const [i,d] of sh.drawings.entries()) {
+      const x0=d.absolute?corner+d.absolute.x:colX(d.from?.c),y0=d.absolute?headH+d.absolute.y:rowY(d.from?.r);
+      const x=x0==null?null:x0+(d.from?.co||0),y=y0==null?null:y0+(d.from?.ro||0);
+      let w=d.ext?.w,h=d.ext?.h;
+      if(d.to&&x!=null&&y!=null){const x1=colX(d.to.c),y1=rowY(d.to.r);if(x1!=null)w=x1+(d.to.co||0)-x;if(y1!=null)h=y1+(d.to.ro||0)-y;}
+      const title=d.kind==="img"?uiText("Рисунок","Picture")+" "+(d.name||""):d.kind==="chart"?(d.chart?.title||uiText("Диаграмма","Chart")):uiText("Надпись","Text box");
+      const item={i,title,el:null};items.push(item);
+      // Do not turn malformed/cropped coordinates into an invented 320×200
+      // image; leave an honest unavailable item in the object's navigation.
+      if(x==null||y==null||![x,y,w,h].every(Number.isFinite)||w<=0||h<=0||x<0||y<0||w>200000||h>200000)continue;
+      const el=document.createElement("div");item.el=el;el.dataset.drawingIndex=String(i);
+      el.className="dv-dobj dv-d-"+d.kind;
+      Object.assign(el.style,{left:x+"px",top:y+"px",width:w+"px",height:h+"px"});
+      el.innerHTML=d.kind==="img"?(d.src?'<img src="'+esc(d.src)+'" alt="'+esc(d.name||"")+'">':'<span class="dv-noimg">'+uiText("рисунок","picture")+" "+esc(d.name||"")+'</span>')
+        :d.kind==="chart"?officeChart(d.chart,w,h,esc):'<div class="dv-dtext">'+esc(d.text||"")+'</div>';
+      el.title=title;layer.appendChild(el);
     }
-    // под надписями — щелчок по ячейке; рисунок можно спрятать двойным щелчком
-    layer.addEventListener("dblclick", (e) => { const o = e.target.closest(".dv-dobj"); if (o) o.style.display = "none"; });
-    table.parentNode.insertBefore(layer, table.nextSibling);
-    if (sh.drawings.length) {
-      const tabs = $(".dv-tabs", body);
-      if (tabs && !$("#dvDrawToggle", body)) tabs.insertAdjacentHTML("beforeend", `<button class="dv-tab" id="dvDrawToggle" title="${uiText("Показать или скрыть рисунки и диаграммы листа", "Show or hide sheet drawings and charts")}">${uiText("Рисунки и диаграммы:", "Drawings and charts:")} ${sh.drawings.length}</button>`);
-      $("#dvDrawToggle", body)?.addEventListener("click", () => layer.classList.toggle("off"));
+    table.parentNode.insertBefore(layer,table.nextSibling);
+    const tabs=$(".dv-tabs",body);
+    if(!tabs)return;
+    const controls=document.createElement("div");controls.className="dv-drawing-controls";
+    controls.innerHTML='<button type="button" class="dv-tab" id="dvDrawToggle" aria-expanded="'+state.list+'" aria-controls="dvDrawingList">'+uiText("Рисунки и диаграммы: ","Drawings and charts: ")+items.length+'</button><button type="button" class="dv-tab" id="dvDrawHide"></button>';
+    tabs.append(controls);
+    const list=document.createElement("div");list.id="dvDrawingList";list.className="dv-drawing-list";list.hidden=!state.list;
+    tabs.after(list);
+    function showHidden(){layer.classList.toggle("off",state.hidden);const b=$("#dvDrawHide",controls);b.textContent=state.hidden?uiText("Показать объекты","Show objects"):uiText("Скрыть объекты","Hide objects");b.setAttribute("aria-label",state.hidden?uiText("Показать рисунки и диаграммы","Show drawings and charts"):uiText("Скрыть рисунки и диаграммы","Hide drawings and charts"));}
+    showHidden();
+    $("#dvDrawHide",controls).onclick=()=>{state.hidden=!state.hidden;showHidden();};
+    $("#dvDrawToggle",controls).onclick=()=>{state.list=!state.list;list.hidden=!state.list;$("#dvDrawToggle",controls).setAttribute("aria-expanded",String(state.list));};
+    for(const it of items){
+      const b=document.createElement("button");b.type="button";b.className="btn sm ghost";b.dataset.dvObject=String(it.i);b.textContent=it.title;
+      if(!it.el){b.disabled=true;b.textContent+=uiText(" · вне области предпросмотра"," · outside the preview");}
+      else b.onclick=()=>{state.hidden=false;showHidden();it.el.scrollIntoView({block:"center",inline:"center",behavior:"instant"});};
+      list.append(b);
     }
   }
 
@@ -282,6 +286,34 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     return dvColor(p.color);
   }
 
+  // Build chart coordinates in slide-source units so zoom changes the same
+  // vector layout rather than independently clamping its two dimensions.
+  // Very small charts are enlarged proportionally for layout and fitted back
+  // into the actual frame by SVG's default preserveAspectRatio="xMidYMid meet".
+  function pptChartSize(w,h,scale){
+    const sw=w/scale,sh=h/scale;
+    if(!Number.isFinite(sw)||!Number.isFinite(sh)||sw<=0||sh<=0)return [260,180];
+    const grow=Math.max(1,260/sw,180/sh);
+    const shrink=Math.min(1,1400/(sw*grow),900/(sh*grow));
+    const fit=grow*shrink;
+    return [Math.max(1,Math.round(sw*fit)),Math.max(1,Math.round(sh*fit))];
+  }
+
+  function dvPptChart(sh,w,h,scale,box){
+    const [cw,ch]=pptChartSize(w,h,scale);
+    const content=officeChart(sh.chart,cw,ch,esc);
+    const rendered=content.startsWith("<svg ");
+    const name=sh.chart?.title||uiText("Диаграмма","Chart");
+    const detail=rendered?uiText("Построено по сохранённым данным. Точные значения доступны в режиме «Текст слайда».","Drawn from saved data. Exact values are available in Slide text view."):
+      uiText("Предпросмотр диаграммы недоступен. Сведения доступны в режиме «Текст слайда».","Chart preview is unavailable. Details are available in Slide text view.");
+    const fill=dvColor(sh.chart?.background);
+    // Keep the frame geometry/rotation as authored; the vector or the truthful
+    // fallback must never escape its own frame or obscure adjacent slide text.
+    // objectText is intentionally not painted over the chart: it belongs to
+    // the separate Text view / grading evidence, not the native chart layout.
+    return `<div class="dv-shape dv-ppt-chart" data-ppt-chart="${rendered?"rendered":"unavailable"}" title="${esc(detail)}" role="${rendered?"img":"group"}" aria-label="${esc(name)}" style="${box}display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;forced-color-adjust:none;overflow:${rendered?"hidden":"auto"};${fill?`background:${fill};`:""}">${content}</div>`;
+  }
+
   function dvPptx(s,M,width){
     const scale=width/(M.wpt||960);
     const render=(sh,aw,ah)=>{
@@ -290,7 +322,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
       const box=`left:${dvNum(sh.x)}%;top:${dvNum(sh.y)}%;width:${dvNum(sh.w)}%;height:${dvNum(sh.h)}%;${transform?`transform:${transform};`:""}`;
       if(sh.t==="group" || (sh.t==="smart" && sh.children?.length))return `<div class="dv-shape" style="${box}"${sh.t==="smart"?` role="img" aria-label="${esc(sh.objectText||"SmartArt")}"`:""}>${sh.children.map(c=>render(c,w,h)).join("")}</div>`;
       if(sh.t==="pic")return sh.src?`<img class="dv-shape" style="${box}object-fit:fill" src="${esc(sh.src)}" alt="${uiText("Встроенный рисунок", "Embedded image")}">`:`<div class="dv-shape dv-obj" style="${box}">${uiText("Не удалось отобразить рисунок", "Could not display the image")}</div>`;
-      if(sh.t==="chart") return `<div class="dv-shape dv-ppt-chart" title="${uiText("Построено по сохранённым данным. Точные значения доступны в режиме «Текст слайда».", "Drawn from saved data. Exact values are available in Slide text view.")}" style="${box}" role="img" aria-label="${esc(sh.objectText||uiText("Диаграмма", "Chart"))}">${officeChart(sh.chart,w/scale,h/scale,esc)}</div>`;
+      if(sh.t==="chart")return dvPptChart(sh,w,h,scale,box);
       if(sh.t==="smart" && sh.smart?.items?.length)return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Текст узлов SmartArt", "SmartArt node text")}"><span class="dv-structure-label">${uiText("SmartArt · только текст узлов", "SmartArt · node text only")}</span>${sh.smart.items.map(n=>`<span class="dv-sm-node dv-outline-node" style="padding-inline-start:${Math.min(6,Math.max(0,dvNum(n.d)))*.65}em">${esc(n.t)}</span>`).join("")}</div>`;
       if(sh.t==="obj" || sh.t==="objectText") return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Сведения об объекте", "Object details")}">${esc(sh.objectText||uiText("Предпросмотр объекта недоступен", "Object preview unavailable"))}</div>`;
       if(sh.t==="tbl"){

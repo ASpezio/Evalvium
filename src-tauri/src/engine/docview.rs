@@ -1817,15 +1817,14 @@ fn x_display(c: &El, book: &XBook) -> (String, String, bool) {
     (shown, raw, shared_dep)
 }
 
+#[path = "docview/xlsx_charts.rs"]
+pub(super) mod xlsx_charts;
+
 /// Диаграмма для просмотра: вид, заголовок, ряды (подписи и значения из кэша диаграммы).
 pub fn chart_model(xml: &str) -> Json {
     let t = tree(xml);
     let Some(ch) = t.deep("chart") else { return Json::Null };
-    let title = ch.kid("title").map(|x| {
-        let mut ts = Vec::new();
-        x.all("t", &mut ts);
-        ts.iter().map(|e| e.text()).collect::<Vec<_>>().join("")
-    }).unwrap_or_default();
+    let title = ch.kid("title").map(xlsx_charts::title_text).unwrap_or_default();
     let Some(pa) = ch.kid("plotArea") else { return Json::Null };
     let pts = |e: Option<&El>| -> Vec<(usize, String)> {
         let mut out = Vec::new();
@@ -1870,7 +1869,7 @@ pub fn chart_model(xml: &str) -> Json {
             }).unwrap_or_default();
             let cats = pts(ser.kid("cat").or_else(|| ser.kid("xVal")));
             let vals = pts(ser.kid("val").or_else(|| ser.kid("yVal")));
-            let n = vals.iter().map(|x| x.0 + 1).max().unwrap_or(0).max(cats.iter().map(|x| x.0 + 1).max().unwrap_or(0)).min(500);
+            let n = vals.iter().map(|x| x.0.saturating_add(1)).max().unwrap_or(0).max(cats.iter().map(|x| x.0.saturating_add(1)).max().unwrap_or(0)).min(500);
             let mut cv = vec![String::new(); n];
             for (i, v) in cats {
                 if i < n {
@@ -1880,7 +1879,7 @@ pub fn chart_model(xml: &str) -> Json {
             let mut vv: Vec<Json> = vec![Json::Null; n];
             for (i, v) in vals {
                 if i < n {
-                    if let Ok(x) = v.trim().parse::<f64>() {
+                    if let Some(x) = v.trim().parse::<f64>().ok().filter(|v| v.is_finite()) {
                         vv[i] = Json::Num(x);
                     }
                 }
@@ -1920,69 +1919,50 @@ pub fn smartart_model(data_xml: &str) -> Json {
 }
 
 /// Рисунки, диаграммы и надписи листа Excel: якорь (столбец/строка + сдвиг в пикселях) и содержимое.
-fn xlsx_drawings(zip: &ZipArchive, sheet_path: &str, media: &mut Media) -> Vec<Json> {
+fn xlsx_drawings(zip: &ZipArchive, sheet_path: &str, media: &mut Media, theme: &HashMap<String,String>) -> Vec<Json> {
     let (dir, file) = sheet_path.rsplit_once('/').unwrap_or(("", sheet_path));
-    let srels = rels(zip, &format!("{}/_rels/{}.rels", dir, file));
+    let srels = super::office::ppt_rels(zip, &format!("{}/_rels/{}.rels", dir, file));
     let Some(xml) = zip.read_string(sheet_path) else { return vec![] };
     let t = tree(&xml);
     let Some(ws) = t.kid("worksheet") else { return vec![] };
     let mut out = Vec::new();
     for d in ws.kids_named("drawing") {
-        let Some(target) = d.attr("r:id").and_then(|id| srels.get(&id).cloned()) else { continue };
-        let dpath = resolve(dir, &target);
-        let Some(dxml) = zip.read_string(&dpath) else { continue };
-        let (ddir, dfile) = dpath.rsplit_once('/').unwrap_or(("", &dpath));
-        let drels = rels(zip, &format!("{}/_rels/{}.rels", ddir, dfile));
-        let dt = tree(&dxml);
-        let Some(root) = dt.els().next() else { continue };
-        let emu = |v: f64| (v / 9525.0).round();
-        for a in root.els() {
-            let anchor = a.local();
-            if !anchor.ends_with("Anchor") {
-                continue;
-            }
-            let pos = |e: Option<&El>| e.map(|f| {
-                let g = |k: &str| f.kid(k).map(|x| x.text().trim().parse::<f64>().unwrap_or(0.0)).unwrap_or(0.0);
-                Json::obj().with("c", g("col")).with("co", emu(g("colOff"))).with("r", g("row")).with("ro", emu(g("rowOff")))
-            });
-            let from = pos(a.kid("from"));
-            let to = pos(a.kid("to"));
-            let ext = a.kid("ext").map(|e| Json::obj().with("w", emu(e.num("cx"))).with("h", emu(e.num("cy"))));
-            if from.is_none() {
-                continue;
-            }
-            let mut item = Json::obj().with("from", from.unwrap_or(Json::Null)).with("to", to.unwrap_or(Json::Null)).with("ext", ext.unwrap_or(Json::Null));
-            // содержимое: картинка, диаграмма, надпись (в группе — первое найденное)
-            if let Some(id) = a.deep("blip").and_then(|b| b.attr("r:embed")) {
-                if let Some(tg) = drels.get(&id) {
-                    let ip = resolve(ddir, tg);
-                    item.set("kind", "img");
-                    item.set("src", media.url(&ip));
-                    item.set("name", super::core::file_name(&ip).as_str());
-                }
-            } else if let Some(id) = a.deep("chart").and_then(|c| c.attr("r:id")) {
-                if let Some(tg) = drels.get(&id) {
-                    let cp = resolve(ddir, tg);
-                    item.set("kind", "chart");
-                    item.set("chart", zip.read_string(&cp).map(|x| chart_model(&x)).unwrap_or(Json::Null));
+        let Some(dpath) = d.attr("r:id").and_then(|id| srels.get(&id)).and_then(|target|super::office::ppt_part(dir,target)).filter(|p|p.starts_with("xl/drawings/")) else { continue };
+        let Some(dxml) = zip.read_exact_bounded(&dpath, 4<<20).and_then(|b|String::from_utf8(b).ok()) else { continue };
+        let (ddir,dfile)=dpath.rsplit_once('/').unwrap_or(("",&dpath));
+        let drels=super::office::ppt_rels(zip,&format!("{}/_rels/{}.rels",ddir,dfile));
+        let dt=tree(&dxml);
+        let Some(root)=dt.kid("wsDr") else {continue};
+        let emu=|v:f64| (v.is_finite() && (0.0..=200_000.0*9525.0).contains(&v)).then_some(v/9525.0);
+        for a in xlsx_charts::anchors(root) {
+            let pos=|e:Option<&El>| -> Option<Json>{
+                let e=e?;
+                let g=|k:&str| e.kid(k)?.text().trim().parse::<f64>().ok().filter(|n|n.is_finite() && *n>=0.0);
+                let c=g("col")?;let r=g("row")?;
+                if c.fract()!=0.0||r.fract()!=0.0||c>16384.0||r>1_048_576.0{return None}
+                let offset=|k:&str|if e.kid(k).is_some(){emu(g(k)?)}else{Some(0.0)};
+                Some(Json::obj().with("c",c).with("co",offset("colOff")?).with("r",r).with("ro",offset("rowOff")?))
+            };
+            let from=pos(a.kid("from"));let to=pos(a.kid("to"));
+            let coord=|e:&El,k:&str|emu(e.attr(k)?.parse::<f64>().ok()?);
+            let absolute=a.kid("pos").and_then(|e|Some(Json::obj().with("x",coord(e,"x")?).with("y",coord(e,"y")?)));
+            let ext=a.kid("ext").and_then(|e|Some(Json::obj().with("w",coord(e,"cx")?).with("h",coord(e,"cy")?)));
+            let mut item=Json::obj().with("from",from.unwrap_or(Json::Null)).with("to",to.unwrap_or(Json::Null)).with("absolute",absolute.unwrap_or(Json::Null)).with("ext",ext.unwrap_or(Json::Null));
+            if let Some(chart)=xlsx_charts::find_selected(a,"chart") {
+                let model=chart.attr("r:id").and_then(|id|drels.get(&id)).and_then(|t|super::office::ppt_part(ddir,t))
+                    .filter(|p|p.starts_with("xl/charts/")).map(|p|xlsx_charts::model(zip,&p,theme)).unwrap_or_else(xlsx_charts::unavailable);
+                item.set("kind","chart");item.set("chart",model);
+            } else if let Some(id)=xlsx_charts::find_selected(a,"blip").and_then(|e|e.attr("r:embed")) {
+                if let Some(ip)=drels.get(&id).and_then(|t|super::office::ppt_part(ddir,t)).filter(|p|p.starts_with("xl/media/")){
+                    item.set("kind","img");item.set("src",media.url(&ip));item.set("name",super::core::file_name(&ip));
                 }
             } else {
-                let mut ts = Vec::new();
-                a.all("t", &mut ts);
-                let text = ts.iter().map(|e| e.text()).collect::<Vec<_>>().join(" ");
-                if text.trim().is_empty() {
-                    continue;
-                }
-                item.set("kind", "text");
-                item.set("text", text.trim());
+                let text=xlsx_charts::drawing_text(a);
+                if !text.trim().is_empty(){item.set("kind","text");item.set("text",text.trim());}
             }
-            if item.get("kind").is_null() {
-                continue;
-            }
+            if item.get("kind").is_null(){continue}
             out.push(item);
-            if out.len() >= 60 {
-                return out;
-            }
+            if out.len()>=60{return out}
         }
     }
     out
@@ -2082,10 +2062,12 @@ pub fn xlsx_model(bytes: &[u8]) -> Result<Json, String> {
     let book = x_book(&zip)?;
     let mut media = Media { zip: &zip, budget: 30_000_000, cache: HashMap::new() };
     let mut sheets = Vec::new();
+    let theme = xlsx_charts::theme(&zip);
+    let defs = xlsx_charts::definitions(&zip);
     // В т. ч. развёрнутые общие строки/формулы. Не сравниваем молча урезанные значения.
     let mut text_left = 64usize << 20;
     let mut cells_left = 1_000_000usize;
-    for (name, path, hidden) in &book.sheets {
+    for (sheet_index,(name, path, hidden)) in book.sheets.iter().enumerate() {
         let Some(xml) = zip.read_string(path) else { continue };
         let t = checked_tree(&xml)?;
         let Some(ws) = t.kid("worksheet") else { continue };
@@ -2201,23 +2183,60 @@ pub fn xlsx_model(bytes: &[u8]) -> Result<Json, String> {
             }
         }
         let freeze = ws.path(&["sheetViews", "sheetView", "pane"]).map(|p| Json::obj().with("x", p.num("xSplit")).with("y", p.num("ySplit"))).unwrap_or(Json::Null);
+        let drawings=xlsx_drawings(&zip,path,&mut media,&theme);
+        let default_h=ws.kid("sheetFormatPr").map(|e|e.num("defaultRowHeight")*96.0/72.0).filter(|v|v.is_finite()&&*v>=1.0&&*v<=1000.0).unwrap_or(20.0);
+        let col_w=|i:usize|{let v=widths.get(&i).copied().unwrap_or(def_w);if v==0.0{0.0}else{(v*7.0+5.0).round().clamp(1.0,2000.0)}};
+        let mut row_heights=vec![default_h;X_MAX_ROWS];
+        for (r,h) in heights.as_obj(){if let Some(i)=r.parse::<usize>().ok().and_then(|i|i.checked_sub(1)).filter(|i|*i<X_MAX_ROWS){row_heights[i]=h.as_f64().filter(|n|n.is_finite()).unwrap_or(default_h).clamp(0.0,1000.0);}}
+        let row_h=|i:usize|row_heights[i];
+        for d in &drawings {
+            if (d.get("from").is_null()&&d.get("absolute").is_null())||(d.get("to").is_null()&&d.get("ext").is_null()){truncated=true;}
+            for p in [d.get("from"),d.get("to")] {
+                if p.is_null(){continue}
+                let c=p.get("c").i64_or(0).max(0) as usize;
+                let r=p.get("r").i64_or(0).max(0) as usize;
+                if c>=X_MAX_COLS||r>=X_MAX_ROWS{truncated=true;}
+                max_c=max_c.max(c.saturating_add(1).min(X_MAX_COLS));
+                max_r=max_r.max(r.saturating_add(1).min(X_MAX_ROWS));
+            }
+            // One-cell and absolute anchors have saved EMU extents rather than an end cell.
+            if !d.get("ext").is_null() {
+                let from=d.get("from");let abs=d.get("absolute");
+                let mut c=from.get("c").i64_or(0).clamp(0,X_MAX_COLS as i64) as usize;
+                let mut r=from.get("r").i64_or(0).clamp(0,X_MAX_ROWS as i64) as usize;
+                let mut w=d.get("ext").get("w").f64_or(0.0)+from.get("co").f64_or(0.0)+abs.get("x").f64_or(0.0);
+                let mut h=d.get("ext").get("h").f64_or(0.0)+from.get("ro").f64_or(0.0)+abs.get("y").f64_or(0.0);
+                while c<X_MAX_COLS && w>0.0{w-=col_w(c);c+=1}
+                while r<X_MAX_ROWS && h>0.0{h-=row_h(r);r+=1}
+                if w>0.0||h>0.0{truncated=true}
+                max_c=max_c.max(c);max_r=max_r.max(r)
+            }
+        }
         let ncols = (max_c + 3).max(8).min(X_MAX_COLS);
-        let w: Vec<Json> = (0..ncols).map(|i| Json::Num((widths.get(&i).copied().unwrap_or(def_w) * 7.0 + 5.0).round())).collect();
+        let w: Vec<Json> = (0..ncols).map(|i| Json::Num(col_w(i))).collect();
         sheets.push(
             Json::obj()
                 .with("name", name.as_str())
+                .with("workbookSheetIndex",sheet_index)
                 .with("hidden", *hidden)
                 .with("rows", (max_r + 10).max(20).min(X_MAX_ROWS))
                 .with("cols", ncols)
                 .with("widths", Json::Arr(w))
                 .with("heights", heights)
+                .with("defaultRowHeight",default_h)
                 .with("cells", Json::Obj(cells.into_iter().collect()))
                 .with("arrays", Json::Arr(arrays))
                 .with("merges", Json::Arr(merges))
                 .with("freeze", freeze)
-                .with("drawings", Json::Arr(xlsx_drawings(&zip, path, &mut media)))
+                .with("drawings", Json::Arr(drawings))
                 .with("truncated", truncated),
         );
+    }
+    // Resolve only actual saved local cells after every sheet has been loaded.
+    for i in 0..sheets.len() {
+        let mut drawings=sheets[i].get("drawings").as_arr().to_vec();
+        for d in &mut drawings{if let Some(chart)=d.get_mut("chart"){xlsx_charts::fill(chart,i,&sheets,&defs);}}
+        sheets[i].set("drawings",drawings);
     }
     let styles: Vec<Json> = book
         .styles
@@ -2583,6 +2602,7 @@ fn p_shapes(ctx: &mut PCtx, tree_el: &El, xf: Xf, out: &mut Vec<Json>) {
                 ppt_geometry::set(&mut j,sppr);
                 if sppr.is_some_and(|p|p.kid("custGeom").is_some()){j.set("geomW",w);j.set("geomH",h);}
                 if e.local()=="cxnSp"&&j.get("geom").is_null(){j.set("geom","line");}
+                if !ctx.template {if let Some(source)=ppt_objects::arrow_evidence(e){j.set("objectText",source);}}
                 let ptype=inherited_ph.as_ref().map(|p|p.0.clone()).unwrap_or_default();
                 let def = match ptype.as_str() {
                     "title" => 40.0,

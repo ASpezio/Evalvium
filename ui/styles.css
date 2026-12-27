@@ -917,6 +917,19 @@ pre.code { margin: 0; padding: 14px; border-radius: 12px; background: #0e1029; c
 /* min-width: 0 — иначе выпадающий список растягивается по самому длинному названию задания и вылезает за окно */
 .q-f-row .select, .q-f-row .input { width: auto; flex: 1 1 140px; min-width: 0; max-width: 100%; padding: 6px 10px; font-size: 13px; text-overflow: ellipsis; }
 .q-f-row #qfSet { flex-basis: 100%; }
+.q-advanced{min-width:0;border:1px solid var(--line);border-radius:var(--r-m);padding:9px 10px;background:var(--paper-2)}
+.q-advanced>summary{cursor:pointer;font-size:13px;font-weight:600;list-style-position:inside;overflow-wrap:anywhere}
+.q-advanced>summary:focus-visible{outline:2px solid var(--uv);outline-offset:3px;border-radius:4px}
+.q-advanced>summary .chip{margin-inline-start:6px;vertical-align:middle}
+.q-advanced-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:8px;margin-top:10px;min-width:0}
+.q-advanced-field{display:flex;flex-direction:column;gap:4px;min-width:0;font-size:12px;color:var(--ink-2)}
+.q-advanced-field .input{box-sizing:border-box;min-width:0;max-width:100%;width:100%;height:auto;min-height:34px;padding:6px 8px;font-size:13px;text-overflow:ellipsis}
+.q-advanced-bounds{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px;min-width:0}
+.q-advanced-bounds[hidden],.q-advanced-error[hidden],.q-advanced .chip[hidden]{display:none}
+.q-advanced-note,.q-advanced-error,.q-scope-note{margin:6px 0 0;line-height:1.45;overflow-wrap:anywhere}
+.q-advanced-error{color:var(--pen);font-weight:600}
+.q-sort-assignment{line-height:1.4;overflow-wrap:anywhere}
+
 .q-group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 10px; }
 .q-sec { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 8px 2px 6px; cursor: pointer; color: var(--ink); font: inherit; position: sticky; top: 0; z-index: 3; background: var(--paper); }
 .q-sec-t { font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2604,9 +2617,15 @@ body.no-fx .view.enter { animation:none; }
 .dv-grid-wrap { position: relative; }
 .dv-draw { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 1; }
 .dv-draw.off { display: none; }
+.dv-drawing-controls { display:inline-flex; gap:4px; flex-wrap:wrap; }
+.dv-drawing-list { display:flex; flex-wrap:wrap; gap:6px; padding:6px; max-height:120px; overflow:auto; border-top:1px solid var(--line); }
+.dv-drawing-list[hidden] { display:none; }
+.dv-drawing-list .btn { max-width:100%; overflow-wrap:anywhere; white-space:normal; }
 .dv-dobj { position: absolute; background: #fff; border: 1px solid #c8ccd0; box-shadow: 0 2px 8px rgba(0,0,0,.12); overflow: hidden; display: grid; place-items: center; }
 .dv-dobj img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .dv-dobj .dv-chart { width: 100%; height: 100%; }
+/* Keep the saved Office chart artwork legible and faithful in OS high-contrast mode. */
+.dv-d-chart { forced-color-adjust:none; }
 .dv-d-text { background: #fffef4; }
 .dv-dtext { padding: 6px 8px; font: 13px Calibri, Carlito, "Segoe UI", sans-serif; color: #111; white-space: pre-wrap; align-self: start; justify-self: start; }
 .dv-obj { display: inline-block; max-width: 100%; }

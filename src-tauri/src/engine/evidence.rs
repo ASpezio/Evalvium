@@ -8,7 +8,7 @@ use super::{
 };
 use std::collections::HashMap;
 
-pub const PROMPT_VERSION: &str = "rubric-v2";
+pub const PROMPT_VERSION: &str = "rubric-v3-context";
 pub const TYPES: [&str; 6] = [
     "фактическая",
     "логическая",
@@ -30,7 +30,7 @@ pub fn rubric_schema() -> Json {
         .with("comment", string("Почему столько баллов"))
         .with(
             "quote",
-            string("Короткая дословная цитата из работы, при отсутствии фрагмента пустая строка"),
+            string("Дословный фрагмент с контекстом, а не одно слово; если проверяется отсутствие элемента, пустая строка, место опиши в comment"),
         )
         .with(
             "confidence",
@@ -75,7 +75,7 @@ pub fn error_schema() -> Json {
         .with("description", string("Одна ошибка, без повторения цитаты"))
         .with(
             "quote",
-            string("Точный короткий фрагмент работы, пусто только для пропуска"),
+            string("Точный фрагмент работы с контекстом; для пропуска или отсутствующего элемента пустая строка, место опиши в description"),
         )
         .with(
             "deduction",
@@ -187,7 +187,12 @@ fn collect(value: &Json, literal: bool, out: &mut Vec<String>) {
 /// Не принимаем, например, 12,7% внутри −12,7% или A1 внутри A10.
 /// Координаты в UTF-16 в тексте после normalize_quote (как в окне сверки).
 fn locate(text: &str, quote: &str) -> Json {
+    // Keep multiple real locations for manual navigation, without changing
+    // whether an ambiguous citation can justify a deduction.
+    const MAX_LOCATIONS: usize = 16;
     let mut locations = Vec::new();
+    let mut truncated = false;
+    let mut previous = (0usize, 0usize);
     if !quote.is_empty() {
         for (start, _) in text.match_indices(quote) {
             let end = start + quote.len();
@@ -209,15 +214,17 @@ fn locate(text: &str, quote: &str) -> Json {
             {
                 continue;
             }
-            let at = left.encode_utf16().count();
+            if locations.len() >= MAX_LOCATIONS {
+                truncated = true;
+                break;
+            }
+            let at = previous.1 + text[previous.0..start].encode_utf16().count();
+            previous = (start, at);
             locations.push(
                 Json::obj()
                     .with("start", at)
                     .with("end", at + quote.encode_utf16().count()),
             );
-            if locations.len() == 2 {
-                break;
-            }
         }
     }
     let status = match locations.len() {
@@ -228,6 +235,9 @@ fn locate(text: &str, quote: &str) -> Json {
     };
     Json::obj()
         .with("match", status)
+        // A lower bound when locations_truncated is true.
+        .with("match_count", locations.len() + usize::from(truncated))
+        .with("locations_truncated", truncated)
         .with("locations", locations)
         .with("hallucinated", status != "exact")
 }
@@ -277,7 +287,15 @@ impl Audit {
             failed |= !found;
             results.push(location.clone().with("text", q));
         }
+        let quote_state = if results.is_empty() {
+            "none"
+        } else if failed {
+            "unverified"
+        } else {
+            "exact"
+        };
         row.set("quotes", results);
+        row.set("quote_state", quote_state);
         row.set("hallucinated", failed);
         row
     }
@@ -551,6 +569,34 @@ mod tests {
     };
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn navigation_lists_repeated_locations_without_accepting_ambiguous_evidence() {
+        let text = normalize_quote("📊 Выручка\nВыручка и Выручка");
+        let located = locate(&text, &normalize_quote("Выручка"));
+        assert_eq!(located.get("match").as_str(), Some("multiple"));
+        assert_eq!(located.get("match_count").i64_or(0), 3);
+        assert_eq!(located.get("locations").as_arr().len(), 3);
+        assert_eq!(located.get("locations").idx(0).get("start").i64_or(-1), 3);
+        assert!(rejected(&located));
+        let limited = locate(&"повтор ".repeat(40), "повтор");
+        assert_eq!(limited.get("locations").as_arr().len(), 16);
+        assert!(limited.get("locations_truncated").bool_or(false));
+        assert!(rejected(&limited));
+        assert_ne!(locate("a10", "a1").get("match").as_str(), Some("exact"));
+        assert_ne!(
+            locate("-12,7%", "12,7").get("match").as_str(),
+            Some("exact")
+        );
+        let args = parse(r#"{"grade":3,"completeness":100,"errors":[{"description":"Повторяется","quote":"Выручка","deduction":1},{"description":"Не задано условное форматирование","quote":"","deduction":1}],"tasks":[],"summary":""}"#).unwrap();
+        let checked = prepare("Выручка Выручка", &args, true);
+        assert_eq!(checked.get("grade").as_f64(), Some(4.0));
+        let rows = checked.get("error_details").as_arr();
+        assert!(rejected(&rows[0]));
+        assert_eq!(rows[1].get("quote_state").as_str(), Some("none"));
+        assert!(!rejected(&rows[1]));
+        assert_eq!(counts(&checked), (1, 1));
+    }
 
     #[test]
     fn checks_all_fields_and_ignores_model_flags() {

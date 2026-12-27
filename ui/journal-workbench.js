@@ -71,6 +71,8 @@ const JournalWorkbench=(()=>{
   function filters(g,body){
     const table=$(".journal-wrap table.jt:not(.att)",body);if(!table||!g.students.length)return;
     const el=document.createElement("section");el.className="section-actions jw-filters";
+    const marks=new Map(g.students.map(s=>[s.name,IntegrityLabels.journalStudent(s,g.topics)]));
+    const ai=g.students.filter(s=>marks.get(s.name).some(m=>m.kind==="ai")).length,copy=g.students.filter(s=>marks.get(s.name).some(m=>m.kind==="copy")).length,mixed=g.students.filter(s=>marks.get(s.name).some(m=>m.kind==="mixed")).length;
     el.innerHTML=`<label class="sr-only" for="jwQuery">${t("Поиск по журналу","Search gradebook")}</label><input id="jwQuery" type="search" class="input" placeholder="${t("Найти…","Search…")}" value="${esc(query)}">
       <select class="select input" id="jwSearchBy" aria-label="${t("Искать по","Search by")}">
         <option value="name">${t("ФИО","Full name")}</option><option value="grade">${t("Оценке","Grade")}</option><option value="comment">${t("Комментарию","Comment")}</option>
@@ -79,6 +81,9 @@ const JournalWorkbench=(()=>{
         <option value="all">${t("Все студенты","All students")}</option><option value="debt">${t("Должники","Outstanding work")}</option>
         <option value="excellent">${t("Отличники (≥ 4,5, без долгов)","High achievers (≥ 4.5, no debts)")}</option>
         <option value="missing">${t("Без оценки по выданному заданию","Missing grade for issued work")}</option>
+        <option value="integrity-ai">${t("ИИ: отметки и упоминания","AI: flags and mentions")} (${ai})</option>
+        <option value="integrity-copy">${t("Списывание: отметки и упоминания","Copying: flags and mentions")} (${copy})</option>
+        <option value="integrity-mixed">${t("Неуточнённые отметки ИИ/списывания","Unspecified AI/copying flags")} (${mixed})</option>
       </select><span id="jwVisible" class="small muted" role="status"></span>`;
     table.parentElement.before(el);
     const q=s=>$(s,el),norm=x=>String(x??"").toLocaleLowerCase(PVI18n.locale()).replace(/ё/g,"е");
@@ -93,7 +98,7 @@ const JournalWorkbench=(()=>{
         const cells=Object.values(s.cells||{});
         const textOK=!term||(kind==="name"?norm(s.name).includes(term):kind==="comment"?cells.some(c=>norm(c.comment).includes(term)):Number.isFinite(num)&&cells.some(c=>c.grade!=null&&Number(c.grade)===num));
         const flag=mode==="all"||mode==="debt"&&s.missing>0||mode==="excellent"&&s.avg!=null&&s.avg>=4.5&&!s.missing||
-           mode==="missing"&&(g.topics||[]).some(t=>t.kind!=="custom"&&(t.due||t.issued&&t.issued<=new Date().toISOString().slice(0,10))&&s.cells?.[t.code]?.grade==null);
+           mode==="missing"&&(g.topics||[]).some(t=>t.kind!=="custom"&&(t.due||t.issued&&t.issued<=new Date().toISOString().slice(0,10))&&s.cells?.[t.code]?.grade==null)||mode.startsWith("integrity-")&&marks.get(s.name).some(m=>m.kind===mode.slice(10));
         const visible=textOK&&flag;row.style.display=visible?"":"none";if(visible)shown++;
       }
       q("#jwVisible").textContent=shown+" / "+g.students.length;

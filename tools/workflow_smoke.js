@@ -130,7 +130,9 @@ async function remarkJumps(page) {
     text:"Здесь одна цитата.\nПовторная фраза. Повторная фраза.",hidden:[],
     excel_findings:["значения без формул в Лист итогов!B4:B6, D7 (соседние ячейки столбца считаются формулами)"],
     outcome:{status:"done",final_grade:4,llm:{
-      tasks:[{n:2,status:"ошибка",comment:"Неверная формула в D14"}],
+      tasks:[{n:2,status:"ошибка",comment:"Неверная формула в D14"},
+        {n:3,status:"ошибка",comment:"Проверить значение C11"},
+        {n:4,status:"ошибка",comment:"Проверить значение C12"}],
       subject_check:{excel:[{message:"В целевой ячейке нет формулы",status:"fail",sheet:"",cell:"E7"}]},
       error_details:[{text:"Проверьте 'Лист итогов'!$D$414"},
         {text:"Вымышленная ячейка D12",hallucinated:true},{text:"Нет данных для сравнения"},
@@ -140,6 +142,11 @@ async function remarkJumps(page) {
   const sheet = name=>({name,rows:450,cols:10,widths:Array(10).fill(100),heights:{},merges:[],drawings:[],cells:{}});
   const book = {kind:"xlsx",styles:[],sheets:[sheet("Вход"),sheet("Лист итогов")]};
   book.sheets[1].cells.D414={v:"123",f:true,raw:"=D12"};
+  // D14 is an empty address on both sheets, C11 has two real locations,
+  // and C12 has only one populated cell but its sheet is still unspecified.
+  book.sheets[0].cells.C11={v:"17"};
+  book.sheets[1].cells.C11={v:"29"};
+  book.sheets[1].cells.C12={v:"31"};
   const requests = [];
   await page.route(workAPI, route=>route.fulfill({json:report}));
   await page.route(docAPI, route=>{
@@ -161,8 +168,41 @@ async function remarkJumps(page) {
     await excelRemark.locator("[data-proof]").click();
     await excelRemark.locator(".wk-source").filter({hasText:"Лист итогов!D414 · формула: =D12 · значение: 123"}).waitFor();
     await cell("D414","Лист итогов");
-    await page.locator(".task-row [data-proof]").click();
-    await page.locator(".task-row .wk-source").filter({hasText:"Лист не указан"}).waitFor();
+    // The automatic jump to an explicit, verified address revalidates the
+    // initially loaded preview once, before selecting the cell.
+    assert.deepEqual(requests,[report.path,report.path]);
+    const emptyAddress=page.locator(".task-row").filter({hasText:"Неверная формула"});
+    await emptyAddress.locator("[data-proof]").click();
+    const emptyReason=emptyAddress.locator(".wk-source");
+    await emptyReason.filter({hasText:"Лист не указан"}).waitFor();
+    assert.match(await emptyReason.innerText(),/нет подтверждённого места с данными/);
+    assert.equal(await emptyReason.locator(".wk-match-option").count(),0);
+    // No false automatic jump, even though D14 is a valid grid coordinate.
+    await cell("D414","Лист итогов");
+    const two=page.locator(".task-row").filter({hasText:"Проверить значение C11"});
+    await two.locator("[data-proof]").click();
+    const twoReason=two.locator(".wk-source");
+    await twoReason.filter({hasText:"Лист не указан"}).waitFor();
+    assert.equal(await twoReason.locator(".wk-match-option").count(),2);
+    assert.match(await twoReason.innerText(),/Вход!C11 · значение: 17/);
+    assert.match(await twoReason.innerText(),/Лист итогов!C11 · значение: 29/);
+    await cell("D414","Лист итогов");
+    assert.deepEqual(requests,[report.path,report.path]);
+    await twoReason.locator(".wk-match-option").filter({hasText:"Вход!C11"}).click();
+    await cell("C11","Вход");
+    assert.deepEqual(requests,[report.path,report.path,report.path]);
+    const one=page.locator(".task-row").filter({hasText:"Проверить значение C12"});
+    await one.locator("[data-proof]").click();
+    const oneReason=one.locator(".wk-source");
+    await oneReason.filter({hasText:"Лист не указан"}).waitFor();
+    assert.equal(await oneReason.locator(".wk-match-option").count(),1);
+    assert.match(await oneReason.innerText(),/Лист итогов!C12 · значение: 31/);
+    // A single populated cell is not the same as a specified sheet.
+    await cell("C11","Вход");
+    assert.deepEqual(requests,[report.path,report.path,report.path]);
+    await oneReason.locator(".wk-match-option").click();
+    await cell("C12","Лист итогов");
+    assert.deepEqual(requests,[report.path,report.path,report.path,report.path]);
     await links.filter({hasText:"Проверьте"}).click();
     await cell("D414","Лист итогов");
     assert.equal(await page.locator("#dvFx").inputValue(),"=D12");
@@ -182,14 +222,19 @@ async function remarkJumps(page) {
     await cell("D7","Лист итогов");
     const gone = page.locator(".wk-details li").filter({hasText:"Отсутствует"});
     await gone.locator("[data-proof]").click();
-    await gone.locator(".wk-source").filter({hasText:"Подтверждение не найдено"}).waitFor();
+    const absentSheet=gone.locator(".wk-source");
+    await absentSheet.filter({hasText:"Подтверждение не найдено"}).waitFor();
+    assert.match(await absentSheet.innerText(),/Указанный лист не найден/);
+    assert.equal(await absentSheet.locator(".wk-match-option").count(),0);
+    await cell("D7","Лист итогов");
     await links.filter({hasText:"Отсутствует"}).click();
     await page.locator(".dv-target").waitFor();
     assert.match(await page.locator(".dv-target").textContent(),/не найден/);
     assert.equal(await page.locator(".error-location").count(),0);
-    // Все переходы остаются в том же просмотрщике и не скачивают
-    // книгу снова. Для разметки оценка и источник не меняются.
-    assert.deepEqual(requests,[report.path]);
+    // Ordinary address links reuse the registered book; one automatic verified
+    // proof jump and two deliberately selected candidates each re-read it
+    // once to verify current source data. No arbitrary path or extra request.
+    assert.deepEqual(requests,[report.path,report.path,report.path,report.path]);
     assert.equal(await page.locator(".dv-veil").count(),0);
     assert.ok(await page.isVisible(".wk-review"));
   } finally {

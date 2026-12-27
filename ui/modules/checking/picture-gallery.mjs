@@ -1,4 +1,4 @@
-export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, settings, toast }) {
+export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, openPhotoAnnotation, settings, toast }) {
   // Фото, сканы PDF и изображения из документов. В src попадают только данные
   // из ядра, пути остаются для явно запрошенного открытия внешней программой.
   const photoPath = path => /\.(?:png|jpe?g|gif|webp|bmp|avif)$/i.test(path);
@@ -110,6 +110,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
           <button class="btn ghost sm" id="ivActual">100%</button>
           <button class="btn ghost sm" id="ivFit" title="${uiText("По размеру окна", "Fit to window")}">${uiText("Вписать", "Fit")}</button>
           <button class="btn ghost sm" id="ivTurn" title="${uiText("Повернуть на 90°", "Rotate 90°")}" aria-label="${uiText("Повернуть на 90°", "Rotate 90°")}">↻ 90°</button>
+          <button class="btn sm" id="ivAnnotate" disabled title="${uiText("Пометки преподавателя, отдельный PNG без изменений оригинала", "Teacher markup, separate PNG without changing the original")}">✎ ${uiText("Разметить", "Annotate")}</button>
         </div>
         <div class="iv-stage" tabindex="0" aria-label="${uiText("Изображение. Колесо — масштаб, перетаскивание — перемещение", "Image. Scroll to zoom, drag to pan")}">
           <div class="iv-frame"></div>
@@ -182,6 +183,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
       get("#ivNext").disabled = index === pages.length - 1;
       get("#ivExternal").disabled = true;
       get("#ivExternal").onclick = null;
+      get("#ivAnnotate").disabled = true;
       get("#ivScale").textContent = "—";
       frame.style.cssText = "";
       frame.innerHTML = '<div class="spinner"></div>';
@@ -192,6 +194,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
         image = data.image;
         transcript = data.transcript;
         frame.replaceChildren(image);
+        get("#ivAnnotate").disabled = false;
         get("#ivExternal").disabled = false;
         get("#ivExternal").onclick = () => api("open_path", { path: data.path }).catch(e => toast(String(e), "err"));
         if (mode === "split") showText();
@@ -211,6 +214,9 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
       if (previous?.isConnected) previous.focus({preventScroll: true});
     }
     function key(e) {
+      // Annotation opens above this gallery and uses the shared modal focus manager.
+      // Never let an underlying window consume its keyboard commands.
+      if (document.querySelector('.pa-veil:not([inert])')) return;
       if (e.key === "Tab") {
         const focus = $$("button:not(:disabled),[tabindex='0']", modal).filter(b => b.getClientRects().length);
         const n = focus.indexOf(document.activeElement);
@@ -243,6 +249,10 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
     get("#ivActual").onclick = () => zoom(1);
     get("#ivFit").onclick = () => { fit = true; layout(); };
     get("#ivTurn").onclick = () => { rotation = (rotation + 90) % 360; layout(); };
+    get("#ivAnnotate").onclick = () => {
+      if (!image) return;
+      openPhotoAnnotation({image, pageNumber:index+1, rotation});
+    };
     stage.addEventListener("wheel", e => {
       e.preventDefault();
       const rect = stage.getBoundingClientRect();

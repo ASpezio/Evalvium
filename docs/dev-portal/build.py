@@ -235,6 +235,9 @@ def run(out):
         shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
     for filename in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-terminal.webp', 'style-neon.webp', 'style-archive.webp', 'style-orbit.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'):
         shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
+    # Actual current review feature captures, from disposable synthetic fixtures.
+    for filename in ('xlsx-charts-current.png', 'pptx-chart-arrows-current.png', 'review-citation-current.png', 'photo-annotation-current.png', 'queue-filters-current.png'):
+        shutil.copyfile(BASE/'assets'/'media'/filename,media_dir/filename)
     for filename in ('journal-practice.webm','journal-export.webm','journal-practice-poster.webp','journal-export-poster.webp','journal-practice-missing.webp','journal-practice-review.webp','task-creation.gif','task-creation.webm','task-creation-poster.webp','work-intake.gif','work-intake.webm','work-intake-poster.webp','model-diagnostics.gif','model-diagnostics.webm','model-diagnostics-poster.webp','two-pass-setup.gif','two-pass-setup.webm','two-pass-setup-poster.webp','task-editor-live.gif','task-editor-live.webm','task-editor-live-poster.webp','journal-entry-live.gif','journal-entry-live.webm','journal-entry-live-poster.webp'):
         shutil.copyfile(BASE/'assets'/'media'/filename,media_dir/filename)
     for filename in ('bitter-latin-wght-normal.woff2','bitter-cyrillic-wght-normal.woff2','bitter-OFL.txt',

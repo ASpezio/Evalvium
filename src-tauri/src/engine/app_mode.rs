@@ -100,6 +100,7 @@ impl Mode {
                     | "comments_classify"
                     | "edit_photo_source"
                     | "edit_photo_page"
+                    | "save_annotated_png"
                     | "add_photo_work"
                     | "import_planned"
                     | "moodle_ws_fetch"

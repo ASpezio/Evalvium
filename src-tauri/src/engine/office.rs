@@ -102,6 +102,7 @@ fn num_fmt(v: &str) -> String {
 /// Диаграмма Word/PowerPoint/Excel: тип, заголовок, подписи осей и данные рядов
 /// (значения берутся из кэша диаграммы — их видно и без исходной таблицы).
 pub fn chart_text(xml: &str) -> String {
+    if let Some(text)=super::docview::xlsx_charts::extended_text(xml){return text;}
     #[derive(Default)]
     struct Ser {
         name: String,
@@ -224,6 +225,7 @@ pub fn chart_text(xml: &str) -> String {
             }
         }
     }
+    if let Some(t)=super::docview::xlsx_charts::chart_title(xml){title=t;}
     let mut out = format!("Диаграмма: {}", if kinds.is_empty() { "тип не определён".to_string() } else { kinds.join(" + ") });
     out.push_str(&if title.is_empty() { ", без заголовка".to_string() } else { format!(", заголовок «{}»", title) });
     if !axes.is_empty() {
@@ -335,49 +337,7 @@ pub fn smartart_text(data_xml: &str) -> String {
 
 /// Надписи, фигуры и WordArt на рисунке Excel (xl/drawings/drawingN.xml): текст и картинки.
 fn drawing_texts(xml: &str) -> (Vec<String>, usize, Vec<String>, Vec<String>) {
-    let mut texts = Vec::new();
-    let mut cur = String::new();
-    let (mut in_sp, mut in_t) = (0usize, false);
-    let mut pics = 0;
-    let mut charts = Vec::new();
-    let mut dgms = Vec::new();
-    for tok in xml_iter(xml) {
-        match tok {
-            Tok::Tag(t) => match ln(t.name) {
-                "sp" => {
-                    if t.closing {
-                        in_sp = in_sp.saturating_sub(1);
-                        if in_sp == 0 {
-                            let x = cur.split_whitespace().collect::<Vec<_>>().join(" ");
-                            if !x.is_empty() {
-                                texts.push(x);
-                            }
-                            cur.clear();
-                        }
-                    } else if !t.self_closing {
-                        in_sp += 1;
-                    }
-                }
-                "t" => in_t = !t.closing && !t.self_closing,
-                "p" if t.closing && in_sp > 0 => cur.push(' '),
-                "pic" if !t.closing => pics += 1,
-                "chart" if !t.closing => {
-                    if let Some(r) = t.attr("r:id") {
-                        charts.push(r);
-                    }
-                }
-                "relIds" => {
-                    if let Some(r) = t.attr("r:dm") {
-                        dgms.push(r);
-                    }
-                }
-                _ => {}
-            },
-            Tok::Text(x) if in_t && in_sp > 0 => cur.push_str(&decode_entities(x)),
-            _ => {}
-        }
-    }
-    (texts, pics, charts, dgms)
+    super::docview::xlsx_charts::drawing_inventory(xml)
 }
 
 /// Примечания к ячейкам Excel.
@@ -908,7 +868,8 @@ pub fn from_xlsx(bytes: &[u8]) -> Extracted {
     let mut notes = Vec::new();
     let mut formulas = 0usize;
     let mut used_charts: Vec<String> = Vec::new();
-    for (name, path, hidden) in &sheets {
+    let mut chart_source_budget=32usize<<20;
+    for (sheet_index,(name, path, hidden)) in sheets.iter().enumerate() {
         let Some(xml) = zip.read_string(path) else { continue };
         out.push_str(&format!("\nЛист «{}»{}:\n", name, if *hidden { " (скрытый лист)" } else { "" }));
         let mut rows = 0usize;
@@ -1016,18 +977,24 @@ pub fn from_xlsx(bytes: &[u8]) -> Extracted {
             if part.contains("/drawings/") && part.ends_with(".xml") && !part.contains("vmlDrawing") {
                 let Some(dx) = zip.read_string(&part) else { continue };
                 let (texts, pics, ch, dg) = drawing_texts(&dx);
-                let (ddir, drels) = part_rels(&zip, &part);
+                let ddir=part.rsplit_once('/').map_or("",|(d,_)|d);
+                let (d, f)=part.rsplit_once('/').unwrap_or(("",part.as_str()));
+                let drels=ppt_rels(&zip,&format!("{d}/_rels/{f}.rels"));
+                // Other MC alternatives in this drawing are not a second displayed chart.
+                let mut selected=std::collections::HashSet::new();
                 for rid in ch {
-                    if let Some(cp) = drels.get(&rid).map(|t| resolve(&ddir, t)) {
+                    if let Some(cp) = drels.get(&rid).and_then(|t| ppt_part(ddir,t)).filter(|p|p.starts_with("xl/charts/")) {
+                        if !selected.insert(cp.clone()){continue}
                         if let Some(cx) = zip.read_string(&cp) {
-                            out.push_str(&chart_text(&cx));
+                            out.push_str(&super::docview::xlsx_charts::extended_text_in_book(&cx,&zip,&sheets,&shared,sheet_index,&mut chart_source_budget).unwrap_or_else(||chart_text(&cx)));
                             out.push('\n');
                             used_charts.push(cp);
                         }
                     }
                 }
+                for cp in drels.values().filter_map(|t|ppt_part(ddir,t)).filter(|p|p.starts_with("xl/charts/")){if !used_charts.contains(&cp){used_charts.push(cp);}}
                 for rid in dg {
-                    if let Some(dx) = drels.get(&rid).and_then(|t| zip.read_string(&resolve(&ddir, t))) {
+                    if let Some(dx) = drels.get(&rid).and_then(|t|ppt_part(ddir,t)).and_then(|p|zip.read_string(&p)) {
                         out.push_str(&smartart_text(&dx));
                         out.push('\n');
                     }
@@ -1051,7 +1018,7 @@ pub fn from_xlsx(bytes: &[u8]) -> Extracted {
     // диаграммы на отдельных листах-диаграммах
     let charts: Vec<String> = zip.names().into_iter().filter(|n| n.starts_with("xl/charts/chart") && n.ends_with(".xml") && !used_charts.iter().any(|u| u == n)).map(|n| n.to_string()).collect();
     if !charts.is_empty() {
-        out.push_str("\nДиаграммы:\n");
+        out.push_str("\nДиаграммы в пакете без подтверждённой привязки к листу:\n");
         for c in &charts {
             out.push_str(&chart_text(&zip.read_string(c).unwrap_or_default()));
             out.push('\n');

@@ -29,9 +29,9 @@ var ReviewUX = (()=>{
    const tools=document.createElement("div");tools.className="review-draft-tools review-focus-kept";
    tools.innerHTML=`<p class="small review-shortcuts">${esc(t("2–5 — выбрать оценку · Ctrl+Enter — сохранить и далее · Alt+N — пропустить · Esc — выход","2–5 — choose a grade · Ctrl+Enter — save and next · Alt+N — skip · Esc — exit"))}</p>
    <div role="status" id="reviewDraftStatus" aria-live="polite" class="small muted">${esc(t("Загружаю черновик…","Loading draft…"))}</div>
-   <div class="section-actions"><button type="button" class="btn sm lock-ok" id="reviewDiscard" hidden>${esc(t("Удалить черновик","Discard draft"))}</button><button type="button" class="btn sm lock-ok" id="reviewSkip">${esc(opts.next?t("Пропустить и далее","Skip and next"):t("Пропустить и закрыть","Skip and close"))}</button></div>`;
+   <div class="section-actions">${opts.previous?`<button type="button" class="btn sm lock-ok" id="reviewPrevious" title="${esc(t("Перейти назад, сохранив черновик без подтверждения оценки","Go back, retaining the draft without confirming the grade"))}">${esc(t("← Предыдущая","← Previous"))}</button>`:""}<button type="button" class="btn sm lock-ok" id="reviewDiscard" hidden>${esc(t("Удалить черновик","Discard draft"))}</button><button type="button" class="btn sm lock-ok" id="reviewSkip">${esc(opts.next?t("Пропустить и далее","Skip and next"):t("Пропустить и закрыть","Skip and close"))}</button></div>`;
    grade.before(tools);
-   const status=$("#reviewDraftStatus",tools),discard=$("#reviewDiscard",tools),skip=$("#reviewSkip",tools);
+   const status=$("#reviewDraftStatus",tools),discard=$("#reviewDiscard",tools),skip=$("#reviewSkip",tools),previous=$("#reviewPrevious",tools);
    const comment=$("#ovrComment",details);
    comment.setAttribute("aria-label",t("Комментарий в ведомость","Grade report comment"));
    const voice=document.createElement("button");
@@ -100,7 +100,7 @@ var ReviewUX = (()=>{
    const onGradeClick=e=>{if(e.target.closest("#ovr [data-g],#ovrViol [data-v]"))changed();};
    details.addEventListener("click",onGradeClick);
    comment.addEventListener("input",changed);$("#ovrAny",details).addEventListener("input",changed);
-   const loadButtons=[$("#ovrSave",details),$("#ovrNext",details),skip].filter(b=>b&&!b.disabled);
+   const loadButtons=[$("#ovrSave",details),$("#ovrNext",details),skip,previous].filter(b=>b&&!b.disabled);
    loadButtons.forEach(b=>b.disabled=true);
    const inProgress=tails.get(work.id)||Promise.resolve();
    const ready=inProgress.catch(()=>{}).then(async()=>{
@@ -135,11 +135,13 @@ var ReviewUX = (()=>{
        note(t("Черновик удалён. Подтверждённая оценка не изменена.","Draft discarded. The confirmed grade is unchanged."));
      }catch(e){toast(String(e),"err");}finally{busy=false;}
    };
-   skip.onclick=async()=>{
+   const navigate=async action=>{
      if(!current||busy)return;
-     busy=true;skip.disabled=true;
-     try{if(await flush()&&current)await opts.skip();}finally{busy=false;if(current)skip.disabled=false;}
+     busy=true;skip.disabled=true;if(previous)previous.disabled=true;
+     try{if(await flush()&&current)await action();}finally{busy=false;if(current){skip.disabled=false;if(previous)previous.disabled=false;}}
    };
+   skip.onclick=()=>navigate(opts.skip);
+   if(previous)previous.onclick=()=>navigate(opts.previous);
    function keys(e){
       if(!current||panelPresent()||!drawer.classList.contains("on")||e.defaultPrevented||e.isComposing||e.repeat)return;
       if(e.key==="Escape"&&focusMode){e.preventDefault();e.stopImmediatePropagation();updateMode(false);return;}
@@ -161,7 +163,7 @@ var ReviewUX = (()=>{
       receiveVoice,
       async beforeCommit(){
         busy=true;
-        for(const node of details.querySelectorAll("#ovr [data-g],#ovrAny,#ovrComment,#ovrViol [data-v],#reviewVoice,#reviewDiscard,#reviewSkip")){
+        for(const node of details.querySelectorAll("#ovr [data-g],#ovrAny,#ovrComment,#ovrViol [data-v],#reviewVoice,#reviewDiscard,#reviewSkip,#reviewPrevious")){
           if(!node.disabled){node.disabled=true;node.dataset.draftCommitDisabled="";}
         }
         await flush();

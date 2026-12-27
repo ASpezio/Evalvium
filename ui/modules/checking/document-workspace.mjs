@@ -1,5 +1,6 @@
 import { createPptReference } from "./ppt-reference-controls.mjs";
 import { createPictureGallery } from "./picture-gallery.mjs";
+import { createPhotoAnnotation } from "./photo-annotation.mjs";
 import { createOfficeRenderer } from "./office-renderer.mjs";
 import { xlCol, xlRef, xlPos, xlPreviewMerges } from "./workbook-grid.mjs";
 import { mdToHtml } from "../passive-markdown.mjs";
@@ -14,8 +15,9 @@ export function createDocumentWorkspace({
 }) {
   const renderer = createOfficeRenderer({ $, $$, trimText, esc });
   const { dvAlign, dvColor, dvDrawWord, dvOrig, dvParaEdits, dvSlide, placeDrawings } = renderer;
+  const openPhotoAnnotation = createPhotoAnnotation({mountKeyboardDialog,askConfirm,pickSave,api,showSavedResult,toast,esc});
   const { photoPath, stopThumbnails, workThumbnails, openPictures } = createPictureGallery({
-    $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, settings, toast,
+    $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, openPhotoAnnotation, settings, toast,
   });
 
   function accessViewer(root, db) {
@@ -253,10 +255,13 @@ export function createDocumentWorkspace({
       else if (M.kind === "drawio") { st.drawio?.stop(); st.drawio = DrawioPreview.mount(body,M); }
       else if (M.kind === "image") {
         const frames = M.frames || [M.src], i = st.rasterPage || 0;
-        const nav = frames.length > 1 ? `<div class="section-actions"><button class="btn sm" data-frame-prev ${i ? "" : "disabled"}>${uiText("Назад", "Back")}</button><span>${uiText("Страница", "Page")} ${i+1} ${uiText("из", "of")} ${frames.length}</span><button class="btn sm" data-frame-next ${i+1 === frames.length ? "disabled" : ""}>${uiText("Далее", "Next")}</button></div>` : "";
+        const nav = `<div class="section-actions">${frames.length > 1 ? `<button class="btn sm" data-frame-prev ${i ? "" : "disabled"}>${uiText("Назад", "Back")}</button><span>${uiText("Страница", "Page")} ${i+1} ${uiText("из", "of")} ${frames.length}</span><button class="btn sm" data-frame-next ${i+1 === frames.length ? "disabled" : ""}>${uiText("Далее", "Next")}</button>` : ""}<button class="btn sm" data-raster-annotate disabled>✎ ${uiText("Разметить PNG", "Annotate PNG")}</button></div>`;
         body.innerHTML = nav + `<img class="wk-image" alt="${uiText("Страница", "Page")} ${i+1}" style="width:${st.zoom*100}%" src="${esc(frames[i])}">`;
         $("[data-frame-prev]",body)?.addEventListener("click",()=>{st.rasterPage=i-1;draw();});
         $("[data-frame-next]",body)?.addEventListener("click",()=>{st.rasterPage=i+1;draw();});
+        const source = $("img.wk-image",body), annotate=$("[data-raster-annotate]",body);
+        source.decode().then(()=>{if(annotate.isConnected)annotate.disabled=false;}).catch(()=>{});
+        annotate.onclick=()=>openPhotoAnnotation({image:source,pageNumber:i+1});
       }
       else if (M.kind === "legacy-doc") LegacyOfficeView.draw(body,st);
       else if (M.kind === "docx") dvDrawWord(body, st, markDirty);
@@ -701,12 +706,14 @@ export function createDocumentWorkspace({
           const wrap = document.createElement("div");
           wrap.className = `dv-pdfpage-w${P.del.has(i) ? " dv-pdel" : ""}`;
           wrap.style.width = `${W}px`;
-          wrap.innerHTML = `<div class="dv-pdfbar"><span>${uiText("Страница", "Page")} ${i + 1} ${uiText("из", "of")} ${doc.numPages}</span>${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="${uiText("Повернуть на 90°", "Rotate 90°")}">${uiText("↻ повернуть", "↻ rotate")}</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page")}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
+          wrap.innerHTML = `<div class="dv-pdfbar"><span>${uiText("Страница", "Page")} ${i + 1} ${uiText("из", "of")} ${doc.numPages}</span>${!st.edit ? `<button class="btn sm ghost" data-pdf-annotate disabled>✎ ${uiText("Разметить PNG страницы", "Annotate page PNG")}</button>` : ""}${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="${uiText("Повернуть на 90°", "Rotate 90°")}">${uiText("↻ повернуть", "↻ rotate")}</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page")}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
           box.appendChild(wrap);
           const cv = $("canvas", wrap);
           cv.width = vp.width; cv.height = vp.height; cv.style.width = `${W}px`;
           await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
           if (!active()) return;
+          const annotate=$("[data-pdf-annotate]",wrap);
+          if(annotate){annotate.disabled=false;annotate.onclick=()=>openPhotoAnnotation({image:cv,pageNumber:i+1});}
         }
         if (doc.numPages > n) box.insertAdjacentHTML("beforeend", `<p class="small muted">${uiText("Показаны первые", "Showing the first")} ${n} ${uiText("страниц из", "pages of")} ${doc.numPages}.</p>`);
         bindPdf();
@@ -929,6 +936,14 @@ export function createDocumentWorkspace({
     const resize = () => { if (!criterion && m.isConnected && ["pptx","legacy-ppt"].includes(st.M?.kind)) { if (st.edit) collectSlide(); drawSlides(); } };
     window.addEventListener("resize", resize);
     if (inline) inline.jump = async target => {
+      if(target.textRange){
+        const ta=$("textarea.dv-ta",body),{start,end,expected}=target.textRange;
+        if(!ta?.readOnly||!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>ta.value.length||ta.value.slice(start,end)!==expected)return false;
+        ta.focus({preventScroll:true});ta.setSelectionRange(start,end);
+        const line=ta.value.slice(0,start).split("\n").length-1;
+        ta.scrollTop=Math.max(0,line*(parseFloat(getComputedStyle(ta).lineHeight)||20)-ta.clientHeight/3);
+        return true;
+      }
       if(target.quote){
         if(st.M?.kind==="pdf"){
           if(pdfDraw)await pdfDraw;

@@ -43,6 +43,8 @@ pub trait HttpClient: Send + Sync {
         _cancel: &AtomicBool, _on_chunk: &mut dyn FnMut(&[u8])->Result<(),String>) -> Result<u16,String> {
         Err("Потоковый транспорт недоступен".into())
     }
+    /// Verified update transport; the native host enforces the declared size and GitHub redirect allowlist.
+    fn download_update(&self,url:&str,dest:&std::path::Path,_size:u64,progress:&dyn Fn(u64,u64))->Result<u64,String>{self.download(url,dest,progress)}
     /// Скачать файл (с переходами по redirect) потоком на диск; progress(получено, всего).
     fn download(&self, _url: &str, _dest: &std::path::Path, _progress: &dyn Fn(u64, u64)) -> Result<u64, String> {
         Err("скачивание файлов здесь недоступно".into())

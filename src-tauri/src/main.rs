@@ -113,6 +113,43 @@ impl HttpClient for UreqClient {
         Ok(HttpResponse { status, body: text })
     }
 
+    /// Update assets only. Reject non-GitHub redirects, wrong declared lengths
+    /// and oversized responses before they can exhaust a profile disk.
+    fn download_update(&self,url:&str,dest:&std::path::Path,size:u64,progress:&dyn Fn(u64,u64))->Result<u64,String>{
+        use std::io::{Read,Write};
+        let agent=ureq::Agent::new_with_config(ureq::Agent::config_builder()
+            .proxy(None).http_status_as_error(false).max_redirects(0)
+            .timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(120)))
+            .timeout_global(Some(Duration::from_secs(1800))).build());
+        let mut next=url.to_string();
+        let mut response=None;
+        for _ in 0..=8 {
+            if !engine::updater::allowed_download_host(&next){return Err("Переадресация за пределы GitHub запрещена.".into());}
+            let r=agent.get(&next).header("User-Agent","proverka-zadaniy").call().map_err(|e|format!("Не удалось скачать: {e}"))?;
+            if matches!(r.status().as_u16(),301|302|303|307|308) {
+                next=r.headers().get("Location").and_then(|v|v.to_str().ok()).ok_or("Некорректная переадресация GitHub.")?.to_owned();continue;
+            }
+            if r.status().as_u16()!=200{return Err(format!("GitHub ответил ошибкой {}",r.status()));}
+            response=Some(r);break;
+        }
+        let r=response.ok_or("Слишком много переадресаций GitHub.")?;
+        if let Some(len)=r.headers().get("Content-Length") {
+            if len.to_str().ok().and_then(|s|s.parse::<u64>().ok())!=Some(size){return Err("Размер файла не совпадает с релизом.".into());}
+        }
+        let mut reader=r.into_body().into_reader();let mut file=std::fs::OpenOptions::new().write(true).create_new(true).open(dest).map_err(|e|e.to_string())?;
+        let mut got=0u64;let mut buf=[0u8;65536];let mut last=std::time::Instant::now();
+        loop {
+            let n=reader.read(&mut buf).map_err(|e|format!("Обрыв загрузки: {e}"))?;
+            if n==0{break;}
+            got=got.saturating_add(n as u64);
+            if got>size{return Err("Получено больше данных, чем указано в релизе.".into());}
+            file.write_all(&buf[..n]).map_err(|e|e.to_string())?;
+            if last.elapsed().as_millis()>250 {progress(got,size);last=std::time::Instant::now();}
+        }
+        if got!=size{return Err("Загрузка оборвалась — попробуйте ещё раз.".into());}
+        file.sync_all().map_err(|e|e.to_string())?;progress(got,size);Ok(got)
+    }
+
     fn download(&self, url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64)) -> Result<u64, String> {
         use std::io::{Read, Write};
         let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(120))).max_redirects(8).build());

@@ -241,3 +241,64 @@
 .pass-first{--capture-w:472px;--capture-ratio:472/620;--capture-zoom:3.05084746;--capture-x:1.96610169;--capture-y:0.85169492}
 .pass-second{--capture-w:1169px;--capture-ratio:1169/496;--capture-zoom:1.26603935;--capture-x:0.22925577;--capture-y:0.12489307}
 .pass-review{--capture-w:570px;--capture-ratio:570/160;--capture-zoom:2.66666667;--capture-x:1.61929825;--capture-y:1.30877193}
+
+/* A real desktop-width workspace: keep small, consistent edge gutters rather
+   than centering the whole book in a fixed-width column. Reading measure is
+   independent from the available width of diagrams, tables and screenshots. */
+@media screen and (min-width:1151px){
+ :root{--pv-page-gutter:clamp(20px,1.35vw,36px);--pv-reading-measure:min(82ch,900px)}
+ :is(.product-home,.scene-doc) .mast>.wrap.header-inner,
+ :is(.product-home,.scene-doc)>footer>.wrap,
+ .product-home #main>.wrap,.product-home #main>section>.wrap,
+ .scene-doc .wrap.book-layout,.scene-doc .ix-book .wrap{
+  width:calc(100% - 2 * var(--pv-page-gutter));max-width:none;margin-inline:auto
+ }
+ .product-home .mast>.wrap.header-inner{padding-inline:0}
+ .scene-doc .book-layout{
+  grid-template-columns:clamp(190px,13vw,260px) minmax(0,1fr) clamp(185px,15vw,288px);
+  gap:clamp(1.25rem,1.6vw,2.4rem)
+ }
+ .scene-doc .article-wrap{width:100%;max-width:none;min-width:0}
+ .scene-doc .prose>:is(p,ul,ol,dl):not(:has(img,svg,video)),
+ .scene-doc .prose .bk-opening>p,.scene-doc .ix-lead,
+ .scene-doc .ix-group header p,.scene-doc .ix-row p{max-inline-size:var(--pv-reading-measure)}
+ .scene-doc .prose>:is(p,ul,ol,dl):has(img,svg,video){max-inline-size:100%}
+ .product-home .story-stage,.product-home .pin .story-stage{
+  width:calc(100% - 2 * var(--pv-page-gutter));max-width:none;padding-inline:0;margin-inline:auto
+ }
+ .product-home .ex .ex-inner,.product-home .live-review .lr-page,.product-home .living-hero .lh-wrap{
+  width:100%;max-width:none;padding-inline:var(--pv-page-gutter)
+ }
+ .product-home .living-hero .lh-spread{
+  grid-template-columns:minmax(0,min(1042px,65%)) minmax(0,1fr)
+ }
+ .product-home .living-hero .lh-note{max-width:60ch}
+ .product-home .living-hero .lh-capture{max-width:1042px}
+ .product-home .ask-case .ask-case-figure img{width:auto;max-width:100%;margin-inline:auto}
+ #spatial-a .spatial-window{width:min(48%,1360px)}
+ .native-tour .native-viewport{aspect-ratio:auto;height:min(75vw,1040px)}
+}
+/* Above a typical Full HD monitor, move the screen index beside its original
+   photograph. Keep native pixels and the same controls/DOM tab order. */
+@media screen and (min-width:1760px){
+ .native-tour:has(>[data-filmrail]:not([hidden])){
+  display:grid;grid-template-columns:minmax(0,1fr) clamp(270px,calc(100% - 1520px),760px);
+  grid-template-areas:"head head" "controls controls" "shortcuts shortcuts" "related related" "style style" "settings settings" "view film" "read read" "limit limit";
+  align-items:start
+ }
+ .native-tour>.native-head{grid-area:head}
+ .native-tour>.native-controls{grid-area:controls}
+ .native-tour>.native-shortcuts{grid-area:shortcuts}
+ .native-tour>.native-related{grid-area:related}
+ .native-tour>[data-style-explore]{grid-area:style}
+ .native-tour>[data-settings-explore]{grid-area:settings}
+ .native-tour>.native-viewport{grid-area:view;min-width:0}
+ .native-tour>.native-filmrail{grid-area:film;align-self:stretch;min-width:0}
+ .native-tour>.native-readout{grid-area:read}
+ .native-tour>.native-limit,.native-tour>noscript{grid-area:limit}
+ .native-tour .native-filmstrip{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));overflow:visible;gap:.45rem
+ }
+ .native-tour .native-filmstrip .shot-thumb{width:100%;max-width:none}
+ .native-tour .native-viewport{height:min(75vw,1040px)}
+}

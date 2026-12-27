@@ -21,9 +21,6 @@ jobs:
   # ошибка JavaScript или пустой экран — сборка останавливается до выпуска релиза
   ui:
     runs-on: ubuntu-latest
-    env:
-      # Isolated HOME/keyring fixtures must not lose the installed Playwright browser.
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/ms-playwright
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -69,6 +66,9 @@ jobs:
 
       - name: Chromium
         run: |
+          # Resolve the absolute browser cache on the runner before tests isolate HOME.
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/ms-playwright"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           npm install --no-save playwright@1.47.2
           npx playwright install --with-deps chromium
 

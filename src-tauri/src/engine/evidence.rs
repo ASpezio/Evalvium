@@ -367,6 +367,9 @@ pub fn prepare(text: &str, args: &Json, half: bool) -> Json {
     for k in ["variant", "ai_detected", "ai_confidence"] {
         llm.set(k, args.get(k).clone());
     }
+    if let Some(n)=args.get("grade_confidence").as_f64().filter(|n|(0.0..=1.0).contains(n)){
+        llm.set("grade_confidence",n);
+    }
     let errors = audit.details(args.get("errors"), false);
     let ai = audit.details(args.get("ai_evidence"), true);
     let tasks = mcp::norm_tasks(args.get("tasks"))

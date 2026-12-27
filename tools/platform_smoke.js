@@ -10,7 +10,18 @@ const {once} = require("node:events");
 const {chromium} = require("playwright");
 
 (async () => {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "pv-platform-"));
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "evalvium-platform-"));
+  const profile = path.join(temp,"profile");
+  const syntheticKeyring = process.platform === "linux" && process.env.PV_DIAGNOSTICS_EXPECT === "synthetic-keyring" && !!process.env.PV_QA_KEYRING_COOKIE;
+  const moodleOnly = process.env.PV_PLATFORM_MOODLE_ONLY === "1";
+  // The default Unix fixture intentionally has no available Secret Service.
+  // The separate synthetic-keyring harness supplies its own isolated HOME/slot.
+  if (process.platform === "linux" && !syntheticKeyring) {
+    const home = path.join(temp,"no-keyring-home"); fs.mkdirSync(home);
+    Object.assign(process.env,{HOME:home,XDG_CONFIG_HOME:path.join(home,"config"),XDG_DATA_HOME:path.join(home,"data"),DBUS_SESSION_BUS_ADDRESS:"unix:path="+path.join(home,"missing-bus")});
+  }
+  const moodleToken="synthetic-moodle-token-8921", moodlePassword="synthetic-moodle-password-8921";
+  const moodleCalls={login:0,site:0,courses:0};
   const {server, close} = require("./audit_smoke_server")();
   const fake = http.createServer(async (req, res) => {
     let body = "";
@@ -25,13 +36,20 @@ const {chromium} = require("playwright");
     if (req.url === "/first/v1/chat/completions") return send({choices:[{message:{content:"Готов"}}]});
     if (req.url.startsWith("/second/")) return send({message:"Нет ответа модели"});
     if (req.url.startsWith("/busy/")) return send({message:"Сервис занят"}, 503);
-    if (req.url === "/learn/login/token.php") return send({token:"fixture"});
+    if (req.url === "/learn/login/token.php") {
+      const params = new URLSearchParams(body);
+      if(req.method!=="POST"||params.get("username")!=="demo"||params.get("password")!==moodlePassword||params.get("service")!=="moodle_mobile_app")return send({error:"Bad test login request"},400);
+      moodleCalls.login++;return send({token:moodleToken});
+    }
     if (req.url.startsWith("/learn/webservice/rest/server.php?")) {
       const params = new URLSearchParams(body);
-      if (params.get("wstoken") === "fixture") {
-        if (params.get("wsfunction") === "core_webservice_get_site_info")
-          return send({sitename:"Учебный Moodle", fullname:"Демо", userid:2});
-        if (params.get("wsfunction") === "core_enrol_get_users_courses") return send([{id:7, fullname:"Курс"}]);
+      if (req.method==="POST" && params.get("wstoken") === moodleToken) {
+        if (params.get("wsfunction") === "core_webservice_get_site_info") {
+          moodleCalls.site++;return send({sitename:"Учебный Moodle", fullname:"Демо", userid:2});
+        }
+        if (params.get("wsfunction") === "core_enrol_get_users_courses" && params.get("userid")==="2") {
+          moodleCalls.courses++;return send([{id:7, fullname:"Курс"}]);
+        }
       }
     }
     send({}, 404);
@@ -41,72 +59,170 @@ const {chromium} = require("playwright");
     fake.listen(0, "127.0.0.1");
     await once(fake, "listening");
     const addr = "http://127.0.0.1:" + fake.address().port;
-    const {api,base} = await server(temp);
+    const backend=await server(profile), {api,base}=backend;
     const providers = [
       {id:"lmstudio", kind:"lmstudio", name:"Первый", base_url:addr+"/first/v1", model:"alpha", num_ctx:4096},
       {id:"second", kind:"lmstudio", name:"Второй", base_url:addr+"/second/v1", model:"other-cloud", num_ctx:8192}
     ];
-    await api("set_settings", {settings:{onboarded:true, providers, active_provider:"lmstudio", updates:{mode:"manual"}, sound:false, animations:false}});
+    await api("set_settings", {settings:{onboarded:true, ui_language:"ru", providers, active_provider:"lmstudio", updates:{mode:"manual"}, sound:false, animations:false}});
     browser = await chromium.launch({executablePath:process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined});
     const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"reduce"});
     const errors = [];
     page.on("pageerror", e => errors.push(e.message));
-    page.setDefaultTimeout(12000);
-    await page.goto(base);
-    await page.click('[data-view="model"]');
-    await page.waitForFunction(() => S.detect && S.models.lmstudio?.length);
-    assert.deepEqual(await page.evaluate(() => modelChoices().filter(x => x.p.id === "second").map(x => x.m)), ["other-cloud"]);
-    assert.doesNotMatch(await page.textContent("#ctxzBox"), /Сейчас выбрана облачная/);
+    page.setDefaultTimeout(20000);
+    // All website traffic / shell-launches are mocked locally. The real engine
+    // receives Moodle/model requests through its own loopback HTTP client.
+    await page.route("**/*",route=>{const url=route.request().url();return new URL(url).origin===base||url.startsWith("data:")||url.startsWith("blob:")?route.continue():route.abort();});
+    const boot=async()=>{await page.goto(base,{waitUntil:"domcontentloaded",timeout:45000});await page.locator("#view .page-title").first().waitFor();};
+    await boot();
+    if (!moodleOnly) {
+      await page.click('[data-view="model"]');
+      await page.waitForFunction(() => S.detect && S.models.lmstudio?.length);
+      assert.deepEqual(await page.evaluate(() => modelChoices().filter(x => x.p.id === "second").map(x => x.m)), ["other-cloud"]);
+      assert.doesNotMatch(await page.textContent("#ctxzBox"), /Сейчас выбрана облачная/);
 
-    // Модель ответила, когда преподаватель уже открыл другой профиль.
-    const hold = new Promise(resolve => { release = resolve; });
-    await page.route("**/api/test_provider", async route => {
-      const response = await route.fetch();
-      await hold;
-      await route.fulfill({response});
-    }, {times:1});
-    const started = page.waitForRequest("**/api/test_provider");
-    await page.click("#testProv");
-    await started;
-    await page.click('.prov[data-id="second"]');
-    await page.waitForFunction(() => document.querySelector('#provEdit [data-f="name"]')?.value === "Второй");
-    const received = page.waitForResponse("**/api/test_provider");
-    release();
-    await (await received).finished();
-    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-    assert.equal(await page.inputValue('#provEdit [data-f="num_ctx"]'), "8192");
-    assert.equal(await page.textContent("#testRes"), "");
-    assert.match(await page.textContent("#ctxzBox"), /Сейчас выбрана облачная/);
-    await page.click("#testProv");
-    await page.locator("#testRes .bad").waitFor();
-    assert.match(await page.textContent("#testRes"), /не вернула текст/);
-    await page.click('.prov[data-id="lmstudio"]');
-    await page.waitForFunction(() => document.querySelector('#provEdit [data-f="name"]')?.value === "Первый");
-    await page.click("#loadModels");
-    await page.locator('[data-pickm="beta"]').waitFor();
-    await page.click("#testProv");
-    await page.locator("#testRes .ok").waitFor();
-    assert.equal(await page.inputValue('#provEdit [data-f="num_ctx"]'), "32768");
+      // Модель ответила, когда преподаватель уже открыл другой профиль.
+      const hold = new Promise(resolve => { release = resolve; });
+      await page.route("**/api/test_provider", async route => {
+        const response = await route.fetch();
+        await hold;
+        await route.fulfill({response});
+      }, {times:1});
+      const started = page.waitForRequest("**/api/test_provider");
+      await page.click("#testProv");
+      await started;
+      await page.click('.prov[data-id="second"]');
+      await page.waitForFunction(() => document.querySelector('#provEdit [data-f="name"]')?.value === "Второй");
+      const received = page.waitForResponse("**/api/test_provider");
+      release();
+      await (await received).finished();
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await page.inputValue('#provEdit [data-f="num_ctx"]'), "8192");
+      assert.equal(await page.textContent("#testRes"), "");
+      assert.match(await page.textContent("#ctxzBox"), /Сейчас выбрана облачная/);
+      await page.click("#testProv");
+      await page.locator("#testRes .bad").waitFor();
+      assert.match(await page.textContent("#testRes"), /не вернула текст/);
+      await page.click('.prov[data-id="lmstudio"]');
+      await page.waitForFunction(() => document.querySelector('#provEdit [data-f="name"]')?.value === "Первый");
+      await page.click("#loadModels");
+      await page.locator('[data-pickm="beta"]').waitFor();
+      await page.click("#testProv");
+      await page.locator("#testRes .ok").waitFor();
+      assert.equal(await page.inputValue('#provEdit [data-f="num_ctx"]'), "32768");
 
+    }
     await page.click("#setBtn");
-    await page.fill("#mwsUrl", addr+"/learn/my/");
-    await page.fill("#mwsUser", "demo");
-    await page.fill("#mwsPass", "demo");
-    await page.click("#mwsGo");
-    await page.locator("#mwsCheck").waitFor();
-    await page.click("#mwsCheck");
-    await page.locator(".toast").filter({hasText:"Связь есть, курсов: 1"}).waitFor();
-    await assert.rejects(api("moodle_ws_connect",{url:addr+"/busy",token:"fixture"}), /503/);
-    assert.equal((await api("state")).settings.moodle_ws.url, addr+"/learn");
+    if (process.platform !== "darwin") {
+      // macOS's actual keychain must not receive synthetic test credentials;
+      // Linux success is explicitly covered by the isolated keyring harness.
+      const before=(await api("state")).settings.moodle_ws;
+      const beforeDisk=JSON.parse(fs.readFileSync(path.join(profile,"settings.json"),"utf8"));
+      const success=syntheticKeyring||process.platform==="win32";
+      await page.fill("#mwsUrl", addr+"/learn/my/");
+      await page.fill("#mwsUser", "demo");
+      await page.fill("#mwsPass", moodlePassword);
+      const connect=page.waitForResponse(r=>r.url()===base+"/api/moodle_ws_connect");
+      await page.click("#mwsGo");const response=await connect;
+      assert.equal(response.ok(),success);
+      const reply=await response.json();
+      if(success){
+        await page.locator("#mwsCheck").waitFor();
+        await page.click("#mwsCheck");
+        await page.locator(".toast").filter({hasText:"Связь есть, курсов: 1"}).waitFor();
+        const conf=(await api("state")).settings.moodle_ws;
+        assert.equal(conf.url,addr+"/learn");assert.equal(conf.has_token,true);assert.equal(conf.user,"Демо");
+        assert.deepEqual((await api("moodle_ws_courses")).courses,[{id:7,name:"Курс",short:""}]);
+        assert.equal(moodleCalls.courses,2);
+        assert.ok(JSON.parse(fs.readFileSync(path.join(profile,"settings.json"),"utf8")).protected_service_credentials);
+      } else {
+        assert.match(reply.error,/системной связке ключей.*Secret Service/u);
+        await page.locator("#mwsOut .bad").waitFor();
+        assert.match(await page.locator("#mwsOut").innerText(),/системной связке ключей/u);
+        assert.equal(await page.locator("#mwsCheck").count(),0);
+        assert.ok(await page.locator("#mwsGo").isEnabled());
+        assert.deepEqual((await api("state")).settings.moodle_ws,before);
+        const disk=JSON.parse(fs.readFileSync(path.join(profile,"settings.json"),"utf8"));
+        assert.deepEqual(disk.moodle_ws,beforeDisk.moodle_ws);
+        assert.equal(disk.protected_service_credentials,beforeDisk.protected_service_credentials);
+        await assert.rejects(api("moodle_ws_courses"),/Moodle не подключён/);
+        assert.equal(moodleCalls.courses,0);
+      }
+      assert.equal(moodleCalls.login,1);assert.equal(moodleCalls.site,1);
+      const state=JSON.stringify(await api("state")),disk=fs.readFileSync(path.join(profile,"settings.json"),"utf8");
+      for(const secret of [moodleToken,moodlePassword])assert.ok(!state.includes(secret)&&!disk.includes(secret),"Credential leaked into public state or plaintext settings");
+      await assert.rejects(api("moodle_ws_connect",{url:addr+"/busy",token:moodleToken}),/503/);
+      assert.equal((await api("state")).settings.moodle_ws.has_token,success);
+      if(success)assert.equal((await api("state")).settings.moodle_ws.url,addr+"/learn");
+      console.log(success?"Moodle: real loopback login, secured token, courses, HTTP 503; no credentials exposed.":"Moodle: real loopback login/site confirmed, missing Secret Service rejected persistence; no token, no course access, no plaintext credential; HTTP 503 rejected.");
+      if(moodleOnly){
+        if(success){
+          // Simulate reopening the actual profile with the same synthetic OS
+          // keyring, rather than inventing a stored token or API response.
+          await page.close();await backend.stop();const reopened=await server(profile);
+          assert.equal((await reopened.api("state")).settings.moodle_ws.has_token,true);
+          assert.deepEqual((await reopened.api("moodle_ws_courses")).courses,[{id:7,name:"Курс",short:""}]);
+          assert.equal(moodleCalls.courses,3);
+          await reopened.api("moodle_ws_disconnect");
+          assert.equal((await reopened.api("state")).settings.moodle_ws.has_token,false);
+          await assert.rejects(reopened.api("moodle_ws_courses"),/Moodle не подключён/);
+          assert.equal(JSON.parse(fs.readFileSync(path.join(profile,"settings.json"),"utf8")).protected_service_credentials,undefined);
+          await reopened.stop();const disconnected=await server(profile);
+          assert.equal((await disconnected.api("state")).settings.moodle_ws.has_token,false);
+          await assert.rejects(disconnected.api("moodle_ws_courses"),/Moodle не подключён/);
+          console.log("Moodle: protected token survived real process restart and was removed on disconnect, including subsequent restart.");
+        }
+        assert.deepEqual(errors,[]);return;
+      }
+    } else {
+      console.log("macOS: Moodle persistence is tested with the isolated Linux keyring harness rather than touching a real user Keychain.");
+      assert.equal(moodleOnly,false);
+    }
+
+    const nativeCaps=(await api("state")).settings.platform_capabilities;
+    if(["linux","macos"].includes(nativeCaps.os)){
+      assert.equal(nativeCaps.automatic_updates,false);
+      // Linux/macOS manual-update UI. Do not fetch a release or launch a
+      // browser and do not send a Windows download request to the engine.
+      const pageUrl="https://github.com/ASpezio/Evalvium/releases/tag/v3.0.1";
+      let opened=[];let accidental=0;
+      const denyWindows=route=>{accidental++;return route.fulfill({status:400,json:{error:"Unexpected automatic update"}});};
+      await page.route("**/api/update_download",denyWindows);await page.route("**/api/update_apply",denyWindows);
+      await page.route("**/api/open_url",route=>{opened.push(route.request().postDataJSON().url);return route.fulfill({json:{ok:true}});});
+      const manual={available:true,manual:true,current:"3.0.0",version:"3.0.1",page:pageUrl,setup_url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/"+(nativeCaps.os==="macos"?"Evalvium-Full-macos-universal.dmg":"Evalvium-Full-linux-x86_64.deb"),last_check:1700000000};
+      await page.route("**/api/update_check",route=>route.fulfill({json:manual}));
+      await page.click("#sUpdNow");const manualDialog=page.getByRole("dialog",{name:"Доступна новая версия"});await manualDialog.waitFor();
+      assert.match(await manualDialog.innerText(),/вручную/u);assert.equal(await manualDialog.locator("#updGo").innerText(),"Страница релиза");
+      const asked=page.waitForRequest("**/api/open_url");await manualDialog.locator("#updGo").click();await asked;
+      assert.deepEqual(opened,[pageUrl]);assert.equal(accidental,0);assert.equal(await manualDialog.locator("progress").count(),0);
+      await manualDialog.locator("#updLater").click();await manualDialog.waitFor({state:"detached"});
+      await page.unroute("**/api/update_check");await page.unroute("**/api/open_url");await page.unroute("**/api/update_download",denyWindows);await page.unroute("**/api/update_apply",denyWindows);
+    }
+    // The following tests deliberately exercise the Windows renderer. Keep the
+    // actual server native: only alter browser-side capability responses and
+    // mock update IPC. platform_core_smoke.py independently rejects Win IPC on Unix.
+    const mockWindows=async route=>{
+      const response=await route.fetch(),data=await response.json();
+      if(response.ok()){
+        const settings=data.settings||data;
+        if(settings.platform_capabilities)settings.platform_capabilities={...settings.platform_capabilities,os:"windows",automatic_updates:true};
+      }
+      await route.fulfill({response,json:data});
+    };
+    await page.route("**/api/state",mockWindows);await page.route("**/api/set_settings",mockWindows);
+    await boot();await page.click("#setBtn");
+    assert.equal(await page.evaluate(()=>settings().platform_capabilities.os),"windows");
+    assert.equal(await page.evaluate(()=>settings().platform_capabilities.automatic_updates),true);
+    assert.deepEqual((await api("state")).settings.platform_capabilities,nativeCaps);
 
     // Тот же релиз и тот же путь в приложении, что на скриншоте пользователя.
     // Данные профиля одноразовые; получение EXE и применение заменены локальными ответами.
     const realNotes = fs.readFileSync(path.join(__dirname, "../CHANGELOG.md"), "utf8")
       .match(/^## 2\.6\.2\s*\n([\s\S]*?)(?=\n## )/m)?.[1]?.trim();
     assert.ok(realNotes?.includes("**SmartArt.**"));
-    const update = {available:true, current:"2.5.0", version:"2.6.2", last_check:1700000000,
+    const update = {available:true, manual:false, current:"3.0.0", version:"3.0.1", last_check:1700000000,
       notes:realNotes + "\n\n• Дополнение\n\n<b data-note>Пример</b> и [ссылка](https://example.invalid/fixture)",
-      url:"https://github.com/example/test.exe", size:29045555, digest:"sha256:fixture"};
+      url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/Evalvium.exe", size:29045555, digest:"sha256:"+"a".repeat(64), setup_url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/Evalvium-Setup.exe"};
     let payload, downloads = 0, installs = 0, applyRelease;
     await page.route("**/api/update_check", route => route.fulfill({json:update}));
     const downloading = new Promise(resolve => { release = resolve; });
@@ -122,7 +238,7 @@ const {chromium} = require("playwright");
       await route.fulfill({status:400, json:{error:"Установка отменена"}});
     });
     await page.click("#sUpdNow");
-    const dialog = page.getByRole("dialog",{name:"Вышла версия 2.6.2"});
+    const dialog = page.getByRole("dialog",{name:"Вышла версия 3.0.1"});
     await dialog.waitFor();
     assert.equal(await dialog.locator(".upd-text li b").first().innerText(),"SmartArt.");
     assert.equal(await dialog.locator(".upd-text li").count(),6);
@@ -191,7 +307,8 @@ const {chromium} = require("playwright");
     await page.setViewportSize({width:1250,height:850});
     await page.unroute("**/api/update_check");
     await api("set_settings",{settings:{updates:{mode:"weekly",skip:"2.4.0",last_check:0}}});
-    await page.reload();
+    await page.reload({waitUntil:"domcontentloaded",timeout:45000});
+    await page.locator("#view .page-title").first().waitFor();
     let checks=0, releaseCheck;
     const pendingCheck = new Promise(resolve=>{releaseCheck=resolve;});
     await page.route("**/api/update_check",async route=>{
@@ -253,7 +370,7 @@ const {chromium} = require("playwright");
       await page.click("#updLater"); await dialog.waitFor({state:"detached"});
     } finally { finishMigration();releaseCheck(); }
     assert.deepEqual(errors, []);
-    console.log("OK: отдельные серверы, поздний и пустой ответ, контекст, Moodle /my/ и HTTP 503; обновление: разметка, фокус, размеры, прогресс, повтор после отказа и отложенное окно при первичной настройке.");
+    console.log("OK: отдельные серверы, поздний и пустой ответ, контекст; нативная ручная ветка Unix и явно смоделированная Windows: разметка, фокус, размеры, прогресс, повтор после отказа и отложенное окно при первичной настройке.");
   } finally {
     release?.();
     await browser?.close();

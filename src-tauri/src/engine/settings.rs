@@ -36,6 +36,7 @@ pub fn defaults() -> Json {
                 prov("llamacpp", "llamacpp", "llama.cpp (llama-server)", "http://localhost:8080/v1"),
             ]),
         )
+        .with("ui_language", "ru")
         .with("active_provider", "lmstudio")
         .with("mode", "direct")
         .with("concurrency", 1)
@@ -71,7 +72,6 @@ pub fn defaults() -> Json {
         .with(
             "caps",
             Json::Arr(vec![
-                cap("позже срок|после срок|опоздан|просроч|не в срок", 3, "Сдано позже срока — максимум «3»"),
                 cap("не было на паре|не был на паре|отсутствовал", 3, "Не было на паре — максимум «3»"),
                 cap("не написан вариант|не указан вариант|без варианта", 3, "Не указан номер варианта — максимум «3»"),
             ]),
@@ -88,6 +88,7 @@ pub fn defaults() -> Json {
                 // Excel: значения без формул, где их требует условие; нет диаграммы нужного вида
                 .with("excel_checks", Json::obj().with("enabled", true).with("max", 4)),
         )
+        .with("document_review", Json::obj().with("profiles",Json::arr()).with("late",Json::obj().with("enabled",false).with("mode","max").with("max",3).with("grace_hours",0).with("per_day",0.5)))
         .with("completeness_rules", true)
         .with("criteria", DEFAULT_CRITERIA)
         .with("custom_markers", Json::arr())
@@ -133,7 +134,8 @@ pub fn defaults() -> Json {
         .with("tray", Json::obj().with("close_to_tray", false).with("minimize_to_tray", false))
         .with("llama", Json::obj().with("bin_dir", "").with("models_dir", "").with("selected", Json::arr()).with("ctx", 16384).with("gpu", "gpu").with("kv_q8", true).with("extra", ""))
         .with("programs", vec!["Школа (1–4 класс)".to_string(), "Школа (5–9 класс)".into(), "Школа (10–11 класс)".into(), "СПО-9".into(), "СПО-11".into(), "Специалитет".into(), "Бакалавриат".into(), "Магистратура".into()])
-        .with("theme", "paper")
+        .with("theme", "auto")
+        .with("look_style", "precision")
         .with("cache_results", true)
         // длинные работы: как сжимать, если не помещаются в контекст модели
         .with("compress", "dense")
@@ -164,12 +166,56 @@ pub fn merge(base: &Json, saved: &Json) -> Json {
                     Some((_, bv)) if matches!(bv, Json::Obj(_)) => merge(bv, v),
                     _ => v.clone(),
                 };
-                out.set(k, merged);
+                if k == "ui_language" && base.get("ui_language").as_str().is_some() {
+                    out.set(k, if merged.as_str() == Some("en") { "en" } else { "ru" });
+                } else { out.set(k, merged); }
             }
             out
         }
         (_, s) if !s.is_null() => s.clone(),
         (b, _) => b.clone(),
+    }
+}
+
+/// A profile written before Precision had implicit Notebook/Paper defaults.
+/// Keep those defaults for existing profiles and explicit legacy appearance imports.
+pub fn complete_saved_appearance(saved: &mut Json) {
+    if !matches!(saved, Json::Obj(_)) { return; }
+    if saved.get("look_style").as_str().filter(|v| !v.is_empty()).is_none() {
+        saved.set("look_style", "notebook");
+    }
+    if saved.get("theme").as_str().filter(|v| !v.is_empty()).is_none() {
+        let theme = if saved.get("look_style").as_str() == Some("precision") { "auto" } else { "paper" };
+        saved.set("theme", theme);
+    }
+}
+
+pub fn merge_profile(saved: &Json) -> Json {
+    let mut saved = saved.clone();
+    complete_saved_appearance(&mut saved);
+    merge(&defaults(), &saved)
+}
+
+#[cfg(test)]
+mod appearance_defaults_tests {
+    use super::*;
+    #[test]
+    fn new_profile_precision_existing_profiles_keep_their_appearance() {
+        let fresh=merge_profile(&Json::Null);
+        assert_eq!(fresh.get("look_style").as_str(),Some("precision"));
+        assert_eq!(fresh.get("theme").as_str(),Some("auto"));
+        for saved in [
+            Json::obj().with("onboarded",true),
+            Json::obj().with("onboarded",true).with("theme","paper"),
+        ] {
+            let legacy=merge_profile(&saved);
+            assert_eq!(legacy.get("look_style").as_str(),Some("notebook"));
+            assert_eq!(legacy.get("theme").as_str(),Some("paper"));
+        }
+        let custom=merge_profile(&Json::obj().with("look_style","archive").with("theme","mint").with("font_size",18));
+        assert_eq!(custom.get("look_style").as_str(),Some("archive"));
+        assert_eq!(custom.get("theme").as_str(),Some("mint"));
+        assert_eq!(custom.get("font_size"),&Json::from(18));
     }
 }
 
@@ -244,12 +290,13 @@ pub fn has_credentials(st: &Json) -> bool {
 
 pub fn disk_settings(st: &Json) -> Result<Json, String> {
     let mut disk = public(st);
-    // Вне Windows devserver использует секреты только до завершения процесса.
-    if cfg!(windows) {
+    disk.remove("enterprise_policy");
+    {
         if has_credentials(st) {
+            if super::enterprise::portable() { return Err("В переносной копии сохранение ключей служб отключено. Используйте ручную проверку или локальную модель без ключа.".into()); }
             let secrets = service_credentials(st).to_string();
             let bytes = super::crypto::protect_key(secrets.as_bytes())
-                .ok_or("Windows не удалось защитить ключи служб")?;
+                .ok_or("Не удалось сохранить ключи служб в системной связке ключей. Разблокируйте её; для Secret Service также нужен libsecret-tools.")?;
             disk.set(SEALED_SERVICES, super::vault::hex(&bytes));
         } else if let Some(opaque) = st.get(SEALED_SERVICES).as_str() {
             // Сохраняем копию DPAPI, если её открыли под другой учётной записью.
@@ -259,11 +306,16 @@ pub fn disk_settings(st: &Json) -> Result<Json, String> {
     Ok(disk)
 }
 
+/// Locked bootstrap exposes ordinary preferences (including language), without
+/// asking the OS to unseal API credentials. Keep foreign envelopes unchanged.
+pub fn locked_settings(st: &Json) -> Json {
+    if st.is_null() { return Json::Null; }
+    let mut redacted = public(st);
+    if let Some(blob) = st.get(SEALED_SERVICES).as_str() { redacted.set(SEALED_SERVICES, blob); }
+    redacted
+}
+
 pub fn open_disk_settings(mut st: Json) -> Json {
-    if !cfg!(windows) {
-        st.remove(SEALED_SERVICES);
-        return st;
-    }
     let Some(blob) = st.get(SEALED_SERVICES).as_str() else { return st };
     let Some(secrets) = super::crypto::unprotect_key(&super::vault::unhex(blob))
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -329,14 +381,12 @@ mod credential_tests {
         let disk = disk_settings(&services).unwrap();
         assert!(!disk.to_string().contains("fixture-"));
         assert!(!self::public(&disk).to_string().contains(SEALED_SERVICES));
-        if cfg!(windows) {
+        {
             assert!(has_credentials(&open_disk_settings(disk.clone())));
             let changed = disk.with("providers", Json::Arr(vec![provider("https://other.example.test/v1")]));
             let opened = open_disk_settings(changed);
             assert!(opened.get("providers").as_arr()[0].get("api_key").str_or("").is_empty());
             assert_eq!(opened.get("moodle_ws").get("token").as_str(), Some("fixture-moodle-secret"));
-        } else {
-            assert!(!has_credentials(&open_disk_settings(disk)));
         }
     }
 }

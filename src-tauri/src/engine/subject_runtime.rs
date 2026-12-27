@@ -107,13 +107,14 @@ fn consented(root: &std::path::Path) -> bool {
     super::crypto::unprotect_key(&blob).is_some_and(|plain| plain == CONSENT)
 }
 pub(super) fn student_enabled(core: &Core) -> bool {
-    native_student_host() && consented(&core.data_dir)
+    super::enterprise::subject_allowed() && native_student_host() && consented(&core.data_dir)
 }
 #[cfg(not(feature = "journal-only"))]
 pub(super) fn set_execution_policy(core: &Core, p: &Json) -> Result<Json, String> {
     let Json::Bool(enabled) = p.get("enabled") else {
         return Err("Для разрешения запуска требуется логическое значение.".into());
     };
+    if *enabled && !super::enterprise::subject_allowed() { return Err("Запуск кода отключён административной политикой или portable.".into()); }
     if *enabled && !native_student_host() {
         return Err(
             "Запуск студенческого Python разрешается только в настольном приложении Windows x64."
@@ -142,7 +143,7 @@ pub fn status(core: &Core) -> Json {
     Json::obj()
         .with("supported", cfg!(all(windows, target_arch = "x86_64")))
         .with("installed", ready(core))
-        .with("student_supported", native_student_host())
+        .with("student_supported", native_student_host() && super::enterprise::subject_allowed())
         .with("student_enabled", student_enabled(core))
         .with("odbc", has_odbc(core))
         .with("path", home(core).to_string_lossy().to_string())

@@ -154,26 +154,30 @@ mod dpapi {
     }
 }
 
-/// Защитить ключ учётной записью Windows. Не Windows (тестовый сервер) — как есть.
+#[cfg(not(windows))]
+mod account_store;
+/// OS account binding: DPAPI, Keychain or Secret Service. No plaintext fallback.
 pub fn protect_key(k: &[u8]) -> Option<Vec<u8>> {
+    if super::enterprise::portable() { return None; }
     #[cfg(windows)]
     {
         dpapi::protect(k)
     }
     #[cfg(not(windows))]
     {
-        Some(k.to_vec())
+        account_store::protect(k)
     }
 }
 
 pub fn unprotect_key(b: &[u8]) -> Option<Vec<u8>> {
+    if super::enterprise::portable() { return None; }
     #[cfg(windows)]
     {
         dpapi::unprotect(b)
     }
     #[cfg(not(windows))]
     {
-        Some(b.to_vec())
+        account_store::unprotect(b)
     }
 }
 

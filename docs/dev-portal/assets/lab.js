@@ -47,124 +47,22 @@
   });
 })();
 
-// Without scripting, cue links focus the native video controls; the transcript stays visible.
+// A cue is an explicit choice to inspect archive history, never an autoplay trigger.
 (() => {
-  const film = document.querySelector('#pass-film');
-  if (!film) return;
-  const player = film.querySelector('video');
-  const cues = Array.from(film.querySelectorAll('a[data-pass-time]'));
-  if (!player || !cues.length) return;
-  // Keep the poster on first paint. Only the visible recording can start
-  // automatically; once the viewer takes the controls, the page lets go.
-  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let visible = false, manual = false, automatic = false, ourPauses = 0;
-  const takeControl = () => { manual = true; automatic = false; player.loop = false; };
-  const syncAuto = () => {
-    if (manual) return;
-    if (!visible || reduced.matches || document.hidden) {
-      player.loop = false;
-      if (automatic && !player.paused) { ourPauses++; player.pause(); }
-      automatic = false;
-      return;
-    }
-    if (automatic || player.error) return;
-    automatic = true;
-    player.loop = true;
-    player.play().catch(() => { /* Browser autoplay policy: keep native controls. */ });
-  };
-  if ('IntersectionObserver' in window) {
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting && entry.intersectionRatio >= .35;
-      syncAuto();
-    }, {threshold:[0,.35]});
-    observer.observe(player);
-    document.addEventListener('visibilitychange', syncAuto);
-    reduced.addEventListener('change', syncAuto);
-    player.addEventListener('pointerdown', takeControl);
-    player.addEventListener('keydown', event => {
-      if ([' ', 'Enter', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'k', 'j', 'l'].includes(event.key)) takeControl();
-    });
-    player.addEventListener('pause', () => {
-      if (ourPauses > 0) ourPauses--;
-      else if (automatic && !document.hidden && !player.ended) takeControl();
-    });
-    player.addEventListener('seeking', () => {
-      // The browser's native loop also seeks, from the end back to zero.
-      const wrap = player.loop && player.currentTime < .15;
-      if (automatic && !wrap) takeControl();
-    });
+  const film=document.querySelector('#pass-film'),player=film?.querySelector('video');
+  if(!film||!player)return;
+  const cues=[...film.querySelectorAll('a[data-pass-time]')];
+  let pending=null;
+  function seek(){
+    if(pending===null||!player.readyState)return;
+    try{player.currentTime=Math.max(0,Math.min(pending,player.duration||pending));pending=null}catch{}
   }
-  const reflect = () => {
-    const active = cues.filter(link => Number(link.dataset.passTime) <= player.currentTime).pop();
-    cues.forEach(link => {
-      if (link === active && player.readyState > 0) link.setAttribute('aria-current', 'step');
-      else link.removeAttribute('aria-current');
-    });
-  };
-  let pending = null;
-  const seek = () => {
-    if (pending === null || player.readyState < 1) return;
-    if (!player.seekable.length) return;
-    const target = pending;
-    player.currentTime = target;
-    pending = null;
-  };
-  ['loadedmetadata','loadeddata','canplay','progress','playing'].forEach(name => player.addEventListener(name, seek));
-  cues.forEach(link => link.addEventListener('click', event => {
-    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-    if (!player.canPlayType('video/webm') || player.error) return;
-    event.preventDefault();
-    takeControl();
-    const bounds = player.getBoundingClientRect();
-    if (bounds.bottom < 100 || bounds.top > window.innerHeight - 80) player.scrollIntoView({ block: 'center', behavior: 'instant' });
-    pending = Number(link.dataset.passTime);
-    seek();
-    player.play().catch(() => { /* Keep native controls and all transcripts available. */ });
+  player.addEventListener('loadedmetadata',seek);
+  cues.forEach(a=>a.addEventListener('click',e=>{
+    if(e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return;e.preventDefault();
+    const d=player.closest('details.archive-video');if(d)d.open=true;
+    player.pause();pending=Number(a.dataset.passTime)||0;
+    if(player.readyState)seek();else player.load();
+    player.scrollIntoView({block:'nearest',behavior:'auto'});player.focus({preventScroll:true});
   }));
-  player.addEventListener('timeupdate', reflect);
-  player.addEventListener('loadedmetadata', reflect);
-})();
-
-// The labels are the four actual calls asserted by the engine's queue-order test.
-// This is an explanatory score, not a simulator, and never invokes the application.
-(() => {
-  const score = document.querySelector('.batch-score');
-  if (!score) return;
-  const cells = [...score.querySelectorAll('[data-call]')], play = score.querySelector('.batch-play');
-  const status = score.querySelector('.batch-status'), panel = score.closest('[data-pass-panel]');
-  const names = ['Основная: работа 1.', 'Основная: работа 2.', 'Дополнительная: работа 1.', 'Дополнительная: работа 2.'];
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
-  if (!panel || !play || !status || names.length !== cells.length) return;
-  const callMeter = makeStageMeter(), callMs = 1600;
-  let call = -1, timer = null;
-  const stop = () => { if (timer !== null) clearTimeout(timer); timer = null; callMeter.clear(); };
-  const button = () => { play.textContent = timer !== null ? 'Пауза' : call === 3 ? 'Повторить' : reduced.matches ? 'Следующий вызов' : call >= 0 ? 'Продолжить' : 'Показать порядок'; };
-  const advance = () => {
-    timer = null; callMeter.clear();
-    if (document.hidden || panel.hidden) { button(); return; }
-    call = (call + 1) % cells.length;
-    cells.forEach((c, i) => { c.classList.toggle('is-read', i < call); c.classList.toggle('is-call', i === call); });
-    status.textContent = (call + 1) + ' / ' + cells.length + ' · ' + names[call];
-    if (call < cells.length - 1 && !reduced.matches) {
-      timer = setTimeout(advance, callMs);callMeter.wait(cells[call], callMs);
-    }
-    button();
-  };
-  play.addEventListener('click', () => { if (timer !== null) { stop(); button(); } else advance(); });
-  const visibility = () => { if (document.hidden || panel.hidden) { stop(); button(); } };
-  document.addEventListener('visibilitychange', visibility);
-  new MutationObserver(visibility).observe(panel, {attributes:true, attributeFilter:['hidden']});
-  reduced.addEventListener('change', () => { stop(); button(); });
-  play.hidden = false; button();
-})();
-
-// Each engraving inks in once when its sheet is first seen or reselected.
-// Branched sheets illuminate their alternatives together, not as a sequence.
-(() => {
-  const sheets = document.querySelectorAll('.pm-sheet');
-  if (!sheets.length || !('IntersectionObserver' in window)) return;
-  const seen = new IntersectionObserver(entries => {
-    for (const entry of entries) entry.target.classList.toggle('sheet-in-view', entry.isIntersecting);
-  }, {threshold:0});
-  sheets.forEach(sheet => seen.observe(sheet));
 })();

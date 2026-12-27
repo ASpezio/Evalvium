@@ -1,12 +1,13 @@
 [package]
-name = "proverka-zadaniy"
-version = "2.6.4"
-description = "Проверка практических работ локальной нейросетью (MCP, защита от ИИ)"
+name = "evalvium"
+version = "3.0.0"
+description = "Evalvium — local assignment grading and gradebook"
 authors = ["Spezio"]
 edition = "2021"
+default-run = "Evalvium"
 
 [[bin]]
-name = "ProverkaZadaniy"
+name = "Evalvium"
 path = "src/main.rs"
 
 [build-dependencies]
@@ -30,6 +31,13 @@ ureq = "3"
 [target.'cfg(windows)'.dependencies]
 webview2-com = "=0.39.1"
 windows = "0.62"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.7"
+webkit2gtk = { version = "2", features = ["v2_40"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 
 [features]
 # Независимые бинарники. Без этих флагов — полное приложение с выбором режима.

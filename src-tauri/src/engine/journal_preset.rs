@@ -141,7 +141,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Json> {
             Tok::Tag(t) => match t.name.rsplit(':').next()? {
                 "property" => {
                     owner = !t.closing
-                        && t.attr("name").as_deref() == Some("Proverka.Journal.Presentation");
+                        && matches!(t.attr("name").as_deref(), Some("Evalvium.Journal.Presentation" | "Proverka.Journal.Presentation"));
                     text = false;
                 }
                 "lpwstr" => {
@@ -204,6 +204,20 @@ mod tests {
             .read_string("_rels/.rels")
             .unwrap()
             .contains("relationships/custom-properties"));
+        let property = zip.read_string("docProps/custom.xml").unwrap();
+        assert!(property.contains("Evalvium.Journal.Presentation"));
+        assert!(!property.contains("Proverka.Journal.Presentation"));
+        // Rebuild a genuine workbook in the previous edition's exact property
+        // namespace while preserving every other document entry.
+        let mut legacy = super::super::zip::ZipWriter::new();
+        for name in zip.names() {
+            if name == "docProps/custom.xml" {
+                legacy.add_str(&name, &property.replace("Evalvium.Journal.Presentation", "Proverka.Journal.Presentation"));
+            } else {
+                legacy.add(&name, &zip.read_exact(&name).unwrap());
+            }
+        }
+        assert_eq!(read(&legacy.finish()), read(&doc));
         let profile = read(&doc).unwrap();
         assert_eq!(profile.get("sem_mode").as_str(), Some("split"));
         assert!(

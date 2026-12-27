@@ -168,6 +168,7 @@ pub(super) fn destroy_locked(app: &AppHandle, shell: &Shell) {
     shell.contexts.lock().unwrap().clear();
     shell.drop_paths.lock().unwrap().clear();
     *shell.import_path.lock().unwrap() = None;
+    *shell.review_voice.lock().unwrap() = None;
     shell.mic_gate.lock().unwrap().lock().unwrap().clear();
     engine::chat::invalidate(&app.state::<Arc<Core>>());
     if let Some(chat) = app.get_webview(LABEL) {

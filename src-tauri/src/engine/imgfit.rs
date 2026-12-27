@@ -204,7 +204,7 @@ fn shrink_file(data_dir: &Path, src: &Path, dst: &Path, max: u32, png: bool) -> 
     #[cfg(not(windows))]
     {
         let _ = (data_dir, png);
-        let mut cmd = std::process::Command::new("convert");
+        let mut cmd = std::process::Command::new(super::os_paths::imagemagick()?);
         cmd.arg(src).args(["-auto-orient", "-resize", &format!("{}x{}>", max, max), "-quality", "88"]).arg(dst);
         run_with_timeout(cmd, 60)
     }

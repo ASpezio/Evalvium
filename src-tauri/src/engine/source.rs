@@ -5,15 +5,55 @@ use super::{
     text,
 };
 
+#[path = "source_outline.rs"]
+mod outline;
+
+pub fn code_outline(ext: &str, text: &str) -> Option<Json> {
+    outline::model(ext, text)
+}
+
+/// Files offered for static review rather than opening a system file association.
+/// The explicit, isolated Python grading runner uses its own separate opt-in.
+pub fn passive_review_source(ext: &str) -> bool {
+    matches!(
+        ext,
+        "py" | "pyw"
+            | "c"
+            | "cc"
+            | "cpp"
+            | "cxx"
+            | "h"
+            | "hpp"
+            | "hh"
+            | "hxx"
+            | "js"
+            | "mjs"
+            | "cjs"
+            | "ts"
+            | "ipynb"
+            | "tex"
+            | "bib"
+            | "cls"
+            | "sty"
+    )
+}
+
 pub fn supported(ext: &str) -> bool {
     matches!(
         ext,
-        "py" | "js"
+        "py" | "pyw"
+            | "js"
+            | "mjs"
+            | "cjs"
             | "ts"
             | "c"
             | "cpp"
+            | "cc"
+            | "cxx"
             | "h"
             | "hpp"
+            | "hh"
+            | "hxx"
             | "cs"
             | "java"
             | "pas"
@@ -21,6 +61,10 @@ pub fn supported(ext: &str) -> bool {
             | "css"
             | "xml"
             | "json"
+            | "tex"
+            | "bib"
+            | "sty"
+            | "cls"
             | "ipynb"
             | "html"
             | "htm"
@@ -131,6 +175,21 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
         Json::Arr(v) if v.len() <= 2048 => v,
         _ => return Err("В IPYNB нужен список не более 2048 ячеек".into()),
     };
+    // Metadata is only an author-supplied label. It cannot select or launch a kernel.
+    let metadata = j.get("metadata");
+    let language = [
+        metadata.get("language_info").get("name"),
+        metadata.get("kernelspec").get("language"),
+    ]
+    .iter()
+    .filter_map(|v| v.as_str())
+    .find(|s| {
+        !s.is_empty()
+            && s.len() <= 40
+            && s.bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b" .+#_-".contains(&c))
+    })
+    .unwrap_or("");
     let mut list = Vec::new();
     let mut total = 0usize;
     let mut omitted = 0usize;
@@ -141,6 +200,7 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
         }
         let src = multiline(c.get("source"))?;
         let mut results = Vec::new();
+        let mut output_kinds = Vec::new();
         total += src.len();
         if kind == "code" {
             let outputs = match c.get("outputs") {
@@ -149,9 +209,19 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
                 _ => return Err("В ячейке должно быть не более 1024 результатов".into()),
             };
             for o in outputs {
-                let t = match o.get("output_type").as_str() {
-                    Some("stream") => Some(multiline(o.get("text"))?),
-                    Some("display_data" | "execute_result") => {
+                let output_type = o.get("output_type").as_str().unwrap_or("");
+                let category = if output_type == "stream" {
+                    match o.get("name").as_str() {
+                        Some("stdout") => "stdout",
+                        Some("stderr") => "stderr",
+                        _ => "stream",
+                    }
+                } else {
+                    output_type
+                };
+                let t = match output_type {
+                    "stream" => Some(multiline(o.get("text"))?),
+                    "display_data" | "execute_result" => {
                         let data = o.get("data");
                         if data.as_obj().iter().any(|(k, _)| k != "text/plain") {
                             omitted += 1;
@@ -162,11 +232,21 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
                             Some(multiline(data.get("text/plain"))?)
                         }
                     }
-                    Some("error") => Some(format!(
-                        "{}: {}",
-                        o.get("ename").as_str().unwrap_or("Ошибка"),
-                        o.get("evalue").as_str().unwrap_or("")
-                    )),
+                    "error" => {
+                        let mut error = format!(
+                            "{}: {}",
+                            o.get("ename").str_or("Error"),
+                            o.get("evalue").str_or("")
+                        );
+                        for line in o.get("traceback").as_arr().iter().filter_map(Json::as_str) {
+                            if error.len() + line.len() + 1 > 4 * 1024 * 1024 {
+                                return Err("Текст ячеек и вывода IPYNB превышает 4 МиБ".into());
+                            }
+                            error.push('\n');
+                            error.push_str(line);
+                        }
+                        Some(error)
+                    }
                     _ => {
                         omitted += 1;
                         None
@@ -177,6 +257,7 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
                     total += t.len();
                     if !t.is_empty() {
                         results.push(t);
+                        output_kinds.push(category.to_string());
                     }
                 }
             }
@@ -184,15 +265,25 @@ fn notebook(b: &[u8]) -> Result<Json, String> {
         if total > 4 * 1024 * 1024 {
             return Err("Текст ячеек и вывода IPYNB превышает 4 МиБ".into());
         }
-        list.push(
-            Json::obj()
-                .with("type", kind)
-                .with("source", src)
-                .with("outputs", results),
-        );
+        let mut view = Json::obj()
+            .with("type", kind)
+            .with("source", src)
+            .with("outputs", results)
+            .with("output_kinds", output_kinds);
+        if kind == "code" {
+            if let Some(n) = c
+                .get("execution_count")
+                .as_f64()
+                .filter(|n| n.fract() == 0.0 && (0.0..=2_147_483_647.0).contains(n))
+            {
+                view.set("execution_count", n);
+            }
+        }
+        list.push(view);
     }
     Ok(Json::obj()
         .with("kind", "notebook")
+        .with("language", language)
         .with("cells", list)
         .with("omitted", omitted))
 }
@@ -215,8 +306,17 @@ pub fn extract(ext: &str, b: &[u8]) -> Result<Extracted, String> {
             c.get("type").str_or(""),
             literal(c.get("source").as_str().unwrap_or(""))
         ));
-        for o in c.get("outputs").as_arr() {
-            marked.push_str("Сохранённый текстовый вывод (не подтверждает запуск):\n");
+        for (n, o) in c.get("outputs").as_arr().iter().enumerate() {
+            let category = c
+                .get("output_kinds")
+                .as_arr()
+                .get(n)
+                .and_then(|v| v.as_str())
+                .unwrap_or("output");
+            marked.push_str(&format!(
+                "Сохранённый текстовый вывод [{}] (не подтверждает запуск):\n",
+                category
+            ));
             marked.push_str(&literal(o.as_str().unwrap_or("")));
             marked.push('\n');
         }
@@ -232,6 +332,37 @@ pub fn extract(ext: &str, b: &[u8]) -> Result<Extracted, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn notebook_keeps_output_provenance_without_rich_data() {
+        let bytes = include_bytes!("../../../tools/fixtures/source-coursework/report.ipynb");
+        let view = model(bytes).unwrap();
+        let code = &view.get("cells").as_arr()[1];
+        assert_eq!(
+            code.get("output_kinds").str_list(),
+            [
+                "stdout",
+                "stderr",
+                "execute_result",
+                "display_data",
+                "error"
+            ]
+        );
+        assert_eq!(code.get("execution_count").as_f64(), Some(7.0));
+        assert_eq!(view.get("language").as_str(), Some("python"));
+        let s = extract("ipynb", bytes).unwrap().marked;
+        for tag in [
+            "[stdout]",
+            "[stderr]",
+            "[execute_result]",
+            "[display_data]",
+            "[error]",
+            "ValueError: NB_ERROR",
+            "NB_TRACE",
+        ] {
+            assert!(s.contains(tag), "{tag}");
+        }
+        assert!(!s.contains("PRIVATE_") && !s.contains('\u{1b}'));
+    }
     #[test]
     fn notebook_structure_and_media() {
         let b=br#"{"nbformat":4,"cells":[{"cell_type":"markdown","source":"Intro"},{"cell_type":"code","source":["if ok:\n", "    print(ok)"],"outputs":[{"output_type":"display_data","data":{"text/plain":["actual"],"text/html":"IGNORED"}}]}]}"#;

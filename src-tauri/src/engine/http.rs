@@ -43,8 +43,6 @@ pub trait HttpClient: Send + Sync {
         _cancel: &AtomicBool, _on_chunk: &mut dyn FnMut(&[u8])->Result<(),String>) -> Result<u16,String> {
         Err("Потоковый транспорт недоступен".into())
     }
-    /// Verified update transport; the native host enforces the declared size and GitHub redirect allowlist.
-    fn download_update(&self,url:&str,dest:&std::path::Path,_size:u64,progress:&dyn Fn(u64,u64))->Result<u64,String>{self.download(url,dest,progress)}
     /// Скачать файл (с переходами по redirect) потоком на диск; progress(получено, всего).
     fn download(&self, _url: &str, _dest: &std::path::Path, _progress: &dyn Fn(u64, u64)) -> Result<u64, String> {
         Err("скачивание файлов здесь недоступно".into())
@@ -111,6 +109,14 @@ impl HttpClient for StdHttp {
     }
 
     fn request_cancellable(&self, method: &str, url: &str, headers: &[(String, String)], body: Option<&str>, timeout_s: u64, cancel: &AtomicBool) -> Result<HttpResponse, String> {
+        Self::bounded_request(method,url,headers,body,timeout_s,cancel,usize::MAX)
+    }
+}
+
+impl StdHttp {
+    /// Direct transport: no proxies, DNS overrides or redirects for a
+    /// numeric loopback URL. Bound wire bytes before decoding any body.
+    pub(super) fn bounded_request(method:&str,url:&str,headers:&[(String,String)],body:Option<&str>,timeout_s:u64,cancel:&AtomicBool,max:usize)->Result<HttpResponse,String> {
         if cancel.load(Ordering::Acquire) {
             return Err(CANCELLED.into());
         }
@@ -153,6 +159,7 @@ impl HttpClient for StdHttp {
         loop {
             let n = request_io(cancel, deadline, || s.read(&mut buf))?;
             if n == 0 { break; }
+            if n > max.saturating_sub(raw.len()) {return Err("Размер ответа превышает лимит / Response exceeds the size limit".into());}
             raw.extend_from_slice(&buf[..n]);
         }
         let sep = raw.windows(4).position(|w| w == b"\r\n\r\n").ok_or("некорректный HTTP-ответ")?;

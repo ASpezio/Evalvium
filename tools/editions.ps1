@@ -2,15 +2,15 @@
 # (фиксируется Cargo) с начальным режимом полного приложения (NSIS).
 $editions = [ordered]@{
     full = @{
-        Exe = 'ProverkaZadaniy.exe'; Setup = 'Proverka-Setup.exe'
+        Exe = 'Evalvium.exe'; Setup = 'Evalvium-Setup.exe'
         Manual = 'ИНСТРУКЦИЯ.md'; Icon = 'src-tauri/icons/icon.ico'
     }
     journal = @{
-        Exe = 'Proverka-Journal.exe'; Setup = 'Proverka-Journal-Setup.exe'
+        Exe = 'Evalvium-Journal.exe'; Setup = 'Evalvium-Journal-Setup.exe'
         Manual = 'docs/editions/journal.md'; Icon = 'src-tauri/icons/journal/icon.ico'
     }
     checking = @{
-        Exe = 'Proverka-Checking.exe'; Setup = 'Proverka-Checking-Setup.exe'
+        Exe = 'Evalvium-Checking.exe'; Setup = 'Evalvium-Checking-Setup.exe'
         Manual = 'docs/editions/checking.md'; Icon = 'src-tauri/icons/checking/icon.ico'
     }
 }
@@ -35,7 +35,7 @@ function Build-Editions {
             Write-Host "Cargo: $id"
             & cargo @flags
             if ($LASTEXITCODE -ne 0) { throw "Сборка $id завершилась с кодом $LASTEXITCODE" }
-            Copy-Item -LiteralPath 'target/release/ProverkaZadaniy.exe' -Destination (Join-Path $dist $editions[$id].Exe) -Force
+            Copy-Item -LiteralPath 'target/release/Evalvium.exe' -Destination (Join-Path $dist $editions[$id].Exe) -Force
         }
     } finally { Pop-Location }
 }
@@ -44,6 +44,7 @@ function Test-NativeEdition([string]$Id, [string]$Path) {
     $bytes = [IO.File]::ReadAllBytes($Path)
     if ($bytes.Length -lt 500000 -or $bytes[0] -ne 77 -or $bytes[1] -ne 90) { throw "Не найден Windows EXE: $Path" }
     $code = [Text.Encoding]::UTF8.GetString($bytes)
+    if (-not $code.Contains("EVALVIUM_BUILD=$editionVersion;")) { throw "Неверная или отсутствующая версия Evalvium в $Path" }
     foreach ($edition in $editions.Keys) {
         if ($code.Contains("PROVERKA_EDITION=$edition;") -ne ($Id -eq $edition)) {
             throw "Неверная или отсутствующая встроенная метка сборки в $Path (ожидается $Id)"

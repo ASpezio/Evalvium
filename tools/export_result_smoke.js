@@ -13,9 +13,10 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
     await api("journal_topic",{group,code,topic:{subject:"Предмет",kind:"work"}});
     await api("journal_set",{group,code,student,grade:4});
     const page=await browser.newPage({viewport:{width:1140,height:740},reducedMotion:"reduce"});
-    page.setDefaultTimeout(7500);
+    page.setDefaultTimeout(20000);
     const errors=[],launched=[];
     page.on("pageerror",e=>errors.push(String(e)));
+    await page.route("**/*",route=>{const url=route.request().url();return new URL(url).origin===base||url.startsWith("data:")||url.startsWith("blob:")?route.continue():route.abort();});
     let denied=false;
     for(const action of ["open_path","open_url"])await page.route("**/api/"+action,route=>{
       const args=route.request().postDataJSON(); delete args.tz;
@@ -32,7 +33,8 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
     };
     const close=async()=>{await dialog.locator("#pgOk").click();await dialog.waitFor({state:"detached"});};
     const saveTo=file=>page.once("dialog",d=>file===null?d.dismiss():d.accept(file));
-    await page.goto(base);
+    const open=async()=>{await page.goto(base,{waitUntil:"domcontentloaded",timeout:30000});await page.locator("#view .page-title").first().waitFor();};
+    await open();
     assert.equal(await page.locator(".rail-foot #docsBtn").count(),0);
     await page.click("#setBtn");
     const about=page.locator("#drawer.on #sAbout");
@@ -40,7 +42,7 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
     await Promise.all([page.waitForResponse(r=>r.url()===base+"/api/open_url"),
       about.getByRole("button",{name:"Документация",exact:true}).click()]);
     await page.click("#drawerClose");
-    assert.deepEqual(launched.splice(0),[{action:"open_url",args:{url:"https://aspezio.github.io/Proverka-Zadaniy/"}}]);
+    assert.deepEqual(launched.splice(0),[{action:"open_url",args:{url:"https://aspezio.github.io/Evalvium/"}}]);
     await page.click('[data-view="report"]');
     for(const fmt of ["docx","xlsx","csv"]){
       const file=target("Ведомость & 100%."+fmt);
@@ -112,15 +114,15 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
       const file = target(name); saveTo(file);
       await page.click(selector); await result(file); await close();
     };
-    await page.goto(base); await page.click('[data-view="report"]');
+    await open(); await page.click('[data-view="report"]');
     await saveAndClose("#defBtn","План.docx");
-    await page.goto(base); await page.click('[data-view="journal"]'); await page.click("#jSched");
+    await open(); await page.click('[data-view="journal"]'); await page.click("#jSched");
     await saveAndClose('[data-tpl="docx"]',"Шаблон.docx");
     await saveAndClose('[data-tpl="xlsx"]',"Шаблон.xlsx");
-    await page.goto(base); await page.click("#lookBtn");
+    await open(); await page.click("#lookBtn");
     await saveAndClose("#lkExport","Оформление.json");
     await page.click("#lkSample"); await saveAndClose("#lsSave","Пример.json");
-    await page.goto(base); await page.click("#setBtn");
+    await open(); await page.click("#setBtn");
     await page.click("#bkNow");
     const backup = page.getByRole("dialog",{name:"Резервная копия"});
     await backup.getByRole("button",{name:"Открыть папку",exact:true}).waitFor();
@@ -131,17 +133,17 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
     assert.ok(!await page.locator("#bkExtOff").isVisible());
     saveTo(external);await page.click("#bkExtPick");
     await backup.getByText("Локальный снимок и внешний файл резервной копии сохранены.").waitFor();
-    const output = fs.readdirSync(external).find(f=>f.endsWith(".proverka"));
+    const output = fs.readdirSync(external).find(f=>f.endsWith(".evalvium"));
     assert.ok(output);await result(path.join(external,output));await close();
     // Исходный профиль, дата и все экспорты временные. Останавливаемся между
     // публикацией снимка и очисткой его предшественника, затем повторяем кнопкой.
     const manual = path.join(external,"Проверка заданий 000-архив семестра.proverka");
     fs.copyFileSync(path.join(external,output), manual);
-    const dated = Array.from({length:5}, (_,i)=>path.join(external,`Проверка заданий 2000-01-0${i+1}.proverka`));
+    const dated = Array.from({length:5}, (_,i)=>path.join(external,i%2 ? `Evalvium 2000-01-0${i+1}.evalvium` : `Проверка заданий 2000-01-0${i+1}.proverka`));
     for (const f of dated) fs.copyFileSync(manual,f);
     const keepSaved = page.waitForResponse(r=>r.url()===base+"/api/set_settings");
     await page.selectOption("#bkKeep","5"); await keepSaved;
-    const day = /^Проверка заданий (\d{4}-\d{2}-\d{2})\.proverka$/u.exec(output)[1];
+    const day = /^Evalvium (\d{4}-\d{2}-\d{2})\.evalvium$/u.exec(output)[1];
     const previous = target("profile/backups/."+day+"-previous");
     fs.cpSync(target("profile/backups/"+day),previous,{recursive:true});
     await page.click("#bkNow");

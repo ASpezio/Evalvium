@@ -236,6 +236,7 @@ dependencies = [
  "aes-gcm",
  "argon2",
  "chacha20poly1305",
+ "libc",
  "pbkdf2",
  "rusqlite",
  "sha2",

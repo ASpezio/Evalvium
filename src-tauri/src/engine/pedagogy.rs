@@ -78,10 +78,23 @@ pub fn snapshot(llm: &Json, title: &str, code: &str) -> Json {
             }
         }
     }
-    if gaps.is_empty() && scores.is_empty() {
+    // Rubric::apply attaches this flag and canonical criterion names/maxima. Keep
+    // observed points only. A missing/rejected observation is not a zero.
+    let criteria: Vec<Json> = if llm.get("rubric_incomplete").as_bool().is_some() {
+        llm.get("rubric").as_arr().iter().filter_map(|row| {
+            let name = row.get("name").as_str()?.trim();
+            let max = row.get("max").as_f64()?;
+            if name.is_empty() || !max.is_finite() || max <= 0.0 { return None; }
+            let points = row.get("points").as_f64()
+                .filter(|n| !evidence::rejected(row) && n.is_finite() && (0.0..=max).contains(n));
+            Some(Json::obj().with("criterion",text::clip(name,300)).with("max",max).with("points",points))
+        }).collect()
+    } else { Vec::new() };
+    let analysis_present = llm.get("response_checked").bool_or(false) && llm.get("grade").as_f64().is_some_and(|n|n.is_finite());
+    if !analysis_present && gaps.is_empty() && scores.is_empty() && criteria.is_empty() {
         return Json::Null;
     }
-    Json::obj().with("scores", scores).with(
+    Json::obj().with("analysis_present",analysis_present).with("criteria",criteria).with("scores", scores).with(
         "gaps",
         gaps.into_iter()
             .map(|(topic, kind)| Json::obj().with("topic", topic).with("kind", kind))
@@ -381,6 +394,20 @@ mod tests {
         for bad in ["ПК-9", "ОПК-2", "Прямая", "три плюс два"] {
             assert!(!d.to_string().contains(bad));
         }
+    }
+
+    #[test]
+    fn criterion_snapshot_keeps_untagged_zero_without_imputing_missing_points() {
+        let rub=Rubric::from_json(&parse(r#"{"items":[{"name":"Reasoning","max":4},{"name":"Units","max":2}]}"#).unwrap());
+        let mut reply=parse(r#"{"grade":4,"rubric":[{"name":"Reasoning","points":0,"comment":"not for the workbook"}]}"#).unwrap();
+        rub.apply(&mut reply,true);
+        let snap=snapshot(&reply,"","");
+        let rows=snap.get("criteria").as_arr();
+        assert_eq!(rows.len(),2);
+        assert_eq!(rows[0].get("points").as_f64(),Some(0.));
+        assert_eq!(rows[1].get("max").as_f64(),Some(2.));
+        assert!(rows[1].get("points").is_null());
+        assert!(!snap.to_string().contains("not for the workbook"));
     }
 
     #[test]

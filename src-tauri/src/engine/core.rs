@@ -23,7 +23,7 @@ pub type Emitter = Arc<dyn Fn(&str, String) + Send + Sync>;
 
 pub const SUPPORTED: &[&str] = &[
     "drawio", "svg", "odg", "vsdx", "xmind", "mdb", "accdb", "sql", "py", "docx", "docm", "doc", "odt", "rtf", "txt", "md", "pdf", "html", "htm", // документы
-    "js", "ts", "c", "cpp", "h", "hpp", "cs", "java", "pas", "json", "xml", "css", "ipynb", // исходники, данные и Jupyter
+    "pyw", "js", "mjs", "cjs", "ts", "c", "cpp", "cc", "cxx", "h", "hpp", "hh", "hxx", "tex", "bib", "sty", "cls", "cs", "java", "pas", "json", "xml", "css", "ipynb", // исходники, данные и Jupyter
     "ods", "odp", "csv", "tsv", "xlsx", "xlsm", "xls", "pptx", "ppsx", "pptm", "ppt", // таблицы и презентации
     "jpg", "jpeg", "png", "webp", "bmp", "gif", "heic", "heif", "tif", "tiff", "avif", // фото и скриншоты
 ];
@@ -388,14 +388,9 @@ impl Work {
 
 #[derive(Clone, Debug, Default)]
 pub struct PlagInfo {
-    /// с кем совпадает: (работа, доля)
+    /// Observed comparisons, not a conclusion or an automatic penalty.
     pub list: Vec<(String, f64)>,
-    /// ставить «2» за списывание
-    pub penalize: bool,
-    /// Комплект или извлечённый текст совпал целиком. Требуется решение, не штраф.
-    pub verify: bool,
-    /// пояснение для ведомости (сколько одинаковых и кто зачтён)
-    pub note: String,
+
 }
 
 #[derive(Clone, Default)]
@@ -424,6 +419,7 @@ pub struct Workspace {
 }
 
 pub struct Core {
+    pub(super) friendly_errors: Mutex<super::friendly_errors::History>,
     pub data_dir: PathBuf,
     pub http: Arc<dyn HttpClient>,
     pub emit: Emitter,
@@ -432,8 +428,6 @@ pub struct Core {
     pub running: AtomicBool,
     pub run_transition: Mutex<()>,
     pub validation: Mutex<Json>,
-    pub(super) update_exiting: AtomicBool,
-    pub(super) update_prepared: Mutex<Option<super::updater::Prepared>>,
     pub cancel: AtomicBool,
     pub llama_cancel: AtomicBool,
     /// «Пауза»: новые работы из очереди не берутся, начатые доделываются
@@ -711,43 +705,56 @@ pub fn ext_of(p: &str) -> String {
     Path::new(p).extension().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default()
 }
 
-/// Каталог данных: %APPDATA%\proverka, иначе ~/.config/proverka.
-/// Данные из старой папки `ru.pspu.proverka` при первом запуске переносятся сюда.
+/// New installations use the native Evalvium profile directory. A recognized
+/// existing profile (including a SQLite marker, a vault, or a redirect) is
+/// opened *in place*. No startup rename, recursive copy, or deletion occurs.
 pub fn default_data_dir() -> PathBuf {
-    if let Some(p) = portable_dir() {
-        return p;
-    }
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::var("XDG_CONFIG_HOME").map(PathBuf::from))
-        .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|_| std::env::temp_dir());
-    let dir = base.join("proverka");
-    let old = base.join("ru.pspu.proverka");
-    // У старой установки с действующей SQLite или незавершённым переходом
-    // не меняем расположение базы за спиной уже работающего экземпляра.
-    if keep_old_profile(&old, &dir) { return old; }
-    migrate_data_dir(&old, &dir);
-    // папку данных можно перенести (Настройки → «О программе» → «Сменить папку»):
-    // в стандартной папке остаётся только указатель `moved_to.txt` (выбор в приложении главнее установщика)
-    if let Some(p) = moved_dir(&dir) {
-        return p;
-    }
-    if moved_target(&dir).map(|p| p == dir).unwrap_or(false) {
-        return dir;
-    }
-    // папка, выбранная при установке (`data_location.txt` рядом с программой)
-    if let Some(p) = installer_data_dir() {
-        return p;
-    }
-    dir
+    if let Some(p) = super::enterprise::profile() { return p; }
+    if let Some(p) = portable_dir() { return p; }
+    let dir = standard_data_dir();
+    // The user's explicit relocation in Settings takes precedence over the
+    // installer. Retain the pointer, even when the drive is disconnected.
+    if moved_target(&dir).is_some() { return moved_dir(&dir).unwrap_or(dir); }
+    installer_data_dir().unwrap_or(dir)
 }
 
-/// Путь из `moved_to.txt` (без проверки и создания папки).
+/// Valid absolute path from a persisted redirect; do not create it here.
 fn moved_target(std_dir: &Path) -> Option<PathBuf> {
-    let t = std::fs::read_to_string(std_dir.join("moved_to.txt")).ok()?;
-    let t = t.trim();
-    if t.is_empty() { None } else { Some(PathBuf::from(t)) }
+    read_pointer(&std_dir.join("moved_to.txt")).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+pub(super) fn same_profile_path(a: &Path, b: &Path) -> bool {
+    if a == b { return true; }
+    if let (Ok(a), Ok(b)) = (a.canonicalize(), b.canonicalize()) { if a == b { return true; } }
+    #[cfg(windows)]
+    { return a.to_string_lossy().replace('/', "\\").eq_ignore_ascii_case(&b.to_string_lossy().replace('/', "\\")); }
+    #[cfg(not(windows))]
+    false
+}
+
+/// Read-only exclusions; do not create/migrate any installed profile during
+/// portable launch. Include every old and new standard root and each redirect.
+#[allow(dead_code, reason = "Only the native desktop host initializes deployment and browser isolation; the devserver must not read machine policy or start portable mode.")]
+pub fn portable_exclusions() -> Vec<PathBuf> {
+    profile_exclusion_paths(standard_profile_candidates(), installer_data_pointer())
+}
+
+#[allow(dead_code, reason = "Native deployment and isolated test fixtures") ]
+fn profile_exclusion_paths(mut paths: Vec<PathBuf>, installer: Option<PathBuf>) -> Vec<PathBuf> {
+    for dir in paths.clone() {
+        if let Some(p) = moved_target(&dir) {
+            if !paths.iter().any(|d| same_profile_path(d, &p)) { paths.push(p); }
+        }
+    }
+    if let Some(p) = installer {
+        if !paths.iter().any(|d| same_profile_path(d, &p)) { paths.push(p); }
+    }
+    paths
+}
+
+#[allow(dead_code, reason = "Only the native desktop host initializes deployment and browser isolation; the devserver must not read machine policy or start portable mode.")]
+pub fn legacy_portable_requested() -> bool {
+    portable_parent().is_some_and(|p| portable_profile_requested(&p))
 }
 
 /// Текст файла-указателя: UTF-8 (с BOM или без) или UTF-16LE с BOM (так пишет установщик).
@@ -763,14 +770,27 @@ fn read_pointer(path: &Path) -> Option<String> {
     if t.is_empty() { None } else { Some(t) }
 }
 
-/// Папка данных, выбранная в установщике: `data_location.txt` рядом с exe. Нет файла или папка недоступна — None.
+/// Raw installer preference; it may have been written by an older installer.
+fn installer_data_pointer() -> Option<PathBuf> {
+    let exe = launch_executable()?;
+    read_pointer(&exe.parent()?.join("data_location.txt")).map(PathBuf::from).filter(|p| p.is_absolute())
+}
+
+fn selected_installer_dir(p: &Path, standard: &Path, candidates: &[PathBuf]) -> bool {
+    // An installer may write a new default directory without initializing it.
+    // That is not an explicit migration of an existing profile. Genuine custom
+    // targets (even empty ones) remain the user's chosen installation location.
+    !(profile_present(standard) && !same_profile_path(p, standard) && !profile_present(p)
+        && candidates.iter().any(|d| same_profile_path(d, p)))
+}
+
+/// Existing user-selected installer location, never a new empty default that
+/// would hide a recognized legacy profile.
 pub fn installer_data_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let t = read_pointer(&exe.parent()?.join("data_location.txt"))?;
-    let p = PathBuf::from(t);
-    if !p.is_absolute() || std::fs::create_dir_all(&p).is_err() || !p.is_dir() {
-        return None;
-    }
+    let p = installer_data_pointer()?;
+    let candidates = standard_profile_candidates();
+    if !selected_installer_dir(&p, &choose_standard_profile(&candidates), &candidates) { return None; }
+    if super::vault::create_profile_directory(&p).is_err() || !p.is_dir() { return None; }
     Some(p)
 }
 
@@ -780,7 +800,7 @@ pub(super) const CHAT_SEND_CONSENT_FILE: &str = "chat-send-consent-v1.bin";
 #[allow(dead_code, reason = "Вход установщика Windows из Tauri отсутствует у devserver")]
 pub const DATA_ENTRIES: &[&str] = &[
     super::diagnostics::CONSENT, super::diagnostics::PANIC, super::diagnostics::PARSE,
-    super::app_mode::PROFILE, "profile-mode.txt.tmp", "settings.json", "session.json", "session.json.tmp", "journal.json", "journal.json.tmp", "lessons.json", "remarks.json", "validation.json", "vault.json", "vault.json.tmp", "vault-rotation.json", "vault-rotation.json.tmp",
+    super::app_mode::PROFILE, "profile-mode.txt.tmp", "settings.json", "session.json", "session.json.tmp", "journal.json", "journal.json.tmp", "lessons.json", "remarks.json", "validation.json", "course-assist.json", "review-drafts.json", "vault.json", "vault.json.tmp", "vault-rotation.json", "vault-rotation.json.tmp",
     "journal-storage.sqlite3", "journal-storage.sqlite3-shm", "journal-storage.sqlite3-wal", "journal-storage.sqlite3-journal", "journal-storage.lock",
     "speed.json", "calibration.json", "data_dir.txt", "moved_to.txt", "app-icon.png", "results", "pages", "moodle", "imported", "undo", "backups",
     "archive", "fonts", "tasks_text", "llama.cpp", "updates", "открытые-файлы", "chat", CHAT_SEND_CONSENT_FILE, super::subject_runtime::EXECUTION_OPT_IN,
@@ -805,28 +825,29 @@ fn sqlite_artifacts(dir: &Path, lock_counts: bool) -> bool {
     }
 }
 
-fn keep_old_profile(old: &Path, new: &Path) -> bool {
-    !profile_present(new) && (sqlite_artifacts(old, true) || super::journal_store::active(old).unwrap_or(true))
-}
-
 fn profile_present(dir: &Path) -> bool {
-    ["settings.json", "session.json", "journal.json", "moved_to.txt"]
+    // A profile may be partially written or protected. Do not mask either
+    // condition by choosing a new empty profile. A lock file alone is not data.
+    [super::app_mode::PROFILE, "settings.json", "session.json", "journal.json", "vault.json", "vault-rotation.json",
+     "course-assist.json", "review-drafts.json", "moved_to.txt", "data_dir.txt",
+     "lessons.json", "remarks.json", "validation.json", "backups", "undo", "archive",
+     "chat", "imported", "moodle", "fonts", "results"]
         .iter().any(|name| dir.join(name).try_exists().unwrap_or(true)) || sqlite_artifacts(dir, false)
 }
 
-/// Папки, содержимое которых удаляет программа удаления.
+/// Include old standard roots, but never claim an unrelated, empty directory
+/// simply because its name matches. Explicitly selected custom locations are
+/// handled as app-owned entries only, never as whole user directories.
 #[allow(dead_code, reason = "Вход установщика Windows из Tauri отсутствует у devserver")]
 pub(super) fn uninstall_data_dirs() -> Vec<(PathBuf, bool)> {
-    let std_dir = standard_data_dir();
-    let mut dirs = vec![(std_dir.clone(), true), (std_dir.with_file_name("ru.pspu.proverka"), true)];
-    let moved = moved_target(&std_dir);
-    let installer = std::env::current_exe().ok().and_then(|exe| {
-        read_pointer(&exe.parent()?.join("data_location.txt")).map(PathBuf::from)
-    });
-    for path in moved.into_iter().chain(installer) {
-        if !dirs.iter().any(|(dir, _)| dir == &path) && path.is_dir()
-            && profile_present(&path)
-        {
+    profile_cleanup_dirs(&standard_profile_candidates(), installer_data_pointer())
+}
+
+fn profile_cleanup_dirs(roots: &[PathBuf], installer: Option<PathBuf>) -> Vec<(PathBuf, bool)> {
+    let mut dirs = roots.iter().filter(|d| profile_present(d)).cloned().map(|d| (d, true)).collect::<Vec<_>>();
+    for path in roots.iter().filter_map(|d| moved_target(d)).chain(installer) {
+        if path.is_dir() && profile_present(&path)
+            && !dirs.iter().any(|(dir, _)| same_profile_path(dir, &path)) {
             dirs.push((path, false));
         }
     }
@@ -863,42 +884,100 @@ pub fn wipe_user_data() -> Vec<String> {
     gone
 }
 
-/// Стандартная папка данных (без учёта переноса и переносного режима).
+/// The first candidate is the native, fresh Evalvium location. An alternate
+/// macOS legacy config base may still contain the active installation; check
+/// it before older names in Application Support, matching the prior host's
+/// preference. All existing paths are read-only candidates, not migrations.
+fn profile_candidates(native: &Path, alternate: Option<&Path>) -> Vec<PathBuf> {
+    let alt = alternate.filter(|a| !same_profile_path(native, a));
+    let mut paths = vec![native.join("evalvium")];
+    if let Some(a) = alt { paths.push(a.join("evalvium")); }
+    for base in alt.into_iter().chain(Some(native)) {
+        paths.extend([base.join("proverka"), base.join("ru.pspu.proverka")]);
+    }
+    paths
+}
+
+fn standard_profile_candidates() -> Vec<PathBuf> {
+    #[cfg(windows)]
+    { profile_candidates(&std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir), None) }
+    #[cfg(unix)]
+    {
+        let home = std::env::var_os("HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+        let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| p.is_absolute());
+        let legacy = xdg.or_else(|| home.as_ref().map(|h| h.join(".config")));
+        #[cfg(target_os = "macos")]
+        if let Some(h) = home {
+            return profile_candidates(&h.join("Library/Application Support"), legacy.as_deref());
+        }
+        // Never create a predictable, shared /tmp profile with private data.
+        profile_candidates(legacy.as_deref().unwrap_or_else(|| Path::new("/dev/null")), None)
+    }
+}
+
+fn choose_standard_profile(candidates: &[PathBuf]) -> PathBuf {
+    // If both independent real profiles exist, open Evalvium first. Never
+    // combine them; the other profile remains available via explicit relocation.
+    candidates.iter().find(|p| profile_present(p)).unwrap_or(&candidates[0]).clone()
+}
+
+/// Actual application location, not the ephemeral AppImage squashfs mount.
+pub(super) fn launch_executable() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    if crate::NATIVE_DESKTOP_HOST {
+        if let Some(file)=std::env::var_os("APPIMAGE").map(PathBuf::from)
+            .filter(|p|p.is_absolute() && p.is_file()) {return Some(file);}
+    }
+    std::env::current_exe().ok()
+}
+
+pub(super) fn legacy_portable_parents() -> Vec<PathBuf> {
+    let Some(exe) = launch_executable() else { return Vec::new() };
+    let Some(dir) = exe.parent() else { return Vec::new() };
+    // Never put data, marker files, or backups inside a signed .app. Preserve
+    // the old sibling portable folder if it is already in use.
+    #[cfg(target_os = "macos")]
+    if let Some(parent) = dir.ancestors().find(|p|p.extension().and_then(|s|s.to_str())==Some("app")).and_then(Path::parent) {
+        return vec![parent.join("Evalvium-Portable"), parent.join("Proverka-Portable")];
+    }
+    vec![dir.to_owned()]
+}
+
+fn portable_profile_requested(parent: &Path) -> bool {
+    let data = parent.join("Данные");
+    parent.join("portable.txt").exists()
+        || [super::app_mode::PROFILE, "settings.json", "vault.json", "session.json", "journal.json"]
+            .iter().any(|name| data.join(name).exists()) || sqlite_artifacts(&data, false)
+}
+
+pub(super) fn portable_parent() -> Option<PathBuf> {
+    let candidates = legacy_portable_parents();
+    candidates.iter().find(|p| portable_profile_requested(p)).or_else(|| candidates.first()).cloned()
+}
+
+/// Standard profile root (before a user-selected relocation/portable mode).
 pub fn standard_data_dir() -> PathBuf {
-    let base = std::env::var("APPDATA")
-        .map(PathBuf::from)
-        .or_else(|_| std::env::var("XDG_CONFIG_HOME").map(PathBuf::from))
-        .or_else(|_| std::env::var("HOME").map(|h| PathBuf::from(h).join(".config")))
-        .unwrap_or_else(|_| std::env::temp_dir());
-    base.join("proverka")
+    choose_standard_profile(&standard_profile_candidates())
 }
 
-/// Куда перенесены данные: путь из `moved_to.txt` стандартной папки, если та папка доступна.
+/// Resolve a usable saved relocation. Keep the existing fallback to the same
+/// standard root when the external drive is unavailable; never erase its pointer.
 pub fn moved_dir(std_dir: &Path) -> Option<PathBuf> {
-    let t = std::fs::read_to_string(std_dir.join("moved_to.txt")).ok()?;
-    let p = PathBuf::from(t.trim());
-    if t.trim().is_empty() || p == std_dir {
-        return None;
-    }
-    // флешка не вставлена или диск отключён — работаем в стандартной папке, указатель не трогаем
-    if std::fs::create_dir_all(&p).is_err() || !p.is_dir() {
-        return None;
-    }
-    Some(p)
+    let p = moved_target(std_dir)?;
+    if same_profile_path(&p, std_dir) { return None; }
+    // A disconnected/moved device is not a request to create a blank profile.
+    p.is_dir().then_some(p)
 }
 
-/// Переносной режим: данные лежат рядом с программой, в папке «Данные» (например, на флешке).
-/// Включается файлом `portable.txt` рядом с exe или уже существующей «Данные/settings.json».
+/// Older unisolated portable mode, with the original user-chosen data layout.
 pub fn portable_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
+    if let Some(p) = super::enterprise::profile() { return Some(p); }
+    let dir = portable_parent()?;
     let d = dir.join("Данные");
-    if dir.join("portable.txt").exists() || d.join("settings.json").exists() {
-        let _ = std::fs::create_dir_all(&d);
+    if portable_profile_requested(&dir) {
+        let _ = super::vault::create_profile_directory(&d);
         Some(d)
-    } else {
-        None
-    }
+    } else { None }
 }
 
 /// Стандартный путь из диалога и расширенный путь от Windows canonicalize
@@ -970,35 +1049,9 @@ fn profile_document(text: &str, data_dir: &Path) -> Result<Json, String> {
     Ok(doc)
 }
 
-/// Перенос данных из старой папки: переименованием, а если не вышло — копированием.
-pub fn migrate_data_dir(old: &Path, new: &Path) {
-    if !old.is_dir() || keep_old_profile(old,new) || profile_present(new) {
-        return;
-    }
-    if !new.exists() && std::fs::rename(old, new).is_ok() {
-        return;
-    }
-    fn copy_dir(a: &Path, b: &Path) {
-        let _ = std::fs::create_dir_all(b);
-        if let Ok(rd) = std::fs::read_dir(a) {
-            for e in rd.flatten() {
-                let p = e.path();
-                let t = b.join(e.file_name());
-                if p.is_dir() {
-                    copy_dir(&p, &t);
-                } else if !t.exists() {
-                    let _ = std::fs::copy(&p, &t);
-                }
-            }
-        }
-    }
-    copy_dir(old, new);
-    let _ = std::fs::write(old.join("ПЕРЕНЕСЕНО.txt"), format!("Данные приложения «Проверка заданий» теперь лежат в {}. Эту папку можно удалить.", new.display()));
-}
-
 impl Core {
     pub fn new(data_dir: PathBuf, http: Arc<dyn HttpClient>, emit: Emitter) -> Arc<Core> {
-        let _ = std::fs::create_dir_all(&data_dir);
+        let _ = super::vault::create_profile_directory(&data_dir);
         let exe = std::env::current_exe().ok();
         let profile = super::app_mode::Mode::startup(&data_dir, exe.as_deref().and_then(Path::parent));
         // шифрование персональных данных (152-ФЗ): ключ, расшифрованные копии, старые файлы
@@ -1008,7 +1061,7 @@ impl Core {
         // в сохранённом списке направлений ещё нет школы — добавляем один раз
         let legacy_credentials = settings::has_credentials(&saved);
         let saved = {
-            let mut sv = settings::open_disk_settings(saved);
+            let mut sv = if super::vault::is_locked_in(&data_dir) { settings::locked_settings(&saved) } else { settings::open_disk_settings(saved) };
             if !sv.is_null() && !sv.get("programs_school").bool_or(false) {
                 let mut list = sv.get("programs").str_list();
                 if !list.is_empty() {
@@ -1032,10 +1085,10 @@ impl Core {
             }
             sv
         };
-        let st = settings::merge(&settings::defaults(), &saved);
+        let st = settings::merge_profile(&saved);
         let data_dir_for_journal = data_dir.clone();
-        let core = Self::bare(data_dir, http, emit, st, Journal::load(&data_dir_for_journal), profile, false);
-        if legacy_credentials {
+        let core = Self::bare(data_dir, http, emit, st, Journal::load_at_startup(&data_dir_for_journal), profile, false);
+        if legacy_credentials && !super::vault::is_locked_in(&core.data_dir) {
             core.save_settings();
         }
         core.migrate_backup_credentials();
@@ -1051,9 +1104,7 @@ impl Core {
         // При первом открытии сессии список совпадений ещё не восстановлен.
         // Пересчёт без него снимал требование сверки одинаковых комплектов.
         #[cfg(not(feature = "journal-only"))]
-        core.compute_plagiarism();
-        #[cfg(not(feature = "journal-only"))]
-        core.refinalize_all();
+        core.compute_plagiarism_inner(false);
         if !core.restoring.load(Ordering::SeqCst) {
             #[cfg(not(feature = "journal-only"))]
             if !super::vault::is_locked_in(&core.data_dir) {
@@ -1081,6 +1132,7 @@ impl Core {
 
     fn bare(data_dir: PathBuf, http: Arc<dyn HttpClient>, emit: Emitter, st: Json, journal: Journal, profile: super::app_mode::Mode, preview_only: bool) -> Arc<Self> {
         Arc::new(Core {
+            friendly_errors: Mutex::new(super::friendly_errors::History::default()),
             data_dir,
             http,
             emit,
@@ -1090,8 +1142,6 @@ impl Core {
             running: AtomicBool::new(false),
             run_transition: Mutex::new(()),
             validation: Mutex::new(Json::obj()),
-            update_exiting: AtomicBool::new(false),
-            update_prepared: Mutex::new(None),
             #[cfg(not(feature = "journal-only"))]
             queue: Mutex::new(super::grader::RunQueue::default()),
             run_id: AtomicU64::new(0),
@@ -1123,6 +1173,18 @@ impl Core {
     /// они остаются зашифрованными); сохранение сессии выключено до ввода пароля —
     /// иначе пустая сессия затёрла бы настоящую.
     pub fn forget_data(&self) {
+        self.friendly_errors.lock().unwrap_or_else(|e|e.into_inner()).clear();
+        {
+            let mut st = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            let mut redacted = settings::locked_settings(&st);
+            // Do not invoke the credential store on a locked screen.
+            if let Some(disk) = std::fs::read_to_string(self.data_dir.join("settings.json")).ok().and_then(|s| json::parse(&s).ok()) {
+                if let Some(blob) = disk.get("protected_service_credentials").as_str() { redacted.set("protected_service_credentials", blob); }
+            }
+            *st = redacted;
+        }
+        #[cfg(not(feature="journal-only"))]
+        super::semantic_compare::invalidate(self);
         self.restoring.store(true, Ordering::SeqCst);
         #[cfg(not(feature="journal-only"))]
         super::chat::invalidate(self);
@@ -1138,13 +1200,15 @@ impl Core {
     }
 
     pub fn reload_after_unlock(&self) {
+        {
+            let mut st = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+            *st = settings::open_disk_settings(st.clone());
+        }
         self.restoring.store(true, Ordering::SeqCst);
         *self.journal.lock().unwrap_or_else(|e| e.into_inner()) = Journal::load(&self.data_dir);
         self.load_session();
         #[cfg(not(feature = "journal-only"))]
-        self.compute_plagiarism();
-        #[cfg(not(feature = "journal-only"))]
-        self.refinalize_all();
+        self.compute_plagiarism_inner(false);
         if !self.restoring.load(Ordering::SeqCst) {
             super::vault::migrate(&self.data_dir);
             #[cfg(not(feature="journal-only"))]
@@ -1446,6 +1510,7 @@ impl Core {
                     continue;
                 }
             };
+            for note in &ex.notes { super::friendly_errors::record(self,"add_paths",note); }
             let name = file_name(&p);
             let kind = meta.as_ref().map(|m| DocKind::from_str(&m.0)).unwrap_or_else(|| DocKind::guess_path(&p));
             let scope = meta
@@ -1742,6 +1807,7 @@ impl Core {
     /// Основной файл проходит один путь извлечения и для старой загрузки, и для подтверждённой партии.
     pub(super) fn load_work(&self, p: &String, bytes: &[u8], group: String, assignment: Option<String>, selection: Option<&Json>) -> Result<Work, String> {
         let ex = extract_safe(p, bytes)?;
+        for note in &ex.notes { super::friendly_errors::record(self,"add_paths",note); }
         let visible = work_text(p, bytes, &ex);
         let hidden = ex.hidden();
         let (submission_id, revision) = super::revision::keys("", "", p, bytes);
@@ -2506,7 +2572,9 @@ impl Core {
         }
     }
 
-    pub fn compute_plagiarism(&self) {
+    pub fn compute_plagiarism(&self) { self.compute_plagiarism_inner(true); }
+
+    fn compute_plagiarism_inner(&self, refinalize: bool) {
         let threshold = self.settings().get("penalties").get("plagiarism_threshold").f64_or(0.6);
         let mut ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
         // описания картинок внутри документов не сравниваем: у всех студентов
@@ -2514,27 +2582,26 @@ impl Core {
         let hashes: Vec<HashSet<u64>> = ws.works.iter().map(|w| w.comparison_material().hashes()).collect();
         // Похожие работы и тексты заданий группируем по семестрам. Сверка
         // с архивом прошлых лет настраивается отдельно.
-        let mut batches = std::collections::BTreeMap::<&str, Vec<usize>>::new();
-        for (i, w) in ws.works.iter().enumerate() {
-            batches.entry(&w.semester).or_default().push(i);
+        let mut batches = std::collections::BTreeMap::<String, Vec<usize>>::new();
+        let scopes:Vec<_>=ws.works.iter().map(|w|super::document_review::scope(self,&ws,w)).collect();
+        for (i, scope) in scopes.iter().enumerate() {
+            batches.entry(scope.clone()).or_default().push(i);
         }
         let mut pairs = Vec::new();
-        let mut task_sh = HashMap::new();
         let mut comparison_ignored = HashMap::new();
-        for (term, indices) in batches {
-            let tasks: Vec<String> = ws.sets.iter().filter(|s| s.semester == term)
+        for (scope, indices) in batches {
+            let selected=self.set_for_work(&ws,&ws.works[indices[0]]);
+            let tasks: Vec<String> = selected.into_iter()
                 .flat_map(|s| s.variants.values().flat_map(|v| [v.task_visible.clone(), v.key.clone()])
                     .chain([s.example.clone(), s.general_key.clone()])).collect();
             let task_set: HashSet<_> = tasks.iter().flat_map(|t| detect::shingle_set(t)).collect();
             let subset = indices.iter().map(|&i| hashes[i].clone()).collect();
             let (detected, ignored) = detect::plagiarism(subset, task_set, threshold);
-            comparison_ignored.insert(term.to_owned(), Arc::new(ignored));
+            comparison_ignored.insert(scope.clone(), Arc::new(ignored));
             for p in detected {
                 pairs.push((ws.works[indices[p.a]].id.clone(), ws.works[indices[p.b]].id.clone(), p.score));
             }
-            let archive_tasks: HashSet<_> = ws.sets.iter().filter(|s| s.semester == term)
-                .flat_map(|s| s.variants.values().flat_map(|v| detect::archive_shingles(&format!("{}\n{}", v.task_visible, v.key)))).collect();
-            task_sh.insert(term.to_owned(), archive_tasks);
+
         }
         // Общее вложение может занимать почти весь извлечённый текст (например,
         // пустой отчёт Word и разные расчёты Excel). Не учитываем этот текст
@@ -2545,7 +2612,7 @@ impl Core {
         let mut copies = Vec::new();
         for (i, a) in ws.works.iter().enumerate() {
             for (j, b) in ws.works.iter().enumerate().skip(i + 1) {
-                if a.semester != b.semester { continue; }
+                if scopes[i]!=scopes[j] { continue; }
                 let (Some(left), Some(right)) = (&bundles[i], &bundles[j]) else { continue };
                 if left == right {
                     copies.push((a.id.clone(), b.id.clone(), 1.0));
@@ -2576,25 +2643,11 @@ impl Core {
         ws.plag = pairs;
         ws.comparison_ignored = comparison_ignored;
         ws.team_dups = team_dups;
-        // архив прошлых лет: та же работа (шифр) у студентов прежних групп
-        let arch = self.settings().get("archive").clone();
-        ws.archive_hits = if arch.get("enabled").bool_or(true) {
-            let items: Vec<(String, String, String, HashSet<u64>)> = ws
-                .works
-                .iter()
-                .map(|w| {
-                    let h = detect::archive_shingles(w.comparison_source());
-                    let code = self.set_for_work(&ws, w).map(AssignmentSet::topic).unwrap_or_else(|| if w.free_check() { assign::semester_code(FREE_LABEL, &w.semester) } else { String::new() });
-                    let sh: HashSet<u64> = h.difference(&task_sh[&w.semester]).copied().collect();
-                    (w.id.clone(), code, w.bundle_key(), sh)
-                })
-                .collect();
-            super::history::arc_matches(&self.data_dir, &items, threshold, arch.get("all_codes").bool_or(false))
-        } else {
-            HashMap::new()
-        };
+        // Archive comparison is an explicit teacher action; old records may not
+        // identify subjects/cohorts, so never mix them into this automatic pass.
+        ws.archive_hits.clear();
         drop(ws);
-        self.refinalize_plag();
+        if refinalize { self.refinalize_plag(); }
     }
 
     /// Пересчитывает итог проверенных работ, у которых есть совпадения или
@@ -2611,75 +2664,28 @@ impl Core {
     }
 
     pub fn refinalize_plag(&self) {
-        let ids: Vec<String> = {
-            let ws = self.ws.lock().unwrap_or_else(|e| e.into_inner());
-            ws.outcomes
-                .iter()
-                .filter(|(id, o)| o.status == "done" && !o.llm.is_null() && o.override_grade.is_none() && o.override_violation.is_empty() && o.ai_decision.is_empty() && o.review_confirmation.is_empty() && (o.violation == "plagiarism" || !o.plag.is_empty() || ws.plag.iter().any(|p| &p.0 == *id || &p.1 == *id)))
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        for id in ids {
-            let _ = self.refinalize(&id);
+        let mut ws=self.ws.lock().unwrap_or_else(|e|e.into_inner());
+        let changes:Vec<_>=ws.outcomes.iter()
+            .filter(|(_,o)|o.status=="done" && !o.llm.is_null() && o.override_grade.is_none() && o.override_violation.is_empty() && o.ai_decision.is_empty() && o.review_confirmation.is_empty())
+            .map(|(id,_)|(id.clone(),self.plag_for(&ws,id))).collect();
+        for (id,matches) in changes {
+            let Some(o)=ws.outcomes.get_mut(&id)else{continue;};
+            // Alter only the live comparison observation. A previous grade
+            // (including any legacy penalty) is not silently recalculated.
+            if o.plag==matches{continue;}
+            o.plag=matches;
+            o.review.retain(|r|!r.starts_with("Сверьте совпадение с другой работой:"));
+            if !o.plag.is_empty(){
+                let list=o.plag.iter().map(|(n,s)|format!("{} ({} %)",n,(s*100.0).round())).collect::<Vec<_>>().join(", ");
+                o.review.push(format!("Сверьте совпадение с другой работой: {list}. Автоматического штрафа нет."));
+            }
         }
     }
 
     /// Совпадения работы с другими и решение, наказывать ли за них:
     /// в настройках задано, сколько одинаковых работ можно зачесть.
     pub fn plag_info(&self, ws: &Workspace, id: &str) -> PlagInfo {
-        let list = self.plag_for(ws, id);
-        if list.is_empty() {
-            return PlagInfo::default();
-        }
-        let st = self.settings();
-        let pen = st.get("penalties");
-        let allowed = pen.get("plagiarism_allowed").i64_or(1).clamp(1, 50) as usize;
-        let keep_first = pen.get("plagiarism_over").str_or("all") == "first";
-        // группа одинаковых: все работы, связанные совпадениями (A≈B, B≈C → A, B, C)
-        let mut cluster: Vec<String> = vec![id.to_string()];
-        let mut i = 0;
-        while i < cluster.len() {
-            let cur = cluster[i].clone();
-            for (a, b, _) in &ws.plag {
-                let other = if *a == cur { b } else if *b == cur { a } else { continue };
-                if !cluster.contains(other) {
-                    cluster.push(other.clone());
-                }
-            }
-            i += 1;
-        }
-        // кто сдал раньше: по времени файла (у Moodle — время из архива), затем по имени
-        let mut order: Vec<(u64, Vec<(u8, u64, String)>, String, String)> = cluster
-            .iter()
-            .filter_map(|cid| ws.works.iter().find(|w| &w.id == cid))
-            .map(|w| {
-                let t = match w.submitted_at(&self.data_dir) {
-                    0 => u64::MAX,
-                    t => t,
-                };
-                let who = if w.student.is_empty() { w.name.clone() } else { w.student.clone() };
-                (t, natural_key(&w.name), w.id.clone(), who)
-            })
-            .collect();
-        order.sort();
-        let n = order.len();
-        let pos = order.iter().position(|x| x.2 == id).unwrap_or(0);
-        let first: Vec<String> = order.iter().take(allowed).map(|x| x.3.clone()).collect();
-        let (penalize, note) = if n <= allowed {
-            (false, format!("одинаковых работ {} — можно зачесть до {}, работа зачтена", n, allowed))
-        } else if keep_first && pos < allowed {
-            (false, format!("одинаковых работ {}, зачтены первые сданные ({}) — эта среди них", n, allowed))
-        } else if keep_first {
-            (true, format!("одинаковых работ {}, зачтены только первые сданные: {}", n, first.join(", ")))
-        } else if allowed > 1 {
-            (true, format!("одинаковых работ {} — больше, чем можно зачесть ({})", n, allowed))
-        } else {
-            (true, String::new())
-        };
-        let verify = list.iter().any(|(_,score)| *score >= 1.)
-            || ws.works.iter().any(|w| w.id == id && !w.sources.is_empty())
-            || ws.plag.iter().any(|(a,b,_)| (a == id || b == id) && ws.works.iter().any(|w| (&w.id == a || &w.id == b) && detect::Material::is_workbook(&w.name)));
-        PlagInfo { list, penalize, note, verify }
+        PlagInfo { list:self.plag_for(ws,id) }
     }
 
     pub fn plag_for(&self, ws: &Workspace, id: &str) -> Vec<(String, f64)> {
@@ -2725,6 +2731,16 @@ impl Core {
         let mut reasons: Vec<String> = Vec::new();
         let mut violation = String::new();
         let mut review: Vec<String> = scan.format_review.clone();
+        if llm.get("grade_confidence").as_f64().is_some_and(|n|(0.0..0.6).contains(&n)){
+            review.push("Низкая самооценка уверенности модели в балле — проверьте вручную.".into());
+        }
+        if llm.get("rubric").as_arr().iter().any(|r|r.get("confidence").as_f64().is_some_and(|n|(0.0..0.6).contains(&n))){
+            review.push("Низкая самооценка уверенности по критерию рубрики — проверьте вручную.".into());
+        }
+        #[cfg(not(feature="journal-only"))]
+        if llm.get("_course_material_review").bool_or(false) {
+            review.push("Материалы курса: проверьте вывод и источники вручную; балл модели — черновой.".into());
+        }
         super::subject::apply(llm.get("subject_check"), &mut grade, half, &mut reasons, &mut review);
         let (checked, bad) = super::evidence::counts(llm);
         if bad > 0 {
@@ -2749,7 +2765,7 @@ impl Core {
         };
         let lname = format!("{} {}", w.name, w.group).to_lowercase().replace('ё', "е");
         for c in st.get("caps").as_arr() {
-            if !c.get("enabled").bool_or(true) {
+            if !c.get("enabled").bool_or(true) || c.get("pattern").as_str()==Some("позже срок|после срок|опоздан|просроч|не в срок") {
                 continue;
             }
             let hit = c.get("pattern").str_or("").split('|').map(|x| x.trim().to_lowercase().replace('ё', "е")).filter(|x| !x.is_empty()).any(|x| lname.contains(&x));
@@ -2770,8 +2786,8 @@ impl Core {
         let rules = st.get("rules").clone();
         let mw = rules.get("min_words");
         if mw.get("enabled").bool_or(false) && scan.word_count < mw.get("words").i64_or(150).max(1) as usize {
-            let m = mw.get("max").f64_or(3.0);
-            cap(m, format!("Слишком мало текста ({} слов) — максимум «{}»", scan.word_count, g(m)), &mut grade, &mut reasons);
+            // A word count describes extracted text, not completed tasks.
+            review.push(format!("Извлечено {} слов (порог {}). Сверьте фактический объём и изображения; автоматического штрафа нет.",scan.word_count,mw.get("words").i64_or(150)));
         }
         let ss = rules.get("screenshots");
         if ss.get("enabled").bool_or(false) && scan.task_needs_images && w.images == 0 {
@@ -2795,15 +2811,8 @@ impl Core {
                 reasons.push(format!("Проверка Excel: {}", list));
             }
         }
-        let lr = rules.get("late");
-        if lr.get("enabled").bool_or(true) {
-            if let Some((at, dl)) = w.late(&self.data_dir) {
-                let m = lr.get("max").f64_or(3.0);
-                let hours = (at - dl) as f64 / 3600.0;
-                let by = if hours < 24.0 { format!("на {} ч", hours.ceil() as i64) } else { format!("на {} дн.", (hours / 24.0).ceil() as i64) };
-                cap(m, format!("Сдано позже срока {}: {} (срок {}) — максимум «{}»", by, super::report::fmt_dt(at), super::report::fmt_dt(dl), g(m)), &mut grade, &mut reasons);
-            }
-        }
+        // Deadline calculations are suggestions in the local document review. A
+        // teacher must verify the time and explicitly save a grade.
         let mf = rules.get("missing_files");
         if mf.get("enabled").bool_or(true) && !scan.missing_files.is_empty() {
             let m = mf.get("max").f64_or(3.0);
@@ -2851,7 +2860,10 @@ impl Core {
         };
         let thr = pen.get("ai_confidence").f64_or(0.7);
         let (model_ok, model_bad) = Core::verify_model_evidence(w, llm);
-        let scan_signs: Vec<&super::detect::Evidence> = scan.evidence.iter().filter(|e| (e.weight == "strong" || e.weight == "medium") && e.kind != "injection" && e.kind != "author").collect();
+        let scan_signs: Vec<&super::detect::Evidence> = scan.evidence.iter().filter(|e| (e.weight == "strong" || e.weight == "medium") && matches!(e.kind.as_str(),"marker"|"leak")).collect();
+        for e in scan.evidence.iter().filter(|e| matches!(e.kind.as_str(),"style"|"style_jump"|"placeholder"|"meta"|"prompt_leak"|"hidden_copy"|"injection")) {
+            review.push(format!("Наблюдение для ручной сверки: {}",e.what));
+        }
         for e in scan.evidence.iter().filter(|e| e.kind == "author") {
             review.push(e.what.clone());
         }
@@ -2860,8 +2872,7 @@ impl Core {
         let model_trusted = model_says && !model_ok.is_empty();
         if model_says && !model_trusted {
             review.push(format!(
-                "Нейросеть заподозрила ИИ ({} %), но её доводы в тексте работы не найдены{} — вывод не учтён",
-                (conf * 100.0).round(),
+                "Нейросеть предложила замечание о происхождении текста, но её доводы в тексте работы не найдены{} — вывод не учтён",
                 if model_bad.is_empty() { String::new() } else { format!(": {}", model_bad.join("; ")) }
             ));
         }
@@ -2889,7 +2900,7 @@ impl Core {
             }
             if pen.get("ai_model").bool_or(true) && model_trusted && conf >= thr {
                 let ev: Vec<String> = model_ok.iter().map(|(w, _)| w.clone()).collect();
-                ai_reasons.push(format!("вывод нейросети (уверенность {} %){}", (conf * 100.0).round(), if ev.is_empty() { String::new() } else { format!(": {}", ev.join("; ")) }));
+                ai_reasons.push(format!("Модель отметила дословно найденный фрагмент для сверки: {}. Цитата не устанавливает происхождение текста.",ev.join("; ")));
             }
             if pen.get("ai_multi").bool_or(true) {
                 // Один детектор может найти несколько фрагментов одной улики.
@@ -2905,7 +2916,7 @@ impl Core {
                 }
             }
             if pen.get("injection").bool_or(true) && !inj.is_empty() {
-                ai_reasons.push(format!("попытка повлиять на проверку (ИИ-инъекция): {}", inj.iter().map(|e| e.what.clone()).collect::<Vec<_>>().join("; ")));
+                review.push(format!("Текст похож на инструкции проверяющей модели: {}. Это не устанавливает происхождение работы.",inj.iter().map(|e| e.what.clone()).collect::<Vec<_>>().join("; ")));
             }
         } else if !scan_signs.is_empty() || model_trusted {
             reasons.push("Есть признаки ИИ (автоматическая «2» отключена в настройках)".into());
@@ -2913,50 +2924,33 @@ impl Core {
 
         let mut suspect = Json::Null;
         if !ai_reasons.is_empty() {
-            let ask = pen.get("decide").str_or("ask") == "ask";
-            let why = format!("Использование ИИ — {}", ai_reasons.join("; "));
-            match (ask, decision) {
-                (_, "keep") => {
-                    reasons.push(format!("Признаки ИИ были ({}), но преподаватель решил оценить по содержанию", ai_reasons.join("; ")));
+            // Observed matching markers need teacher confirmation, even with an old auto setting.
+            let why = format!("Решение преподавателя по обнаруженным фрагментам — {}", ai_reasons.join("; "));
+            match decision {
+                "keep" => {
+                    reasons.push(format!("Преподаватель сверил наблюдения ({}) и решил оценить по содержанию", ai_reasons.join("; ")));
                 }
-                (false, _) | (_, "two") => {
+                "two" => {
                     grade = 2.0;
                     violation = "ai".into();
                     reasons.insert(0, why);
                 }
-                (true, _) => {
+                _ => {
                     // ждём решения преподавателя: оценка пока по содержанию
                     suspect = Json::obj()
                         .with("content_grade", content_grade)
                         .with("content_grade_text", fmt_grade(content_grade))
                         .with("reasons", ai_reasons.clone())
                         .with("signs", signs.clone())
-                        .with("model_confidence", (conf * 100.0).round())
-                        .with("model_unverified", model_bad.clone());
-                    review.insert(0, "Есть признаки ИИ — нужно ваше решение: оценка по содержанию или «2»".into());
+                                                .with("model_unverified", model_bad.clone());
+                    review.insert(0, "Найден фрагмент для ручной сверки — происхождение текста не установлено".into());
                 }
             }
         }
 
-        if pinfo.verify && !plag.is_empty() {
+        if !plag.is_empty() {
             let list = plag.iter().map(|(n, s)| format!("{} ({} %)", n, (s * 100.0).round())).collect::<Vec<_>>().join(", ");
             review.push(format!("Сверьте совпадение с другой работой: {list}. Автоматического штрафа нет."));
-        } else if pen.get("enabled").bool_or(true) {
-            if pen.get("plagiarism").bool_or(true) && !plag.is_empty() {
-                let list = plag.iter().map(|(n, s)| format!("{} ({} %)", n, (s * 100.0).round())).collect::<Vec<_>>().join(", ");
-                let note = if pinfo.note.is_empty() { String::new() } else { format!("; {}", pinfo.note) };
-                if pinfo.penalize {
-                    grade = 2.0;
-                    if violation.is_empty() {
-                        violation = "plagiarism".into();
-                    }
-                    reasons.insert(0, format!("Списывание — совпадение текста с работой: {}{}", list, note));
-                } else {
-                    reasons.push(format!("Совпадает с работой: {}{}", list, note));
-                }
-            }
-        } else if !plag.is_empty() {
-            reasons.push("Есть совпадения с другими работами (автоматическая «2» отключена)".into());
         }
         Verdict { grade: norm_grade(grade, half), reasons, violation, suspect, review }
     }
@@ -3036,7 +3030,7 @@ impl Core {
         // под ключом нового вложения, заменённого во время генерации.
         // Изменилось извлечение PPTX и сравнение: при повторной проверке
         // не используем старый ответ по тем же байтам. Историю и ручные решения не меняем.
-        let mut parts: Vec<String> = vec!["cache-v5".into(), super::evidence::PROMPT_VERSION.into(), w.revision.clone()];
+        let mut parts: Vec<String> = vec!["cache-v6".into(), super::evidence::PROMPT_VERSION.into(), w.revision.clone()];
         if !w.semester.is_empty() {
             parts.push(format!("semester:{}", w.semester));
         }
@@ -3075,6 +3069,10 @@ impl Core {
             }
         }
         let st = self.settings();
+        #[cfg(not(feature = "journal-only"))]
+        parts.push(super::course_assist::fingerprint(self, ws, w));
+        parts.push(st.get("privacy").to_string());
+        for field in ["compress","max_work_chars","media","links"] {parts.push(st.get(field).to_string());}
         parts.push(st.get("criteria").to_string());
         parts.push(st.get("extra_instructions").to_string());
         parts.push(st.get("mode").str_or("direct"));
@@ -3098,9 +3096,10 @@ impl Core {
         }
         #[cfg(not(feature = "journal-only"))]
         if let Some(p) = super::grader::active_provider(self) {
-            parts.push(format!("{}|{}|{}", p.kind, p.base_url, p.model));
+            parts.push(super::course_assist::provider_key(&p));
+            for (_, checker) in super::grader::checker_providers(self,&p) { parts.push(super::course_assist::provider_key(&checker)); }
         }
-        format!("{:016x}", fnv(parts.join("\u{1}").as_bytes()))
+        super::crypto::to_code(&super::crypto::sha256(Json::from(parts).to_string().as_bytes()))
     }
 
     fn results_dir(&self) -> PathBuf {
@@ -3215,7 +3214,7 @@ impl Core {
         o.reasons.extend(merged_reason);
         o.set_auto_violation(v.violation);
         o.ai_suspect = v.suspect;
-        o.review.retain(|r| !r.starts_with("Сверьте совпадение с другой работой:") && !r.starts_with("Есть признаки ИИ — нужно ваше решение") && !r.starts_with("Рубрика заполнена") && !r.starts_with("Не подтверждено цитат") && !r.starts_with("Модель не разделила"));
+        o.review.retain(|r| !r.starts_with("Сверьте совпадение с другой работой:") && !r.starts_with("Есть признаки ИИ — нужно ваше решение") && !r.starts_with("Найден фрагмент для ручной сверки") && !r.starts_with("Наблюдение для ручной сверки:") && !r.starts_with("Извлечено ") && !r.starts_with("Рубрика заполнена") && !r.starts_with("Не подтверждено цитат") && !r.starts_with("Модель не разделила"));
         for r in v.review {
             if !o.review.contains(&r) {
                 o.review.insert(0, r);
@@ -3228,8 +3227,16 @@ impl Core {
 
     pub fn public_settings(&self) -> Json {
         let mut st = settings::public(&self.settings());
+        st.set("enterprise_policy", super::enterprise::status());
         let profile = self.app_mode();
         super::edition::filter_patch(&mut st);
+        st.set("platform_capabilities", Json::obj()
+            .with("os", std::env::consts::OS).with("arch", std::env::consts::ARCH)
+            .with("native_powerpoint", cfg!(windows) && crate::NATIVE_DESKTOP_HOST)
+            .with("access_database_engine", cfg!(windows))
+            .with("python_execution", crate::NATIVE_DESKTOP_HOST && cfg!(all(windows, target_arch = "x86_64")))
+            .with("automatic_updates", cfg!(windows) && super::enterprise::status().get("allow_updates").bool_or(true)).with("automatic_local_install", cfg!(windows) && !super::enterprise::portable())
+            .with("system_key_store", if cfg!(windows) { "dpapi" } else if cfg!(target_os = "macos") { "keychain" } else { "secret-service" }));
         st.set("app_mode", profile.name());
         st.set("app_edition", super::edition::FIXED.unwrap_or(super::app_mode::Mode::Full).name());
         if profile != super::app_mode::Mode::Full { st.set("journal_auto", false); }
@@ -3242,6 +3249,28 @@ impl Core {
             }
         }
         st
+    }
+
+    /// Saving a language choice is independent of every secret and every
+    /// grading setting. On the lock screen do not open, rewrap or lose a
+    /// foreign-service envelope just to change two public characters.
+    pub(super) fn set_ui_language(&self, language: &str) -> Result<(),String> {
+        if !matches!(language, "en" | "ru") { return Err("Unsupported interface language".into()); }
+        let mut st = self.settings.lock().unwrap_or_else(|e|e.into_inner());
+        if st.get("ui_language").as_str()==Some(language) { return Ok(()); }
+        if !self.preview_only {
+            let path=self.data_dir.join("settings.json");
+            let mut disk=match std::fs::read_to_string(&path) {
+                Ok(doc)=>json::parse(&doc).map_err(|_|"Файл настроек повреждён. Исходный файл не изменён.")?,
+                Err(e) if e.kind()==std::io::ErrorKind::NotFound=>settings::disk_settings(&st)?,
+                Err(e)=>return Err(e.to_string()),
+            };
+            if !matches!(disk,Json::Obj(_)) {return Err("Некорректный файл настроек. Файл не изменён.".into());}
+            disk.set("ui_language",language);
+            super::vault::write_import_file(&path,disk.pretty().as_bytes(),false).map_err(|e|e.to_string())?;
+        }
+        st.set("ui_language",language);
+        Ok(())
     }
 
     pub(super) fn write_settings_file(&self, st: &Json) -> Result<(), String> {
@@ -3288,6 +3317,7 @@ impl Core {
     pub fn save_session(&self) {
         if !self.restoring.load(Ordering::SeqCst) {
             if let Err(e) = self.try_save_session() {
+                super::friendly_errors::record(self,"save_session",&e);
                 self.log(&e);
             }
         }
@@ -3954,7 +3984,7 @@ impl Core {
     /// Кто автор работы (по списку группы, имени файла или варианту).
     /// Резкий скачок стиля по сравнению с прошлыми работами того же студента (из журнала).
     fn style_check(&self, ws: &Workspace, w: &Work, sc: &mut Scan) {
-        if !self.settings().get("penalties").get("style_jump").bool_or(true) {
+        if !self.settings().get("penalties").get("style_jump").bool_or(true) || (!w.confirmed_student && w.approved_authors.len()!=1) {
             return;
         }
         let cur = detect::style_features(&w.visible);
@@ -4126,6 +4156,8 @@ impl Core {
             if arch_on && w.visible.split_whitespace().count() > 40 {
                 let (who, _) = self.authors(&ws, w);
                 arc.push(super::history::ArcEntry {
+                    assignment_id:set.map(|s|s.id.clone()).unwrap_or_default(),
+                    semester:w.semester.clone(),raw_code:set.map(|s|s.code.clone()).unwrap_or_default(),
                     code: code.clone(),
                     title: title.clone(),
                     group: wgroup.clone(),
@@ -4479,24 +4511,78 @@ mod data_dir_tests {
 
     use super::*;
     #[test]
-    fn old_sqlite_profile_is_not_replaced_by_a_new_empty_profile() {
+    fn rebrand_reuses_legacy_json_sqlite_vault_and_redirect_without_copying() {
         let root = tempfile::tempdir().unwrap();
-        let old = root.path().join("ru.pspu.proverka");
-        let new = root.path().join("proverka");
+        let candidates = profile_candidates(root.path(), None);
+        let fresh = root.path().join("evalvium");
+        let old = root.path().join("proverka");
+        let ancient = root.path().join("ru.pspu.proverka");
+        assert_eq!(choose_standard_profile(&candidates), fresh);
+        std::fs::create_dir(&fresh).unwrap();
+        std::fs::write(fresh.join("journal-storage.lock"), b"").unwrap();
+        std::fs::create_dir(&ancient).unwrap();
+        std::fs::write(ancient.join("session.json"), b"legacy JSON session").unwrap();
+        assert_eq!(choose_standard_profile(&candidates), ancient);
         std::fs::create_dir(&old).unwrap();
-        let marker = b"PV-JOURNAL-SQLITE:1\n";
-        // Ни сбой с одним маркером, ни полная пара с базой не означают «нет журнала».
-        std::fs::write(old.join("journal.json"), marker).unwrap();
-        for has_db in [false, true] {
-            if has_db { std::fs::write(old.join("journal-storage.sqlite3"),b"fixture").unwrap(); }
-            assert!(keep_old_profile(&old, &new));
-            migrate_data_dir(&old,&new);
-            assert!(!new.exists());
-            assert_eq!(std::fs::read(old.join("journal.json")).unwrap(),marker);
+        for (marker, bytes) in [("journal.json", b"PV-JOURNAL-SQLITE:1\n".as_slice()), ("journal-storage.sqlite3-wal", b"synthetic WAL".as_slice()), ("vault.json", b"protected".as_slice()), ("moved_to.txt", root.path().join("custom").to_str().unwrap().as_bytes())] {
+            let f = old.join(marker);
+            std::fs::write(&f, bytes).unwrap();
+            assert_eq!(choose_standard_profile(&candidates), old);
+            assert_eq!(std::fs::read(&f).unwrap(), bytes);
+            assert!(!selected_installer_dir(&fresh, &old, &candidates));
+            assert!(selected_installer_dir(&root.path().join("explicit-custom"), &old, &candidates));
+            std::fs::remove_file(f).unwrap();
         }
-        std::fs::create_dir(&new).unwrap();
-        std::fs::write(new.join("journal-storage.lock"),b"").unwrap();
-        assert!(keep_old_profile(&old,&new)); // старый пустой lock — не новый профиль
+        let custom = root.path().join("custom");
+        std::fs::create_dir(&custom).unwrap();
+        std::fs::write(&old.join("moved_to.txt"), custom.to_str().unwrap()).unwrap();
+        assert_eq!(moved_dir(&choose_standard_profile(&candidates)), Some(custom.clone()));
+        std::fs::remove_dir(&custom).unwrap();
+        assert_eq!(moved_dir(&choose_standard_profile(&candidates)), None);
+        assert!(!custom.exists() && old.join("moved_to.txt").is_file());
+        assert_eq!(std::fs::read(ancient.join("session.json")).unwrap(), b"legacy JSON session");
+        std::fs::write(fresh.join("settings.json"), b"new independent profile").unwrap();
+        assert_eq!(choose_standard_profile(&candidates), fresh);
+        assert!(old.join("moved_to.txt").is_file());
+    }
+
+    #[test]
+    fn mac_native_and_legacy_locations_are_selected_without_moving() {
+        let root = tempfile::tempdir().unwrap();
+        let native = root.path().join("Library/Application Support");
+        let alternate = root.path().join(".config");
+        let candidates = profile_candidates(&native, Some(&alternate));
+        assert_eq!(choose_standard_profile(&candidates), native.join("evalvium"));
+        let old = alternate.join("proverka");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("journal.json"), b"synthetic").unwrap();
+        assert_eq!(choose_standard_profile(&candidates), old);
+        assert!(!native.exists());
+    }
+
+    #[test]
+    fn portable_exclusion_and_cleanup_plan_cover_all_old_new_and_custom_roots() {
+        let d = tempfile::tempdir().unwrap();
+        let candidates = profile_candidates(d.path(), None);
+        for p in &candidates { std::fs::create_dir(p).unwrap(); }
+        let old = d.path().join("proverka");
+        let fresh = d.path().join("evalvium");
+        let ancient = d.path().join("ru.pspu.proverka");
+        let custom = d.path().join("shared-with-unrelated-file");
+        let installer = d.path().join("user-installed");
+        for p in [&custom, &installer] { std::fs::create_dir(p).unwrap(); }
+        for p in [&old, &fresh, &installer, &custom] { std::fs::write(p.join("settings.json"), b"fixture").unwrap(); }
+        std::fs::write(old.join("moved_to.txt"), custom.to_str().unwrap()).unwrap();
+        std::fs::write(custom.join("unrelated.txt"), b"not app data").unwrap();
+        std::fs::write(ancient.join("unrelated.txt"), b"not a profile").unwrap();
+        let excluded = profile_exclusion_paths(candidates.clone(), Some(installer.clone()));
+        for p in [&old,&fresh,&ancient,&custom,&installer] { assert!(excluded.contains(p)); }
+        let cleanup = profile_cleanup_dirs(&candidates, Some(installer.clone()));
+        assert!(cleanup.contains(&(old, true)) && cleanup.contains(&(fresh, true)));
+        assert!(cleanup.contains(&(custom.clone(), false)) && cleanup.contains(&(installer, false)));
+        assert!(!cleanup.contains(&(ancient.clone(), true)));
+        assert_eq!(std::fs::read(custom.join("unrelated.txt")).unwrap(), b"not app data");
+        assert_eq!(std::fs::read(ancient.join("unrelated.txt")).unwrap(), b"not a profile");
     }
 
     #[cfg(windows)]
@@ -4562,7 +4648,7 @@ mod data_dir_tests {
     }
 
     #[test]
-    fn migrates_old_folder() {
+    fn resolves_paths_in_a_profile_moved_by_an_older_release() {
         let base = std::env::temp_dir().join(format!("proverka-mig-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let old = base.join("ru.pspu.proverka");
@@ -4571,7 +4657,7 @@ mod data_dir_tests {
         std::fs::write(&p, b"synthetic legacy source").unwrap();
         std::fs::write(old.join("session.json"), Json::obj().with("works", Json::Arr(vec![Json::obj().with("path", p.as_str())])).to_string()).unwrap();
         let new = base.join("proverka");
-        migrate_data_dir(&old, &new);
+        std::fs::rename(&old, &new).unwrap(); // fixture simulates an already completed legacy migration
         assert!(new.join("session.json").exists() && !old.exists());
         let doc = profile_document(&super::super::vault::read_to_string(new.join("session.json")).unwrap(), &new).unwrap();
         let expected = new.join("moodle").join("a.docx");
@@ -4835,13 +4921,19 @@ mod ai_evidence_tests {
         llm.set("ai_evidence", vec!["«проверяемый фрагмент» и «выдуманная фраза»".to_string()]);
         assert!(Core::verify_model_evidence(&work, &llm).0.is_empty());
         llm.set("ai_evidence", vec!["«проверяемый фрагмент»".to_string()]);
-        assert_eq!(core.finalize(&work, &scan, &llm, &PlagInfo::default(), "").violation, "ai");
+        let flagged=core.finalize(&work,&scan,&llm,&PlagInfo::default(),"");
+        assert!(flagged.violation.is_empty() && !flagged.suspect.is_null());
+        assert_eq!(flagged.grade,5.0);
+        assert_eq!(core.finalize(&work,&scan,&llm,&PlagInfo::default(),"two").violation,"ai");
 
         penalties.set("ai_model", false);
         core.settings.lock().unwrap().set("penalties", penalties);
         assert!(core.finalize(&work, &scan, &llm, &PlagInfo::default(), "").violation.is_empty());
         scan.evidence.push(evidence("placeholder", "отдельная заготовка"));
-        assert_eq!(core.finalize(&work, &scan, &llm, &PlagInfo::default(), "").violation, "ai");
+        let neutral=core.finalize(&work,&scan,&llm,&PlagInfo::default(),"");
+        assert!(neutral.violation.is_empty() && neutral.suspect.is_null());
+        assert_eq!(neutral.grade,5.0);
+        assert!(neutral.review.iter().any(|r|r.contains("заготовка")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

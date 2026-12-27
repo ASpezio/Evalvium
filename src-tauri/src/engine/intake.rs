@@ -11,6 +11,8 @@ use super::{
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+#[path="lms_archive.rs"]
+mod lms_archive;
 const LIMIT: usize = 1500;
 const STALE: &str = "После разбора изменились файлы или список работ. Откройте папку заново.";
 
@@ -236,6 +238,7 @@ pub(super) fn plan(core: &Core, p: &Json) -> Result<Json, String> {
     if vault::is_locked_in(&core.data_dir) {
         return Err("Откройте хранилище".into());
     }
+    if !p.get("lms_mode").str_or("").is_empty() { return lms_archive::plan(core,p); }
     let paths = p.get("paths").str_list();
     let check_authors = p.get("review_authors").bool_or(false)
         && core
@@ -340,7 +343,10 @@ fn checked(row: &Json) -> Result<(String, Vec<u8>), String> {
 
 pub(super) fn apply(core: &Core, p: &Json) -> Result<Json, String> {
     let paths = p.get("paths").str_list();
-    let mut available: HashSet<_> = files(core, &paths)?.0.into_iter().collect();
+    if !p.get("lms_mode").str_or("").is_empty() { return lms_archive::apply(core,p); }
+    apply_files(core,p,files(core,&paths)?.0.into_iter().collect())
+}
+fn apply_files(core: &Core, p: &Json, mut available: HashSet<String>) -> Result<Json,String> {
     let mut groups: BTreeMap<i64, Vec<&Json>> = BTreeMap::new();
     let mut fresh = Vec::new();
     {

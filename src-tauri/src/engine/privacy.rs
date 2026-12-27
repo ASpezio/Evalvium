@@ -31,6 +31,7 @@ fn route_signature(st: &Json, providers: &[Provider]) -> String {
     }
     // A resumed two-pass batch must not mix an old draft with a new teacher instruction.
     // Keep old checkpoints compatible when no scoped instructions exist.
+    if !st.get("ai_assist").is_null(){params.set("ai_assist",st.get("ai_assist").clone());}
     if !st.get("set_instructions").as_obj().is_empty() {
         params.set("set_instructions", st.get("set_instructions").clone());
     }
@@ -41,7 +42,10 @@ fn route_signature(st: &Json, providers: &[Provider]) -> String {
 }
 
 pub fn route_key(core: &Core, provider: &Provider) -> String {
-    route_signature(&core.settings(), &route(core, provider, false))
+    let mut providers=route(core,provider,false);
+    if let Ok(Some(p))=super::course_assist::economy(core,provider){providers.insert(0,p);}
+    let base=route_signature(&core.settings(),&providers);
+    match super::course_assist::revision(core){Ok(s) if s.is_empty()=>base,Ok(s)=>digest(&Json::obj().with("route",base).with("course",s)),Err(_)=>String::new()}
 }
 
 fn destination(p: &Provider) -> Result<Json, String> {
@@ -120,7 +124,12 @@ pub fn preview(core: &Core, action: &str, ids: &[String]) -> Result<Json, String
         .ok_or("Выберите модель на шаге «Модель».")?;
     let st = core.settings();
     let trial = action == "trial_start";
-    let providers = route(core, &primary, trial);
+    let mut providers = route(core, &primary, trial);
+    if trial { if let Some(p)=super::course_assist::ab(core,&primary)?{providers.push(p);} }
+    else if let Some(p)=super::course_assist::economy(core,&primary)?{providers.insert(0,p);}
+    let course = super::course_assist::validate_route(core,ids,&providers)?;
+    if course && st.get("mode").str_or("direct")!="direct" {return Err("Course-material mode requires direct grading".into())}
+    if trial && super::course_assist::config(core).get("ab").bool_or(false) && ids.len()!=1 {return Err("A/B compares exactly one submission".into())}
     let route_key = route_signature(&st, &providers);
     let destinations = providers.iter().map(destination).collect::<Result<Vec<_>, _>>()?;
     let masked = providers.iter().any(|p| !p.is_private());
@@ -169,11 +178,11 @@ pub fn preview(core: &Core, action: &str, ids: &[String]) -> Result<Json, String
         .with("images", has_photos).with("image_access", image_access)
         .with("agent", !trial && st.get("mode").as_str() == Some("agent"))
         .with("links", any_links).with("plugin", has_plugin)
-        .with("confirm", off_device || any_links || has_plugin || ignored > 0
+        .with("course_materials",course).with("economy",!trial && super::course_assist::config(core).get("economy").bool_or(false)).with("ab",trial && super::course_assist::config(core).get("ab").bool_or(false)).with("confirm", course || super::course_assist::config(core).get("economy").bool_or(false) || super::course_assist::config(core).get("ab").bool_or(false) && trial || off_device || any_links || has_plugin || ignored > 0
             || (!primary.is_private() && has_photos && image_access));
     // Не разрешаем использовать показанный локальный план для иной облачной
     // модели, повторной проверки, другой группы или иного режима отправки.
-    let proof = digest(&Json::obj().with("route", route_key).with("selection", versions).with("plan", plan.clone()));
+    let proof = digest(&Json::obj().with("route", route_key).with("selection", versions).with("course",super::course_assist::revision(core)?).with("plan", plan.clone()));
     Ok(plan.with("proof", proof))
 }
 

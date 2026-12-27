@@ -113,6 +113,15 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-welcome-"));
     await page.check('[name=frV][value=on]');await next();
     assert.equal(await page.locator('[name=frStorage][value=sqlite]').isDisabled(),true);
     await shot("03-storage-protection-narrow.png");await chooseStore("keep");assert.equal((await src.api("vault_status")).on,false);await next();
+    const passwordVault=["linux","macos"].includes((await state()).settings.platform_capabilities?.os);
+    const testPassword="synthetic-wizard-pass";
+    if(passwordVault){
+      await page.fill("#vaultNewPassword",testPassword);
+      await page.fill("#vaultRepeat","different");
+      assert.ok(await page.locator("#vaultPwApply").isDisabled());
+      await page.fill("#vaultRepeat",testPassword);
+      await page.click("#vaultPwApply");
+    }
     await page.locator("#enCopy").waitFor();await page.keyboard.press("Escape");
     await close();await page.locator("#photoTaskBtn").waitFor();
     assert.equal((await src.api("vault_status")).on,true);assert.equal((await state()).settings.first_run_route,"tasks");
@@ -137,6 +146,10 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-welcome-"));
     await page.click("#frSkip");await close();
     await page.goto("about:blank");await src.stop();
     const restarted=await pool.server(path.join(temp,"first"));
+    if(passwordVault){
+      assert.ok((await restarted.api("state")).vault_locked);
+      await restarted.api("vault_unlock",{password:testPassword});
+    }
     assert.equal((await restarted.api("state")).settings.first_run_route,"tasks");
     assert.equal((await restarted.api("vault_status")).on,true);
     assert.equal((await restarted.api("journal_storage_status")).backend,"json");

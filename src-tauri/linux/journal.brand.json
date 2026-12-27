@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "icon": [
+      "icons/journal/icon.png",
+      "icons/journal/icon.png"
+    ],
+    "linux": {
+      "deb": {
+        "desktopTemplate": "linux/journal.desktop.hbs"
+      }
+    }
+  }
+}

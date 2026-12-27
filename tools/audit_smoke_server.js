@@ -11,7 +11,7 @@ module.exports = function testServers() {
   const children = [];
   async function server(data, program = app) {
     fs.mkdirSync(data, {recursive:true});
-    const child = spawn(program, ["serve", "0", process.env.PV_UI_DIR || "ui"], {env:{...process.env, PROVERKA_DATA:data}, stdio:["ignore","ignore","pipe"]});
+    const child = spawn(program, ["serve", "0", process.env.PV_UI_DIR || "ui"], {env:{...process.env, EVALVIUM_DATA:data, PROVERKA_DATA:data}, stdio:["ignore","ignore","pipe"]});
     children.push(child);
     const lines = require("node:readline").createInterface({input:child.stderr,crlfDelay:Infinity});
     let base, diagnostic="";

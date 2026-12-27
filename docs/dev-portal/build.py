@@ -8,12 +8,13 @@ from pathlib import Path
 import re
 import shutil
 import sys
+import struct
 import unicodedata
 from urllib.parse import urlsplit, unquote
 
 BASE = Path(__file__).resolve().parent
 REPO = BASE.parent.parent
-GH = "https://github.com/ASpezio/Proverka-Zadaniy"
+GH = "https://github.com/ASpezio/Evalvium"
 BASELINE = "de2a1c0a0d8c08ab019c9f4d4e8afd931980a7db"
 # The package version comes from the source being built; pinned code links are
 # updated separately after checking their target paths and line numbers.
@@ -160,6 +161,62 @@ def normalize_links(files,out):
                 continue
             if u.fragment and unquote(u.fragment) not in files[other].ids:
                 raise ValueError(f'{name}: missing anchor {link}')
+def screenshot_size(path):
+    """Read intrinsic dimensions without Pillow: PNG and the three WebP headers."""
+    with path.open('rb') as f:
+        h=f.read(40)
+    if h[:8]==b'\x89PNG\r\n\x1a\n' and h[12:16]==b'IHDR':
+        return struct.unpack('>II',h[16:24])
+    if h[:4]==b'RIFF' and h[8:12]==b'WEBP':
+        kind=h[12:16]
+        if kind==b'VP8X':
+            return 1+int.from_bytes(h[24:27],'little'),1+int.from_bytes(h[27:30],'little')
+        if kind==b'VP8L' and h[20:21]==b'\x2f':
+            bits=int.from_bytes(h[21:25],'little')
+            return 1+(bits&0x3fff),1+((bits>>14)&0x3fff)
+        if kind==b'VP8 ' and h[23:26]==b'\x9d\x01\x2a':
+            return int.from_bytes(h[26:28],'little')&0x3fff,int.from_bytes(h[28:30],'little')&0x3fff
+    raise ValueError(f'Cannot read capture geometry: {path}')
+
+def apply_capture_dimensions(source,sizes):
+    """Reflow current screenshots using real dimensions, not the old capture grid."""
+    def dimensions(tag,name,x,y):
+        for key,value in ((x,sizes[name][0]),(y,sizes[name][1])):
+            tag=re.sub(r'\s'+re.escape(key)+r'="[^"]*"','',tag)
+            end='/>' if tag.endswith('/>') else '>'
+            tag=tag[:-len(end)]+f' {key}="{value}"'+end
+        return tag
+    def img(m):
+        tag=m.group(0);name=re.search(r'\bsrc="assets/media/([^"]+)"',tag)
+        return dimensions(tag,name.group(1),'width','height') if name and name.group(1) in sizes else tag
+    def link(m):
+        tag=m.group(0);name=re.search(r'\bhref="assets/media/([^"]+)"',tag)
+        if name and name.group(1) in sizes:
+            tag=re.sub(r'\sdata-focus-[xy]="[^"]*"','',tag)
+            if 'data-width=' in tag or 'data-height=' in tag:
+                tag=dimensions(tag,name.group(1),'data-width','data-height')
+        return tag
+    source=re.sub(r'<img\b[^>]*>',img,source)
+    source=re.sub(r'<a\b[^>]*>',link,source)
+    def story(m):
+        tag,body=m.group(1),m.group(2)
+        name=re.search(r'<img\b[^>]*src="assets/media/([^"]+)"',body)
+        if name and name.group(1) in sizes:
+            tag=dimensions(tag,name.group(1),'data-width','data-height')
+            tag=re.sub(r'\bdata-fx="[^"]*"','data-fx="0.5"',tag,count=1)
+            tag=re.sub(r'\bdata-fy="[^"]*"','data-fy="0.5"',tag,count=1)
+            tag=re.sub(r'\bdata-zoom="[^"]*"','data-zoom="1"',tag)
+        return tag+body
+    source=re.sub(r'(<article\b[^>]*class="story-scene"[^>]*>)(.*?</article>)',story,source,flags=re.S)
+    def figure(m):
+        figure=m.group(0)
+        name=re.search(r'<img\b[^>]*src="assets/media/([^"]+)"',figure)
+        if name and name.group(1) in sizes:
+            w,h=sizes[name.group(1)]
+            figure=re.sub(r'(<span class="tour-dim">)\d+ × \d+(</span>)',rf'\g<1>{w} × {h}\g<2>',figure,count=1)
+        return figure
+    return re.sub(r'<figure\b[^>]*class="tour-frame"[^>]*>.*?</figure>',figure,source,flags=re.S)
+
 def run(out):
     out.mkdir(parents=True,exist_ok=True)
     (out/'assets').mkdir(exist_ok=True)
@@ -173,13 +230,18 @@ def run(out):
     media_dir.mkdir(exist_ok=True)
     for folder,files in [('screenshots',('works.png','check.png','docview.png','report.png','journal.png','attendance.png','stats.png','competencies.png','tasks.png','report-dark.png','report-teacher.png','subject-checks.png','model.png','look.png','settings.png','generator.png','passport.png','mcplog.png','task-photo.png','model-checkers.png','drawio-preview.png','legacy-doc.png','legacy-xls.png','legacy-ppt.png','open-rtf.png','open-ods.png','open-odp.png','export-result.png','visio-preview.png','xmind-preview.png','ai-assistant-entry.png','ai-assistant-workspace.png','ai-assistant-conversation.png','provider-wizard.png','first-run-dialog.png','journal-storage-sqlite.png','handwritten-photo-editor.png','journal-student.png','passport-intervals.png','comparison-excel.png','pptx-fidelity.png','review-compact.png','ppt-reference.png','smartart-cache.png','shape-paint.png')),('media',('journal-export.gif','journal-practice.gif'))]:
         for filename in files:shutil.copyfile(REPO/'docs'/folder/filename, media_dir/filename)
-    for filename in ('style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-terminal.webp', 'style-neon.webp', 'style-archive.webp', 'style-orbit.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'):
+    # Actual newer UI captures from a disposable synthetic Precision profile.
+    for filename in ('evalvium-precision-works.png', 'evalvium-precision-journal.png', 'evalvium-precision-report.png', 'evalvium-precision-settings.png', 'evalvium-precision-onboarding.png', 'evalvium-precision-dark.png', 'evalvium-precision-styles.png'):
+        shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
+    for filename in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-terminal.webp', 'style-neon.webp', 'style-archive.webp', 'style-orbit.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'):
         shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
     for filename in ('journal-practice.webm','journal-export.webm','journal-practice-poster.webp','journal-export-poster.webp','journal-practice-missing.webp','journal-practice-review.webp','task-creation.gif','task-creation.webm','task-creation-poster.webp','work-intake.gif','work-intake.webm','work-intake-poster.webp','model-diagnostics.gif','model-diagnostics.webm','model-diagnostics-poster.webp','two-pass-setup.gif','two-pass-setup.webm','two-pass-setup-poster.webp','task-editor-live.gif','task-editor-live.webm','task-editor-live-poster.webp','journal-entry-live.gif','journal-entry-live.webm','journal-entry-live-poster.webp'):
         shutil.copyfile(BASE/'assets'/'media'/filename,media_dir/filename)
     for filename in ('bitter-latin-wght-normal.woff2','bitter-cyrillic-wght-normal.woff2','bitter-OFL.txt',
                      'jetbrains-mono-latin-wght-normal.woff2','jetbrains-mono-cyrillic-wght-normal.woff2','jetbrains-mono-OFL.txt'):
         shutil.copyfile(fonts/filename,out/'assets'/filename)
+    sizes={p.name:screenshot_size(p) for p in media_dir.iterdir() if p.suffix.lower() in ('.png','.webp')}
+    (out/'assets'/'capture-sizes.js').write_text('window.PV_CAPTURE_SIZES='+json.dumps(sizes,separators=(',',':'))+';\n',encoding='utf-8')
     parts={}; records=[]; parsers={}
     for i,(src,slug,label,headline,desc,ico,tint) in enumerate(BOOK,1):
         content,p=read_part(src)
@@ -203,9 +265,10 @@ def run(out):
         styles=''.join('<link rel="stylesheet" href="assets/'+x+'.css">' for x in addons)
         styles+='<link rel="stylesheet" href="assets/brand-book.css">'
         if current=='home':styles+=''.join('<link rel="stylesheet" href="assets/'+x+'.css">' for x in ('home','brand-home','living-hero','live-review','spatial'))
+        styles+='<link rel="stylesheet" href="assets/precision.css">'
         scripts=''.join('<script defer src="assets/'+x+'.js"></script>' for x in addons)+('<script defer src="assets/living-hero.js"></script><script defer src="assets/live-review.js"></script><script defer src="assets/spatial.js"></script>' if current=='home' else '')+'<script defer src="assets/brand-book.js"></script>'
         return tpl('shell.html',TITLE=E(title),BASE_HREF=base_href,DESCRIPTION=E(description,quote=True),BODY=body,COVERFLAG=(' data-cover' if current=='home' else ''),BODYCLASS=('scene-home product-home' if current=='home' else 'scene-doc'),READING=('<progress class="folio-read js-only" value="0" max="100" aria-hidden="true"></progress>' if current=='home' else ''),NAV=nav(current),EXTRASTYLES=styles,EXTRASCRIPTS=scripts,ICON_SEARCH=icon('search'),ICON_THEME=icon('theme'),ICON_MENU=icon('menu'),ICON_CLOSE=icon('close'),ICON_GIT=icon('git'),ICON_UP=icon('up'),ICON_BOOK=icon('book'),MARK=logo,GH=GH,VERSION=BASE_VERSION,BASELINE=BASELINE,SHORT=BASELINE[:7])
-    def write(name,s):(out/name).write_text(s,encoding='utf-8')
+    def write(name,s):(out/name).write_text(apply_capture_dimensions(s,sizes),encoding='utf-8')
     deck=[]
     for i,(_,slug,label,headline,desc,ico,tint) in enumerate(BOOK,1):
         section_count=sum(r['tag']=='h2' for r in parts[slug][1].records)
@@ -221,7 +284,7 @@ def run(out):
         nodes.append(f'<a href="#trace-{i}" class="trace-node" data-node="{i}"'+(' aria-current="step"' if i==1 else '')+f'><span class="node-num">0{i}</span><span class="node-glyph">{icon(ico)}</span><strong>{name}</strong><code>{code}</code></a>')
         traces.append(f'<div class="trace-detail" id="trace-{i}"><span class="trace-step">УЗЕЛ 0{i} / 04</span><h3>{title}</h3><p>{desc}</p><a class="inline-cta" href="{href}">Разбор в главе {icon("arrow")}</a></div>')
     body=tpl('home.html',SPATIAL_HERO=tpl('spatial-hero.html'),LIVING_HERO=tpl('living-hero.html'),LIVE_REVIEW=tpl('live-review.html'),DECK=''.join(deck),SIDE_NAV=side_nav(''),ICON_CHEV=icon('chev'),NODES=''.join(nodes),TRACES=''.join(traces),COUNT=topics(len(records)-len(BOOK)),VERSION=BASE_VERSION,MEDIA=tpl('media.html'),DEMO=tpl('demo.html'),LAB=tpl('lab.html'),ICON_ARROW=icon('arrow'),ICON_UP=icon('up'),GH=GH)
-    write('index.html',shell('Проверка заданий · Руководство разработчика','Интерактивный путеводитель: первый вклад, код проверки, предметные правила журнала и выпуск приложения.',body,'home'))
+    write('index.html',shell('Evalvium · Документация и руководство','Интерактивный путеводитель: первый вклад, код проверки, предметные правила журнала и выпуск приложения.',body,'home'))
     for i,(src,slug,label,headline,desc,ico,tint) in enumerate(BOOK,1):
         html_part,p=parts[slug]; html_part=responsive_tables(html_part); toc=''.join(f'<a href="#{E(r["id"],quote=True)}">{E(r["head"])}</a>' for r in p.records if r['tag']=='h2')
         chapter_link=lambda direction,entry: f'<a class="turn" href="{entry[1]}.html"><span>{direction}</span><strong>{E(entry[2])} {icon("arrow")}</strong></a>'
@@ -231,7 +294,7 @@ def run(out):
         mobile_toc = '<details class="mobile-toc"><summary>Темы этой главы <span>'+topics(sum(r['tag']=='h2' for r in p.records))+'</span></summary><nav aria-label="Содержание главы">'+toc+'</nav></details>'
         html_part = html_part.replace('<h2', mobile_toc + '<h2', 1)
         body=tpl('chapter.html',SIDE_NAV=side_nav(slug),OL='0'+str(i),LABEL=E(label),HEADLINE=E(headline),TOC=toc,PART=html_part,PREV=prev,NEXT=nxt,ICON_CHEV=icon('chev'),ICON_BOOK=icon('book'),TINT=tint,SECTION_COUNT=sum(r['tag']=='h2' for r in p.records))
-        write(slug+'.html',shell(p.title+' · Проверка заданий',desc,body,slug))
+        write(slug+'.html',shell(p.title+' · Evalvium',desc,body,slug))
     # The index can be browsed with scripts turned off. Full-text filtering only
     # refines links already present in HTML; the guide remains the single source.
     notes = {
@@ -348,8 +411,8 @@ def run(out):
         '<div class="ix-tally"><span id="ix-count" role="status">'+topics(total)+'</span><span class="ix-tally-line" aria-hidden="true"></span><button type="button" class="ix-reset" hidden>Сбросить фильтры</button></div>'
         '<div class="ix-contents" id="ix-list">'+''.join(groups)+'</div><p class="ix-empty" hidden><strong>Такой темы не нашлось.</strong> Попробуйте часть слова, имя команды или другую главу.</p></div></main>'
     )
-    write('search.html',shell('Указатель тем · Проверка заданий','Поиск по всем главам и список тем в документации.',body))
-    write('404.html',shell('Страница не найдена · Проверка заданий','Запрошенной страницы нет.','<main id="main" class="wrap search-page"><p class="overline">404 / Страница не найдена</p><h1>Такой главы нет</h1><p>Возможно, адрес изменился. Откройте справочник и найдите тему по названию.</p><a class="button" href="index.html">На главную</a></main>',base_href='<base href="/Proverka-Zadaniy/">'))
+    write('search.html',shell('Указатель тем · Evalvium','Поиск по всем главам и список тем в документации.',body))
+    write('404.html',shell('Страница не найдена · Evalvium','Запрошенной страницы нет.','<main id="main" class="wrap search-page"><p class="overline">404 / Страница не найдена</p><h1>Такой главы нет</h1><p>Возможно, адрес изменился. Откройте справочник и найдите тему по названию.</p><a class="button" href="index.html">На главную</a></main>',base_href='<base href="/Evalvium/">'))
     write('.nojekyll','')
     print(f'{len(BOOK)} chapters; {len(records)-len(BOOK)} indexed sections; {out}')
 if __name__=='__main__':

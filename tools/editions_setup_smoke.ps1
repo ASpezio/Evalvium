@@ -8,13 +8,13 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hoste
 . (Join-Path $PSScriptRoot 'editions.ps1')
 Test-EditionAssets -WithSetups -Report
 $key = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy'
-foreach ($path in @("HKCU:\$key", "HKLM:\$key", "$env:APPDATA\proverka", "$env:APPDATA\ru.pspu.proverka")) {
+foreach ($path in @("HKCU:\$key", "HKLM:\$key", "$env:APPDATA\evalvium", "$env:APPDATA\proverka", "$env:APPDATA\ru.pspu.proverka")) {
     if (Test-Path -LiteralPath $path) { throw "Нужен чистый профиль: найден $path" }
 }
 $root = Join-Path $env:RUNNER_TEMP ("proverka-editions-" + [guid]::NewGuid())
 New-Item -ItemType Directory -Path $root | Out-Null
 $links = @('DesktopDirectory','Programs') | ForEach-Object {
-    Join-Path ([Environment]::GetFolderPath($_)) 'Проверка заданий.lnk'
+    Join-Path ([Environment]::GetFolderPath($_)) 'Evalvium.lnk'
 }
 
 foreach ($link in $links) {
@@ -102,21 +102,21 @@ function Install-Edition([string]$Id, [string]$Dir, [string]$Seed, [string[]]$Pa
     # Маркер — только прежнее предпочтение для полной версии. Сравнить его
     # одного недостаточно: проверяем точный EXE, справку и ярлыки.
     if ([IO.File]::ReadAllText("$Dir\proverka-mode.txt") -cne $Seed) { throw "В $Dir ожидался маркер $Seed" }
-    $app = "$Dir\Проверка заданий.exe"
+    $app = Join-Path $Dir $spec.Exe
     if ((Get-FileHash -LiteralPath $app).Hash -ne (Get-FileHash (Join-Path $dist $spec.Exe)).Hash) { throw "Установлен не $($spec.Exe)" }
     if ((Get-FileHash "$Dir\ИНСТРУКЦИЯ.md").Hash -ne (Get-FileHash (Join-Path $project $spec.Manual)).Hash) { throw "Чужая справка в $Dir" }
-    $extra = Get-ChildItem -LiteralPath $Dir -Recurse -File -Filter '*.exe' | Where-Object { $_.FullName -notin $app,"$Dir\Удалить.exe" }
+    $extra = Get-ChildItem -LiteralPath $Dir -Recurse -File -Filter '*.exe' | Where-Object { $_.FullName -notin $app,"$Dir\Evalvium-Uninstall.exe" }
     if ($extra) { throw "Лишние EXE: $extra" }
     $icon = $app
     if ($Id -ne 'full') {
         $icon = Join-Path $Dir ([IO.Path]::ChangeExtension($spec.Exe, 'ico'))
         if ((Get-FileHash $icon).Hash -ne (Get-FileHash (Join-Path $project $spec.Icon)).Hash) { throw "Не тот значок $icon" }
     }
-    if (Get-ChildItem -LiteralPath $Dir -File -Filter 'Proverka-*.ico' | Where-Object { $_.FullName -ne $icon }) {
+    if (Get-ChildItem -LiteralPath $Dir -File -Filter 'Evalvium-*.ico' | Where-Object { $_.FullName -ne $icon }) {
         throw 'Остался значок другой сборки'
     }
     $reg = Get-ItemProperty "HKCU:\$key"
-    if ($reg.InstallLocation -ne $Dir -or $reg.Edition -ne $Id -or $reg.DisplayIcon -ne "$icon,0") { throw "Неверная запись об установке $Id" }
+    if ($reg.InstallLocation -ne $Dir -or $reg.Edition -ne $Id -or $reg.ExecutableName -ne $spec.Exe -or $reg.DisplayIcon -ne "$icon,0") { throw "Неверная запись об установке $Id" }
     foreach ($link in $links) {
         if (-not (Test-Path -LiteralPath $link -PathType Leaf)) { throw "Нет ярлыка $link" }
         [EditionShortcut]::Check($link, $app, $icon)
@@ -125,8 +125,8 @@ function Install-Edition([string]$Id, [string]$Dir, [string]$Seed, [string[]]$Pa
 }
 
 function Remove-TestInstall([string]$Dir) {
-    Run-Setup "$Dir\Удалить.exe" @('/S', "_?=$Dir")
-    foreach ($item in $links + @("$Dir\proverka-mode.txt", "$Dir\Проверка заданий.exe", "$Dir\Proverka-Journal.ico", "$Dir\Proverka-Checking.ico")) {
+    Run-Setup "$Dir\Evalvium-Uninstall.exe" @('/S', "_?=$Dir")
+    foreach ($item in $links + @("$Dir\proverka-mode.txt", "$Dir\Evalvium.exe", "$Dir\Evalvium-Journal.exe", "$Dir\Evalvium-Checking.exe", "$Dir\Evalvium-Journal.ico", "$Dir\Evalvium-Checking.ico")) {
         if (Test-Path -LiteralPath $item) { throw "После удаления остался $item" }
     }
 }
@@ -156,9 +156,58 @@ foreach ($id in 'journal','checking','checking','full') {
     }
 }
 $relocated = Join-Path $root 'Новая папка'
-Install-Edition full $relocated journal @('/S', "/D=$relocated")
-if ([IO.File]::ReadAllText("$relocated\data_location.txt") -ne $data) { throw 'Потерян путь к данным при смене папки программы' }
-Remove-TestInstall $relocated
+$rejected = Start-Process -FilePath (Join-Path $dist $editions.full.Setup) -ArgumentList @('/S', "/D=$relocated") -Wait -PassThru
+if ($rejected.ExitCode -eq 0 -or !(Test-Path "$second\Evalvium.exe") -or (Test-Path "$relocated\Evalvium.exe")) { throw 'Опасная смена папки обновления не отклонена' }
+if ([IO.File]::ReadAllText("$second\data_location.txt") -ne $data) { throw 'Потерян прежний путь к данным' }
+Remove-TestInstall $second
+foreach ($file in $before) {
+    if ((Get-FileHash -LiteralPath $file.Path).Hash -ne $file.Hash) { throw "Тихое удаление изменило данные профиля $($file.Path)" }
+}
+
+# A registered legacy installation. Inert filesystem test: no old
+# uninstaller, profile migration, SQLite copy or live 2.6.4 process.
+$legacy = Join-Path $root 'Старая папка программы'
+$legacyData = Join-Path $root 'Старые данные'
+New-Item -ItemType Directory -Force $legacy,$legacyData | Out-Null
+$legacyExe = Join-Path $legacy 'Проверка заданий.exe'
+Copy-Item -LiteralPath (Join-Path $dist $editions.full.Exe) -Destination $legacyExe
+[IO.File]::WriteAllText("$legacy\proverka-mode.txt",'checking')
+[IO.File]::WriteAllText("$legacy\data_location.txt",$legacyData,[Text.Encoding]::Unicode)
+[IO.File]::WriteAllText("$legacy\Удалить.exe",'old-uninstaller-must-not-run')
+[IO.File]::WriteAllText("$legacy\keep.txt",'unrelated program-directory file')
+[IO.File]::WriteAllText("$legacyData\settings.json",'{"onboarded":true}')
+[IO.File]::WriteAllText("$legacyData\journal.json",'PV-JOURNAL-SQLITE:1')
+[IO.File]::WriteAllBytes("$legacyData\journal.sqlite3",[byte[]](0..127))
+[IO.File]::WriteAllBytes("$legacyData\journal.sqlite3-wal",[byte[]](128..255))
+$legacyBefore = @(Get-ChildItem -LiteralPath $legacyData -File | Get-FileHash)
+$pointerBefore = Get-FileHash "$legacy\data_location.txt"
+$oldHash = Get-FileHash $legacyExe
+New-Item "HKCU:\$key" -Force | Out-Null
+foreach ($pair in @{InstallLocation=$legacy;DisplayName='Проверка заданий';DisplayVersion='2.6.4';Edition='full';UninstallString=('"'+$legacy+'\Удалить.exe"')}.GetEnumerator()) {
+    New-ItemProperty "HKCU:\$key" -Name $pair.Key -Value $pair.Value -PropertyType String -Force | Out-Null
+}
+$bridgeSetup = Join-Path $dist $editions.full.Setup
+function Reject-Bridge([string[]]$Params) {
+    $p = Start-Process $bridgeSetup -ArgumentList $Params -Wait -PassThru
+    if ($p.ExitCode -eq 0) { throw 'Небезопасный переход принят' }
+    if ((Get-FileHash $legacyExe).Hash -ne $oldHash.Hash) { throw 'Прежняя программа изменена при отказе' }
+    if ((Get-ItemProperty "HKCU:\$key").DisplayVersion -ne '2.6.4') { throw 'Запись о прежней установке изменена при отказе' }
+    foreach ($f in $legacyBefore) { if ((Get-FileHash $f.Path).Hash -ne $f.Hash) { throw 'Профиль изменён при отказе' } }
+}
+Reject-Bridge @('/S','/EVALVIUMBRIDGE',"/D=$relocated")
+Reject-Bridge @('/S','/EVALVIUMBRIDGE',"/DATA=$data","/D=$legacy")
+$held = [IO.File]::Open($legacyExe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+try { Reject-Bridge @('/S','/EVALVIUMBRIDGE',"/D=$legacy") } finally { $held.Dispose() }
+$linksOld = @('DesktopDirectory','Programs') | ForEach-Object {Join-Path ([Environment]::GetFolderPath($_)) 'Проверка заданий.lnk'}
+$sh = New-Object -ComObject WScript.Shell
+foreach ($lnk in $linksOld) { $s = $sh.CreateShortcut($lnk); $s.TargetPath=$legacyExe; $s.Save() }
+Install-Edition full $legacy checking @('/S','/EVALVIUMBRIDGE',"/D=$legacy")
+if ((Test-Path $legacyExe) -or (Test-Path "$legacy\Удалить.exe")) { throw 'Прежний exe/удалитель остался после перехода' }
+if ((Get-FileHash "$legacy\data_location.txt").Hash -ne $pointerBefore.Hash) { throw 'Указатель данных изменился' }
+if ([IO.File]::ReadAllText("$legacy\keep.txt") -ne 'unrelated program-directory file') { throw 'Чужой файл затронут' }
+foreach ($f in $legacyBefore) {if ((Get-FileHash $f.Path).Hash -ne $f.Hash) {throw 'Профиль или SQLite изменён'}}
+foreach ($lnk in $linksOld) {if (Test-Path $lnk) {throw 'Прежний ярлык остался'}}
+Remove-TestInstall $legacy
 
 # Даже до первого запуска начальный выбор сохраняется при возврате к полной.
 $third = Join-Path $root 'Программа 3'
@@ -174,4 +223,5 @@ $fourth = Join-Path $root 'Старый профиль'
 Install-Edition checking $fourth full @('/S', "/D=$fourth")
 if ([IO.File]::ReadAllText("$saved\settings.json") -cne '{"onboarded":true}') { throw 'Изменены сохранённые настройки профиля' }
 Remove-TestInstall $fourth
+if ([IO.File]::ReadAllText("$saved\settings.json") -cne '{"onboarded":true}') { throw 'Тихое удаление изменило обычный профиль' }
 Write-Host 'Три разных EXE, чистая установка, замена, обновление и возврат без потери профиля: OK'

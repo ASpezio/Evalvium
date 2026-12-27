@@ -157,7 +157,7 @@ fn sid(worker: bool) -> Result<Sid, String> {
     } else {
         "ASpezio.Proverka.Subject.v1"
     });
-    let display = wide("Проверка заданий — Python");
+    let display = wide("Evalvium — Python");
     let code = unsafe {
         let hr = CreateAppContainerProfile(
             name.as_ptr(),

@@ -1089,6 +1089,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "evalvium"
+version = "3.0.0"
+dependencies = [
+ "aes-gcm",
+ "argon2",
+ "chacha20poly1305",
+ "libc",
+ "libloading",
+ "pbkdf2",
+ "rusqlite",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-notification",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "ureq",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
+ "zeroize",
+]
+
+[[package]]
 name = "event-listener"
 version = "5.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2954,28 +2979,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "proverka-zadaniy"
-version = "2.6.4"
-dependencies = [
- "aes-gcm",
- "argon2",
- "chacha20poly1305",
- "pbkdf2",
- "rusqlite",
- "sha2",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-notification",
- "tauri-plugin-single-instance",
- "tempfile",
- "ureq",
- "webview2-com",
- "windows",
- "zeroize",
 ]
 
 [[package]]

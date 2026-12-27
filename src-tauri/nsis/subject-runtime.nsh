@@ -8,7 +8,7 @@
   !ifdef MUI_FINISHPAGE_RUN_FUNCTION
     !undef MUI_FINISHPAGE_RUN_FUNCTION
   !endif
-  !define MUI_FINISHPAGE_RUN_FUNCTION LaunchProverka
+  !define MUI_FINISHPAGE_RUN_FUNCTION LaunchEvalvium
 
   Function ShowSubjectOption
     StrCpy $SubjectCheckbox ""
@@ -46,7 +46,14 @@
     ${EndIf}
   FunctionEnd
 
-  Function LaunchProverka
+  Function LaunchEvalvium
+    !ifdef EDITION
+      ${If} $AllUsers == 1
+      ${OrIf} $IsAdmin == 1
+        MessageBox MB_ICONINFORMATION "Откройте Evalvium из меню «Пуск» обычным способом после завершения установки."
+        Return
+      ${EndIf}
+    !endif
     StrCpy $0 ${BST_UNCHECKED}
     ${If} $SubjectCheckbox != ""
       ${NSD_GetState} $SubjectCheckbox $0

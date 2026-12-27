@@ -3,17 +3,17 @@
 // Один профиль данных для всех модулей. «Проверка» использует общие списки
 // студентов и варианты, но не показывает и не заполняет журнал оценок.
 const AppModules = (() => {
-  const options = {
+  const options = () => ({
     /* @edition full */
-    full: ["Полная версия", "Проверка работ и журнал группы. Оценки из ведомости можно перенести в журнал."],
+    full: [uiTextAppModes("Полная версия", "Full edition"), uiTextAppModes("Проверка работ и журнал группы. Оценки из ведомости можно перенести в журнал.", "Grade submissions and keep a group gradebook. Transfer results from the grade sheet to the gradebook.")],
     /* @end */
     /* @edition journal */
-    journal: ["Только журнал", "Группы, оценки, посещаемость, аттестация и выгрузка. Подключать нейросеть не нужно."],
+    journal: [uiTextAppModes("Только журнал", "Gradebook only"), uiTextAppModes("Группы, оценки, посещаемость, аттестация и выгрузка. Подключать нейросеть не нужно.", "Groups, grades, attendance, assessment and export. No AI model needed.")],
     /* @end */
     /* @edition checking */
-    checking: ["Только проверка", "Задания, списки студентов, проверка и ведомость. Оценки выгружаются в файл без записи в журнал."]
+    checking: [uiTextAppModes("Только проверка", "Grading only"), uiTextAppModes("Задания, списки студентов, проверка и ведомость. Оценки выгружаются в файл без записи в журнал.", "Assignments, class lists, grading and grade sheets. Export grades to a file without updating the gradebook.")]
     /* @end */
-  };
+  });
   // Подставляется перед встраиванием ресурсов. Выбор из профиля существует только в полном комплекте.
   const fixed = /* @fixed */ "";
   const current = () => fixed || settings().app_mode || "full";
@@ -31,33 +31,35 @@ const AppModules = (() => {
   }
   function rail() {
     const mode = current();
-    if (document.body.dataset.appMode === mode) return;
+    const language = typeof PVI18n === "undefined" ? "ru" : PVI18n.getLanguage();
+    if (document.body.dataset.appMode === mode && document.body.dataset.railLanguage === language) return;
+    document.body.dataset.railLanguage = language;
     document.body.dataset.appMode = mode;
     let number = 0;
     for (const step of $$("#steps .step")) {
       step.hidden = !allowed(step.dataset.view);
       if (!step.hidden) $(".step-n", step).textContent = ++number;
     }
-    $("#steps").setAttribute("aria-label", checking() ? "Шаги" : "Журнал");
+    $("#steps").setAttribute("aria-label", checking() ? uiTextAppModes("Шаги", "Steps") : uiTextAppModes("Журнал", "Gradebook"));
     /* @edition checking */
     $("#modelPill").hidden = $(".rail .ai-note").hidden = !checking();
     /* @end */
-    $("#brandSub").textContent = full() ? "проверка студенческих работ" : options[mode][0];
+    $("#brandSub").textContent = full() ? uiTextAppModes("проверка студенческих работ", "student work assessment") : options()[mode][0];
     moveRibbon();
   }
   function section() {
-    if (fixed) return `<div class="set-sec" id="sModules"><h3>Модули</h3>
-      <b>${options[fixed][0]}</b><p class="small">${options[fixed][1]}</p>
-      <p class="small muted">Для переключения модулей установите полную версию приложения.</p>
+    if (fixed) return `<div class="set-sec" id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
+      <b>${options()[fixed][0]}</b><p class="small">${options()[fixed][1]}</p>
+      <p class="small muted">${uiTextAppModes("Для переключения модулей установите полную версию приложения.", "Install the full edition to switch between modules.")}</p>
     </div>`;
     /* @edition full */
-    return `<div class="set-sec" id="sModules"><h3>Модули</h3>
-      <label class="field"><span>Режим работы</span>
-      <select class="select input" id="sMode">${Object.entries(options).map(([id, [name]]) =>
+    return `<div class="set-sec" id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
+      <label class="field"><span>${uiTextAppModes("Режим работы", "App mode")}</span>
+      <select class="select input" id="sMode">${Object.entries(options()).map(([id, [name]]) =>
         `<option value="${id}" ${current() === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>
       <p class="small" id="sModeHint" aria-live="polite"></p>
-      <p class="small muted">Смена режима не удаляет данные и настройки. Вернуться можно здесь же, без переустановки.</p>
-      <button class="btn primary" id="sModeApply" disabled>Применить</button>
+      <p class="small muted">${uiTextAppModes("Смена режима не удаляет данные и настройки. Вернуться можно здесь же, без переустановки.", "Switching modes keeps your data and settings. Switch back here without reinstalling.")}</p>
+      <button class="btn primary" id="sModeApply" disabled>${uiTextAppModes("Применить", "Apply")}</button>
     </div>`;
     /* @end */
   }
@@ -66,13 +68,13 @@ const AppModules = (() => {
     const select = $("#sMode"), button = $("#sModeApply"), hint = $("#sModeHint");
     const update = () => {
       button.disabled = select.value === current();
-      hint.textContent = options[select.value][1];
+      hint.textContent = options()[select.value][1];
     };
     select.onchange = update;
     update();
     button.onclick = async () => {
       if (select.value === current()) return;
-      if (subjectInstalling) return toast("Дождитесь установки предметных модулей.", "err");
+      if (subjectInstalling) return toast(uiTextAppModes("Дождитесь установки предметных модулей.", "Wait for the subject modules to finish installing."), "err");
       select.disabled = button.disabled = true;
       try {
         const mode = select.value;
@@ -85,7 +87,7 @@ const AppModules = (() => {
         updateRail();
         go(allowed(S.view) ? S.view : home());
         if (checking()) extractPdfs();
-        toast(`Режим: ${options[mode][0]}`);
+        toast(`${uiTextAppModes("Режим:", "Mode:")} ${options()[mode][0]}`);
       } catch (e) {
         select.disabled = false;
         update();
@@ -96,11 +98,11 @@ const AppModules = (() => {
   }
   /* @edition checking */
   async function roster() {
-    if (BlindReview.active()) return toast("Сначала верните ФИО в разделе «Работы студентов».");
+    if (BlindReview.active()) return toast(uiTextAppModes("Сначала верните ФИО в разделе «Работы студентов».", "First restore names under Student submissions."));
     try {
       const groups = groupsList().map(g => g.name).filter(Boolean);
-      const group = groups.length ? await askChoice("Список студентов и варианты",
-        [["new", "Новая группа"], ...groups.map((name,i) => [String(i), name])]) : "new";
+      const group = groups.length ? await askChoice(uiTextAppModes("Список студентов и варианты", "Students and variants"),
+        [["new", uiTextAppModes("Новая группа", "New group")], ...groups.map((name,i) => [String(i), name])]) : "new";
       if (!group) return;
       await loadJournal();
       editRoster(group === "new" ? "" : groups[Number(group)]);
@@ -113,3 +115,7 @@ const AppModules = (() => {
     /* @end */
   };
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextAppModes(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

@@ -54,8 +54,13 @@ pub fn journal_view(core: &Arc<Core>, _: &Json) -> Json {
 
 pub fn dispatch(core: &Arc<Core>, method: &str, payload: &str) -> Result<String, String> {
     #[cfg(not(feature = "journal-only"))]
-    if method.starts_with("chat_") { return super::chat::dispatch(core,method,payload); }
+    if method.starts_with("chat_") { return super::chat::dispatch(core,method,payload).inspect_err(|e|super::friendly_errors::record(core,method,e)); }
     let p = if payload.trim().is_empty() { Json::obj() } else { json::parse(payload)? };
+    // These capabilities do not come from user settings or imported archives.
+    if method=="enterprise_status" { return Ok(super::enterprise::status().to_string()); }
+    if method=="enterprise_audit_clear" { return super::enterprise::audit_control(&core.data_dir,&p).map(|j|j.to_string()); }
+    super::enterprise::authorize(&core.data_dir,method,&p)?;
+    if super::enterprise::portable() && method=="autostart" {return Ok(Json::obj().with("supported", false).with("enabled",false).with("minimized",false).to_string());}
     // часовой пояс компьютера (для дат в ведомости) — интерфейс присылает с каждым вызовом
     if let Some(tz) = p.get("tz").as_f64() {
         report::TZ_MIN.store(tz as i64, Ordering::Relaxed);
@@ -65,7 +70,15 @@ pub fn dispatch(core: &Arc<Core>, method: &str, payload: &str) -> Result<String,
         let msg = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
         core.log(&format!("Внутренняя ошибка в «{}»: {}", method, msg));
         format!("Внутренняя ошибка ({}). Подробности — в журнале MCP на шаге «Проверка».", msg)
-    })??;
+    }).and_then(|v|v).inspect_err(|e|super::friendly_errors::record(core,method,e));
+    super::enterprise::note_operation(&core.data_dir,method,r.is_ok());
+    let r=r?;
+    // Imports can report individual read failures in a successful response.
+    if matches!(method,"add_paths"|"operation_apply"|"moodle_import"|"moodle_ws_fetch") {
+        for error in r.get("errors").as_arr().iter().filter_map(|x|x.as_str()) {
+            super::friendly_errors::record(core,method,error);
+        }
+    }
     Ok(r.to_string())
 }
 
@@ -81,6 +94,10 @@ const LOCKED_WHILE_RUNNING: &[&str] = &[
     "set_deadline",
     "set_subject",
     "roster_import",
+    "journal_workbench_roster_apply",
+    "journal_workbench_template_apply",
+    "journal_workbench_undo",
+    "journal_workbench_redo",
     "programs_save",
     "journal_clear",
     "journal_topic",
@@ -136,6 +153,7 @@ const LOCKED_WHILE_RUNNING: &[&str] = &[
     "journal_student",
     "undo",
     "backup_restore",
+    "version_history_restore",
     "local_stop",
     "local_use",
     // Во время прогона ws содержит промежуточные разборы, а исходники
@@ -153,6 +171,7 @@ const LOCKED_WHILE_RUNNING: &[&str] = &[
     "learning_export",
     "stats_export",
     "feedback_packet",
+    "review_teacher_export",
     "feedback_pdf",
     "import_all",
     "update_apply",
@@ -227,17 +246,20 @@ fn write_journal_export(core: &Core, path: &str, bytes: &[u8]) -> Result<(), Str
 }
 
 fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
-    let _transition = (method.starts_with("journal_") || method.starts_with("validation_") || LOCKED_WHILE_RUNNING.contains(&method) || matches!(method,
-        "state" | "work" | "journal" | "intake_plan" | "operation_history" | "set_override" | "set_deadline" | "moodle_import_grades" | "moodle_ws_grades" | "moodle_ws_fetch" |
+    let _transition = (method.starts_with("journal_") || (method.starts_with("course_assist_") && method!="course_assist_ai") || method.starts_with("review_draft_") || method.starts_with("validation_") || LOCKED_WHILE_RUNNING.contains(&method) || matches!(method,
+        "state" | "work" | "journal" | "intake_plan" | "operation_history" | "version_history_list" | "version_history_preview" | "version_history_create" | "version_history_restore" | "set_override" | "set_deadline" | "moodle_import_grades" | "moodle_ws_grades" | "moodle_ws_fetch" |
         "set_work_tag" | "review_preset" | "start_check" | "check_privacy" | "resume_check" | "trial_start" | "enqueue" | "journal_retry" | "set_settings" |
         "vault_lock" | "vault_presence" | "vault_disable" | "vault_password" | "vault_enable"
     )).then(|| core.run_transition.lock().unwrap_or_else(|e| e.into_inner()));
-    if core.update_exiting.load(Ordering::SeqCst) { return Err("Приложение завершает работу для обновления.".into()); }
     // До снимка отмены, в том числе для обёрнутых массовых команд.
     let (target, args) = if matches!(method, "operation_preview" | "operation_apply") {
         (p.get("target").as_str().unwrap_or(""), p.get("params"))
     } else { (method, p) };
     core.app_mode().check(target, args)?;
+    #[cfg(not(feature="journal-only"))]
+    if matches!(method,"start_check"|"resume_check"|"trial_start"|"enqueue"|"validation_start"|"set_app_mode") && super::semantic_compare::busy(core){
+        return Err(super::semantic_compare::language(core,"Дождитесь окончания локального сравнения текстов.","Wait for the local text comparison to finish."));
+    }
     #[cfg(not(feature="journal-only"))]
     if matches!(method,"start_check"|"resume_check"|"trial_start"|"enqueue") && super::chat::busy(core){
         return Err("Модель занята чатом. Завершите диалог или остановите запрос и дождитесь завершения транспорта.".into());
@@ -254,7 +276,7 @@ fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
         let settings_lock = method == "set_settings" && {
             // во время проверки можно менять только то, что не влияет на неё: оформление, звук, трей
             let s = p.get("settings");
-            s.as_obj().iter().any(|(k, _)| !matches!(k.as_str(), "theme" | "look_style" | "font_ui" | "font_head" | "font_size" | "sound" | "sound_volume" | "sound_pack" | "sound_scheme" | "sound_bindings" | "sound_library" | "animations" | "tray" | "notify" | "updates" | "ui" | "chat_layout" | "custom_themes" | "custom_styles" | "custom_fonts" | "teacher" | "sound_events" | "journal_opts" | "attestation_rules" | "csv_encoding" | "csv_sep" | "subjects" | "reminders" | "backup" | "perf"))
+            s.as_obj().iter().any(|(k, _)| !matches!(k.as_str(), "ui_language" | "theme" | "look_style" | "font_ui" | "font_head" | "font_size" | "sound" | "sound_volume" | "sound_pack" | "sound_scheme" | "sound_bindings" | "sound_library" | "animations" | "tray" | "notify" | "updates" | "ui" | "chat_layout" | "custom_themes" | "custom_styles" | "custom_fonts" | "teacher" | "sound_events" | "journal_opts" | "attestation_rules" | "csv_encoding" | "csv_sep" | "subjects" | "reminders" | "backup" | "perf"))
         };
         let append = match method {
             "operation_preview" | "operation_apply" => super::operations::journal_only(target, args),
@@ -292,11 +314,11 @@ fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
                     return Err("Файлы изменились. Откройте карточку заново.".into());
                 }
             }
-            "feedback_packet" | "feedback_pdf" | "export_feedback" | "start_check" | "trial_start" | "merge_works" => {
+            "feedback_packet" | "feedback_pdf" | "review_teacher_export" | "export_feedback" | "start_check" | "trial_start" | "merge_works" => {
                 let ids = p.get("ids").str_list();
                 core.refresh_revisions(true, |w| ids.is_empty() || ids.contains(&w.id));
             }
-            "resume_check" | "finish_checkpoint" | "journal" | "journal_add" | "journal_preview"
+            "resume_check" | "finish_checkpoint" | "journal" | "journal_teacher_export" | "journal_add" | "journal_preview"
             | "journal_export" | "report_preview" | "export" | "moodle_ws_push" | "moodle_export_gradebook"
             | "journal_student_report" | "export_research" | "export_oral" | "stats_export"
             | "moodle_import" | "moodle_grades" | "operation_restore" | "operation_apply" | "learning" | "learning_export" => {
@@ -339,6 +361,7 @@ fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
         "journal_lesson" if p.get("remove").bool_or(false) => Some("удаление занятия"),
         "journal_lessons_add" => Some("занятия"),
         "journal_marks" => Some("отметки посещаемости"),
+        "journal_set" => Some("оценка или комментарий журнала"),
         "journal_import_xlsx" if !p.get("dry").bool_or(true) => Some("загрузка журнала из Excel"),
         "journal_topics_move" if p.get("move").bool_or(false) => Some("перенос тем в другую группу"),
         "moodle_ws_dates" | "moodle_ics_dates" if !p.get("dry").bool_or(true) => Some("сроки из Moodle"),
@@ -347,15 +370,23 @@ fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
         _ => None,
     };
     let journal_undo = matches!(method,
-        "journal_marks" | "journal_lessons_add" | "journal_lesson" | "journal_attendance_clear" |
+        "journal_set" | "journal_marks" | "journal_lessons_add" | "journal_lesson" | "journal_attendance_clear" |
         "journal_group_rule" | "journal_group_grade" | "journal_semester_credit" |
         "journal_attestation_fix" | "journal_fill" | "journal_calcs");
+    #[cfg(not(feature="checking-only"))]
+    super::journal_versions::before(core,method,p)?;
+    #[cfg(not(feature="journal-only"))]
+    super::workspace_preflight::before(core,method,p)?;
     let undo_token = journal_undo.then(|| core.journal_undo_token()).flatten();
     if let Some(what) = undoable {
         if journal_undo { core.snapshot_journal(what)?; }
         else { core.snapshot(what)?; }
     }
     let res = handle_inner(core, method, p);
+    #[cfg(not(feature="journal-only"))]
+    if res.is_ok() && matches!(method,"remove"|"clear"|"merge_works"|"operation_apply"|"group_delete"){
+        super::review_drafts::prune(core);
+    }
     if journal_undo && res.is_ok() {
         // Отмена не должна восстановить сессию или затереть оценки, записанные позже.
         if let Err(e) = core.finish_journal_undo(undo_token.as_deref()) {
@@ -397,6 +428,8 @@ fn handle_with_attestation(core: &Arc<Core>, method: &str, p: &Json) -> Result<J
 }
 
 fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, String> {
+    #[cfg(not(feature="checking-only"))]
+    if method.starts_with("journal_workbench_"){return super::journal_workbench::handle(core,method,p);}
     match method {
         "state" => Ok(core.state_json()),
         "set_app_mode" => {
@@ -423,6 +456,13 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         #[cfg(not(feature = "checking-only"))]
         "journal_sqlite_rehearsal" => super::journal_sqlite::run(core, p.get("confirmed").bool_or(false)),
 
+        #[cfg(not(feature="checking-only"))]
+        "version_history_list" | "version_history_create" | "version_history_preview" | "version_history_restore" =>
+            super::journal_versions::handle(core,method,p),
+
+        #[cfg(not(feature="journal-only"))]
+        "workspace_backup_list" => super::workspace_preflight::list(core),
+
         "backups" => {
             core.ensure_backup_scope()?;
             Ok(Json::obj().with("list", core.backups()).with("dir", core.data_dir.join("backups").to_string_lossy().to_string()))
@@ -444,16 +484,25 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "add_paths" => {
             let kind = p.get("kind").str_or("works");
             let paths = p.get("paths").str_list();
+            if p.get("single_file").bool_or(false) {
+                core.ensure_loaded()?;
+                if kind != "works" || core.running.load(Ordering::SeqCst) || grader::TRIAL.load(Ordering::SeqCst) || paths.len() != 1
+                    || !std::fs::symlink_metadata(&paths[0]).is_ok_and(|m| m.is_file())
+                    || !super::core::SUPPORTED.contains(&super::core::ext_of(&paths[0]).as_str()) {
+                    return Err("Выберите один поддерживаемый файл работы после окончания проверки.".into());
+                }
+            }
             let before: std::collections::HashSet<_> = core.ws.lock().unwrap_or_else(|e| e.into_inner())
                 .works.iter().map(|w| w.id.clone()).collect();
             let errors = if kind == "tasks" {
                 core.add_tasks_in(&paths, None, &p.get("scope").str_or(""), &p.get("semester").str_or(""))
             } else {
                 Core::check_work_selection(&core.ws.lock().unwrap_or_else(|e| e.into_inner()), p, "")?;
-                core.add_works_selected(&paths, None, &p.get("group").str_or(""), true, Some(p))
+                core.add_works_selected(&paths, None, &p.get("group").str_or(""), !p.get("single_file").bool_or(false), Some(p))
             };
             let added: Vec<_> = core.ws.lock().unwrap_or_else(|e| e.into_inner()).works.iter()
                 .filter(|w| !before.contains(&w.id)).map(|w| w.id.clone()).collect();
+            if p.get("single_file").bool_or(false) && !added.is_empty() {core.try_save_session()?;}
             if core.running.load(Ordering::SeqCst) {
                 core.queue.lock().unwrap_or_else(|e| e.into_inner()).preparing.extend(added.iter().cloned());
             }
@@ -734,6 +783,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             {
                 let mut j = core.journal.lock().unwrap_or_else(|e| e.into_inner());
                 if !old.is_empty() && old != name {
+                    #[cfg(feature="checking-only")]
+                    if super::edition::has_private_roster(&j.path,&old)? {return Err(super::edition::NEED_FULL.into());}
                     if cfg!(feature = "checking-only") && (j.entries.iter().any(|e| e.group == old)
                         || j.topics.contains_key(&old) || j.lessons.contains_key(&old) || j.attend.contains_key(&old)
                         || j.averages.contains_key(&old) || j.calcs.contains_key(&old) || j.attestation_history.contains_key(&old)
@@ -856,6 +907,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             let text = p.get("text").str_or("");
             // pdf.js не смог открыть файл (повреждён, защищён паролем) — не блокируем проверку
             let failed = p.get("failed").str_or("");
+            if !failed.is_empty() { super::friendly_errors::record(core,"set_pdf_text","Не удалось прочитать PDF"); }
             {
                 let mut ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(w) = ws.works.iter_mut().find(|w| w.id == id) {
@@ -1066,6 +1118,9 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         }
 
         #[cfg(not(feature = "journal-only"))]
+        "review_draft_get" | "review_draft_set" | "review_draft_clear" => super::review_drafts::handle(core,method,p),
+
+        #[cfg(not(feature = "journal-only"))]
         "work" => {
             let id = p.get("id").str_or("");
             let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
@@ -1087,6 +1142,19 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "sound_generate" | "sound_store" | "sound_read" => super::sounds::handle(core, method, p),
         "set_settings" => {
             let mut new = p.get("settings").clone();
+            new.remove("platform_capabilities");
+            new.remove("enterprise_policy");
+            if new.as_obj().iter().any(|(key, _)| key == "ui_language")
+                && !matches!(new.get("ui_language").as_str(), Some("en" | "ru")) {
+                return Err("Неизвестный язык / Unsupported interface language".into());
+            }
+            if new.as_obj().len()==1 {
+                if let Some(lang)=new.get("ui_language").as_str() {
+                    core.set_ui_language(lang)?;
+                    (core.emit)("settings_saved","{}".into());
+                    return Ok(core.public_settings());
+                }
+            }
             // The chat STT endpoint and credential must be changed atomically
             // by the dedicated command, never by a generic settings merge.
             new.remove("chat_stt");
@@ -1108,6 +1176,10 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     // Карта целиком: поддерживает явное отключение аттестации одного предмета.
                     next.set("attestation_rules", rules.clone());
                 }
+                #[cfg(not(feature = "journal-only"))]
+                if !new.get("ai_assist").is_null() { super::course_assist::validate(next.get("ai_assist"))?; }
+                #[cfg(not(feature = "journal-only"))]
+                if !new.get("document_review").is_null() { super::document_review::validate(next.get("document_review"))?; }
                 #[cfg(not(feature = "journal-only"))]
                 if !new.get("free_rubric").is_null() {
                     super::free_rubric::validate(next.get("free_rubric"))?;
@@ -1398,8 +1470,9 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     }
                 }
             }
+            // Do not acknowledge a manual grade if the session could not be saved.
+            core.try_save_session()?;
             core.learn_from_override(&id, &before_comment);
-            core.save_session();
             Ok(core.state_json())
         }
 
@@ -1489,6 +1562,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                         .with("group", r.group.as_str())
                         .with("variant", r.variant.as_str())
                         .with("violation", r.violation.as_str())
+                        .with("violation_kind", r.violation_kind.as_str())
                         .with("grade", r.grade_num)
                         .with("hallucinations", r.hallucinations)
                         .with("comment", r.comment.as_str())
@@ -1521,7 +1595,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             let client = McpClient::new(core.clone(), "инспектор");
             let init = client.initialize()?;
             let tools = client.list_tools()?;
-            let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "ProverkaZadaniy.exe".into());
+            let exe = std::env::current_exe().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|_| "Evalvium.exe".into());
             Ok(Json::obj()
                 .with("server", init.get("serverInfo").clone())
                 .with("protocol", init.get("protocolVersion").clone())
@@ -1573,6 +1647,9 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         #[cfg(not(feature = "journal-only"))]
         "feedback" => super::feedback::edit(core, p),
 
+        #[cfg(unix)]
+        "autostart" => super::autostart::handle(p),
+        #[cfg(not(unix))]
         "autostart" => {
             // запуск вместе с Windows: запись в HKCU\...\Run (без прав администратора)
             if !cfg!(windows) {
@@ -1609,6 +1686,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             Ok(Json::obj().with("supported", true).with("enabled", on).with("minimized", on && cur.contains("--tray")))
         }
 
+        "friendly_errors_list" | "friendly_errors_clear" =>
+            super::friendly_errors::handle(core,method,p),
         "diagnostic_status" | "diagnostic_set" | "diagnostic_preview" | "diagnostic_save" =>
             super::diagnostics::handle(&core.data_dir, method, p),
 
@@ -1661,8 +1740,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "llama_set_bin" => {
             let dir = p.get("dir").str_or("");
             let exe = std::path::Path::new(&dir).join(super::llamacpp::EXE);
-            if !exe.is_file() {
-                return Err(format!("В папке нет {} — выберите папку, где он лежит", super::llamacpp::EXE));
+            if !super::os_paths::executable(&exe) {
+                return Err(format!("В папке нет исполняемого {} — выберите каталог установленного сервера", super::llamacpp::EXE));
             }
             {
                 let mut st = core.settings.lock().unwrap_or_else(|e| e.into_inner());
@@ -1733,6 +1812,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
 
         // LM Studio и Ollama в один клик
         #[cfg(not(feature = "journal-only"))]
+        "local_hardware" => Ok(super::ollama_hardware::report()),
+        #[cfg(not(feature = "journal-only"))]
         "local_status" => Ok(super::localsrv::status(core)),
         #[cfg(not(feature = "journal-only"))]
         "local_install" => {
@@ -1757,11 +1838,15 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "local_pull" => {
             let kind = p.get("kind").str_or("");
             let model = p.get("model").str_or("");
-            let msg = super::localsrv::pull(core, &kind, &model)?;
+            let owner = p.get("request_id").str_or("");
+            if !owner.is_empty() && (kind != "ollama" || !p.get("confirmed").bool_or(false) || !super::ollama_hardware::allowed(&model) || owner.len()>80 || !owner.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-')) {
+                return Err("Не подтверждена загрузка рекомендованной модели / Recommended download not confirmed".into());
+            }
+            let msg = super::localsrv::pull(core, &kind, &model,&owner)?;
             Ok(super::localsrv::status(core).with("message", msg))
         }
         #[cfg(not(feature = "journal-only"))]
-        "local_cancel" => Ok(Json::obj().with("cancelled", super::localsrv::cancel())),
+        "local_cancel" => Ok(Json::obj().with("cancelled", super::localsrv::cancel(&p.get("request_id").str_or("")))),
         #[cfg(not(feature = "journal-only"))]
         "local_use" => {
             // выбрать модель сервера основной нейросетью
@@ -2855,6 +2940,33 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
 
         // ---------------------------------------------------------- журнал группы
         "journal" => Ok(journal_view(core, &p)),
+        #[cfg(not(feature="checking-only"))]
+        "journal_teacher_export" => {
+            super::teacher_exports::guard(core,"journal")?;
+            let en=core.settings().get("ui_language").as_str()==Some("en");
+            let view=journal_view(core,&Json::obj().with("learning",true).with("missing_two",false)
+                .with("f_semester",p.get("semester").clone()).with("f_subject",p.get("subject").clone()));
+            let mut rows=super::teacher_exports::from_journal(&view,p,en)?;
+            // Record-book identifiers are sensitive and are available only in the
+            // explicitly requested administration column, not model or report previews.
+            if p.get("mode").as_str()==Some("map") && p.get("columns").as_arr().iter().any(|c|c.get("key").as_str()==Some("record_book")){
+                let j=core.journal.lock().unwrap_or_else(|e|e.into_inner());j.ensure_readable()?;
+                for row in &mut rows{
+                    let group=row.get("group").str_or("");let student=row.get("student").str_or("");
+                    let number=j.record_books.get(&group).and_then(|r|r.get(&student)).cloned().unwrap_or_default();
+                    row.set("record_book",number);
+                }
+            }
+            super::teacher_exports::export(core,p,rows,"journal",en)
+        }
+        #[cfg(not(feature="journal-only"))]
+        "review_teacher_export" => {
+            super::teacher_exports::guard(core,"reviews")?;
+            let en=core.settings().get("ui_language").as_str()==Some("en");
+            let rows=super::teacher_exports::from_reviews(core,p,en)?;
+            super::teacher_exports::export(core,p,rows,"reviews",en)
+        }
+
         "learning" | "learning_export" => {
             let matrix = if p.get("ids").is_null() {
                 #[cfg(feature = "checking-only")]
@@ -2885,6 +2997,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     if !j.path.is_file() {
                         return Err("Не удалось открыть журнал: файл недоступен. Восстановите резервную копию.".into());
                     }
+                    #[cfg(not(feature="checking-only"))]
+                    super::journal_store::startup_check(&core.data_dir)?;
                     *j = super::journal::Journal::try_load(&core.data_dir)?;
                 } else if j.save_error.is_some() {
                     j.save()?;
@@ -3228,9 +3342,6 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     core.deadlines_to_journal(&ws, &ids)?;
                 }
             }
-            for id in &ids {
-                let _ = core.refinalize(id);
-            }
             core.save_session();
             Ok(core.state_json())
         }
@@ -3567,19 +3678,27 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         }
 
         #[cfg(not(feature = "journal-only"))]
+        "course_assist_ai" => super::course_assist::ask_ai(core,p),
+        #[cfg(not(feature = "journal-only"))]
+        m if m.starts_with("course_assist_") => super::course_assist::handle(core,m,p),
+        #[cfg(not(feature = "journal-only"))]
+        "semantic_plan" | "semantic_models" | "semantic_compare" => super::semantic_compare::handle(core,method,p),
+        #[cfg(not(feature = "journal-only"))]
+        "document_review" | "comparison_plan" | "compare_assignment_text" | "compare_archive_text" | "compare_group_reference" => super::document_review::handle(core,method,p),
+        #[cfg(not(feature = "journal-only"))]
         "compare_works" => {
             // две работы рядом: совпадающие куски подсвечены, текст условия — отдельно
             let (a, b) = (p.get("a").str_or(""), p.get("b").str_or(""));
             let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
             let wa = ws.works.iter().find(|w| w.id == a).ok_or("работа не найдена")?;
             let wb = ws.works.iter().find(|w| w.id == b).ok_or("работа не найдена")?;
-            if wa.id == wb.id || wa.semester != wb.semester {
-                return Err("Для сравнения выберите две разные работы за один семестр.".into());
+            if !super::document_review::manual_pair_allowed(core,&ws,wa,wb) {
+                return Err("Сравните работы одной группы, задания и семестра или две подтверждённые работы одного автора.".into());
             }
+            wa.require_current()?;wb.require_current()?;
             let left = wa.comparison_material();
             let right = wb.comparison_material();
-            let ignored = ws.comparison_ignored.get(&wa.semester).map(AsRef::as_ref)
-                .ok_or("Сравнение ещё не подготовлено. Откройте карточку после обработки работ.")?;
+            let ignored = &super::document_review::pair_ignored(core,&ws,wa,wb);
             let usable = |m: &super::detect::Material| {
                 let mut set = m.hashes();
                 set.retain(|h| !ignored.contains(h));
@@ -3721,6 +3840,9 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                         let to = p.get("to").str_or("").trim().to_string();
                         if to.is_empty() {
                             return Err("Укажите новое ФИО".into());
+                        }
+                        if let Some(ids)=j.record_books.get(&group) {
+                            if let (Some(a),Some(b))=(ids.get(&student),ids.get(&to)){if a!=b{return Err("Номера зачёток различаются. Слияние студентов запрещено.".into());}}
                         }
                         j.rename_student(&group, &student, &to);
                     }
@@ -4207,7 +4329,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             }
             // «вернуть стандартную» — тоже перенос, в стандартную папку
             let to = if p.get("reset").bool_or(false) { std_dir.clone() } else { to };
-            if to == core.data_dir {
+            if !to.is_absolute() { return Err("Укажите абсолютный путь к папке данных".into()); }
+            if super::core::same_profile_path(&to, &core.data_dir) {
                 return Err("Данные уже лежат в этой папке".into());
             }
             if to.starts_with(&core.data_dir) {
@@ -4220,7 +4343,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             if super::journal_store::active(&to)? {
                 return Err("Папка назначения уже содержит рабочий журнал SQLite; данные не скопированы.".into());
             }
-            if to != std_dir && to.join("settings.json").exists() && !p.get("use_existing").bool_or(false) {
+            if !super::core::same_profile_path(&to,&std_dir) && to.join("settings.json").exists() && !p.get("use_existing").bool_or(false) {
                 return Ok(Json::obj().with("exists", true).with("dir", to.to_string_lossy().to_string()));
             }
             core.try_save_session()?;
@@ -4235,7 +4358,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     };
                     std::fs::create_dir_all(&std_dir).map_err(|e| e.to_string())?;
                     let pointer = std_dir.join("moved_to.txt");
-                    if to == std_dir && super::core::installer_data_dir().is_none() {
+                    if super::core::same_profile_path(&to,&std_dir) && super::core::installer_data_dir().is_none() {
                         match std::fs::remove_file(pointer) {
                             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
                             _ => {}
@@ -4253,8 +4376,8 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
 
         "app_restart" => {
             // перезапуск приложения (после смены папки данных): сохранить всё, запустить заново и выйти
-            core.save_session();
-            core.save_settings();
+            core.try_save_session()?;
+            core.try_save_settings()?;
             core.journal.lock().unwrap_or_else(|e| e.into_inner()).save()?;
             #[cfg(windows)]
             {
@@ -4282,24 +4405,29 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             }
             #[cfg(not(windows))]
             {
-                Err("Перезапустите приложение вручную".into())
+                // Only the desktop host is allowed to perform a coordinated
+                // restart after persistence succeeds. The test HTTP server
+                // must never spawn a second desktop or exit the caller.
+                if crate::NATIVE_DESKTOP_HOST {
+                    Ok(Json::obj().with("restarting", true))
+                } else { Err("Перезапустите приложение вручную".into()) }
             }
         }
 
         "portable_info" => {
-            let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf()));
+            let exe_dir = super::core::portable_parent();
             Ok(Json::obj()
                 .with("portable", super::core::portable_dir().map(|d| d == core.data_dir).unwrap_or(false))
                 .with("data_dir", core.data_dir.to_string_lossy().to_string())
-                .with("standard", core.data_dir == super::core::standard_data_dir())
-                .with("installer", super::core::installer_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default())
+                .with("standard", super::core::same_profile_path(&core.data_dir, &super::core::standard_data_dir()))
+                .with("installer", if super::enterprise::portable() {String::new()} else {super::core::installer_data_dir().map(|d| d.to_string_lossy().to_string()).unwrap_or_default()})
                 .with("standard_dir", super::core::standard_data_dir().to_string_lossy().to_string())
                 .with("exe_dir", exe_dir.map(|d| d.to_string_lossy().to_string()).unwrap_or_default()))
         }
 
         "portable_enable" => {
             // переносной режим: данные — в папку «Данные» рядом с программой; вступит в силу после перезапуска
-            let exe_dir = std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.to_path_buf())).ok_or("Не удалось определить папку программы")?;
+            let exe_dir = super::core::portable_parent().ok_or("Не удалось определить папку программы")?;
             let dest = exe_dir.join("Данные");
             if dest == core.data_dir {
                 return Err("Переносной режим уже включён".into());
@@ -4607,7 +4735,9 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
                     if sent.get(&key).is_null() {
                         sent.set(&key, now as f64);
                         let when = if left < 86400 { format!("через {} ч", (left / 3600).max(1)) } else { format!("через {} дн.", (left + 43199) / 86400) };
-                        to_send.push((format!("Скоро срок {} у {}", code, gname), format!("Срок {} ({}), не сдали {} из {}", when, dl.replace('T', " "), missing.len(), roster.len())));
+                        to_send.push(if super::notify::english(core) {
+                            (format!("Deadline approaching: {code} ({gname})"),format!("Due {}. Missing: {} of {}.",dl.replace('T'," "),missing.len(),roster.len()))
+                        } else { (format!("Скоро срок {} у {}", code, gname), format!("Срок {} ({}), не сдали {} из {}", when, dl.replace('T', " "), missing.len(), roster.len())) });
                     }
                 }
             }
@@ -5270,7 +5400,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         }
 
         "notify_test" => {
-            super::notify::send(core, "test", "Проверка заданий", "Так будут выглядеть уведомления: например, «Проверка завершена — проверено работ: 24».");
+            super::notify::bilingual(core,"test",("Evalvium","Так будут выглядеть уведомления: например, «Проверка завершена — проверено работ: 24»."),("Evalvium","This is a test notification. Example: Grading complete, 24 submissions graded."));
             Ok(Json::obj().with("ok", true))
         }
 
@@ -5282,13 +5412,14 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             let r = super::updater::check(core)?;
             let skip = core.settings().get("updates").get("skip").str_or("");
             if p.get("auto").bool_or(false) && r.get("available").bool_or(false) && r.get("version").str_or("") != skip {
-                super::notify::send(core, "update", "Вышла новая версия", &format!("Проверка заданий {} — откройте приложение, чтобы обновиться.", r.get("version").str_or("")));
+                super::notify::bilingual(core,"update",("Вышла новая версия",&format!("Evalvium {} — откройте приложение, чтобы обновиться.", r.get("version").str_or(""))),("Update available",&format!("Version {} is available. Open the app for details.",r.get("version").str_or(""))));
             }
             Ok(r)
         }
         "update_download" => {
+            let size=p.get("size").as_f64().filter(|n|n.is_finite()&&n.fract()==0.&&*n>0.&&*n<=512.0*1024.0*1024.0).ok_or("Недопустимый размер файла обновления.")? as u64;
             let script = super::updater::download(core, &p.get("url").str_or(""), &p.get("version").str_or(""),
-                p.get("size").i64_or(0).max(0) as u64, &p.get("digest").str_or(""))?;
+                size, &p.get("digest").str_or(""))?;
             Ok(Json::obj().with("script", script))
         }
         "update_apply" => {
@@ -5301,15 +5432,17 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "import_inspect" => {
             let mut manifest=super::transfer::inspect(&p.get("path").str_or(""), || pack_code(core, &p))?;
             if !core.checking_enabled(){
-                if let Some(parts)=manifest.get_mut("parts"){parts.remove("chat_history");}
-                if let Some(counts)=manifest.get_mut("counts"){counts.remove("chat_history");}
+                if let Some(parts)=manifest.get_mut("parts"){parts.remove("chat_history");parts.remove("course_assist");parts.remove("review_drafts");}
+                if let Some(counts)=manifest.get_mut("counts"){counts.remove("chat_history");counts.remove("course_materials");counts.remove("course_templates");counts.remove("review_drafts");}
             }
             Ok(manifest)
         },
         "import_all" => {
             let r = super::transfer::import(core, &p.get("path").str_or(""), super::transfer::Parts::user_selection(p.get("parts")), || pack_code(core, &p))?;
             Ok(core.state_json().with("imported", r.get("imported").clone())
-                .with("curriculum_conflicts", r.get("curriculum_conflicts").clone()))
+                .with("curriculum_conflicts", r.get("curriculum_conflicts").clone())
+                .with("skipped_course",r.get("skipped_course").clone())
+                .with("imported_drafts",r.get("imported_drafts").clone()).with("skipped_drafts",r.get("skipped_drafts").clone()))
         }
 
         // ---- свои темы и шрифты
@@ -5492,6 +5625,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
             Ok(Json::obj()
                 .with("on", super::vault::is_on_in(&core.data_dir))
                 .with("locked", super::vault::is_locked_in(&core.data_dir))
+                .with("ui_language", core.settings().get("ui_language").str_or("ru"))
                 .with("mode", m.mode.as_str())
                 .with("key_file", m.key_file.as_str())
                 .with("key_file_ok", kf_ok)
@@ -5506,7 +5640,7 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "vault_enable" => {
             core.save_session();
             core.journal.lock().unwrap_or_else(|e| e.into_inner()).save()?;
-            let code = super::vault::enable()?;
+            let code = super::vault::enable_with_password(&core.data_dir, &p.get("password").str_or(""))?;
             core.save_session();
             core.journal.lock().unwrap_or_else(|e| e.into_inner()).save()?;
             core.log("Шифрование данных включено");
@@ -5718,6 +5852,11 @@ fn dispatch_inner(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, Stri
         "open_path" => {
             let path = p.get("path").str_or("");
             let select = p.get("select").bool_or(false);
+            // Shell associations can execute scripts or compile documents. Keep source review passive.
+            // Revealing the containing folder is a separate, non-executing action.
+            if !select && super::source::passive_review_source(&super::core::ext_of(&path)) && !std::path::Path::new(&path).is_dir() {
+                return Err("Исходник можно просмотреть в приложении или показать в папке; запуск внешней программы отключён.".into());
+            }
             // зашифрованный файл (из папки данных) открывается расшифрованной копией
             let real = if select { path.clone() } else { super::vault::plain_path(&path)? };
             open_in_os(&real, select)?;
@@ -5827,14 +5966,17 @@ pub fn open_in_os(path: &str, select: bool) -> Result<(), String> {
     {
         #[cfg(target_os = "macos")]
         {
-            let mut open = std::process::Command::new("open");
+            let mut open = std::process::Command::new("/usr/bin/open");
             if select { open.arg("-R"); }
-            open.arg(path).spawn().map_err(|e| format!("Не удалось открыть: {e}"))?;
+            open.arg("--").arg(path).spawn().map_err(|e| format!("Не удалось открыть: {e}"))?;
         }
         #[cfg(not(target_os = "macos"))]
         {
             let target = std::path::Path::new(path);
             let target = if select { target.parent().unwrap_or(target) } else { target };
+            let target = if target.is_relative() && !path.starts_with("http://") && !path.starts_with("https://") {
+                std::env::current_dir().map_err(|e|e.to_string())?.join(target)
+            } else { target.to_owned() };
             std::process::Command::new("xdg-open").arg(target).spawn().map_err(|e| format!("Не удалось открыть: {e}"))?;
         }
     }
@@ -6246,6 +6388,7 @@ fn journal_base(core: &Arc<Core>, p: &Json, j: &super::journal::Journal, st: &Js
                                 .map(|h| h.get("grade").clone()).filter(|g| g.as_f64().is_some()).collect()))
                             .with("viol_debt", vdebt)
                             .with("rule_debt", rdebt.is_some())
+                            .with("grade_excluded", drop_violation_grade || rdebt == Some(true))
                             .with("comment_ignored", c_ign)
                             .with("rules", rules_hit),
                     );

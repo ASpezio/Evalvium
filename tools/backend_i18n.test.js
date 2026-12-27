@@ -1,0 +1,11 @@
+"use strict";
+const vm=require("node:vm"),fs=require("node:fs"),assert=require("node:assert/strict");
+let language="en";
+const ctx=vm.createContext({PVI18n:{getLanguage:()=>language}});
+vm.runInContext(fs.readFileSync("ui/backend-i18n.js","utf8"),ctx);
+const tr=ctx.PVBackendMessages.translate;
+assert.equal(tr("CSV/TSV больше 8 МиБ"),"CSV/TSV exceeds 8 MiB");
+assert.equal(tr("Не удалось прочитать файл: C:\\Работы\\Иванов.xlsx"),"Could not read the file: C:\\Работы\\Иванов.xlsx");
+assert.equal(tr("Текст студента: Не удалось прочитать файл: 123"),"Текст студента: Не удалось прочитать файл: 123");
+language="ru"; assert.equal(tr("CSV/TSV больше 8 МиБ"),"CSV/TSV больше 8 МиБ");
+console.log("backend messages: translation confined to authored labels");

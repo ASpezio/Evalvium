@@ -50,3 +50,46 @@
 .ji-profile-track i { display: block; height: 100%; background: var(--ink-2); }
 .ji-profile-track .mine { background: var(--accent,var(--ink)); }
 /* @end */
+
+/* Teacher overview: scores and reasons remain readable without colour. */
+.ta-veil,.ta-veil .modal-body { grid-template-columns:minmax(0,1fr); }
+.ta-veil .modal,.ta-veil .ta,.ta section,.ta-fields label { min-width:0; }
+@media (max-width:620px) {
+  .ta-veil { padding:8px; }
+  .ta-veil .modal { max-height:calc(100vh - 16px); }
+  .ta-veil .modal-head,.ta-veil .modal-body { padding-inline:12px; }
+  .ta-fields label,.ta-actions label { flex:1 1 11rem; }
+  .ta select { width:100%; }
+}
+
+.ta section { margin-block: 1.15rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; }
+.ta section h3 { margin: 0 0 .7rem; }
+.ta-fields,.ta-actions,.ta-pages,.ta-range { display:flex; flex-wrap:wrap; align-items:end; gap:.6rem; }
+.ta label { display:grid; gap:.22rem; font-size:.86rem; max-width:100%; }
+.ta select { width:auto; min-width:7rem; max-width:min(100%,36rem); }
+.ta section .ji-scroll { max-height:28rem; overflow:auto; }
+.ta-panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:.8rem; }
+.ta-panels section { min-width:0; margin-bottom:0; }
+.ta-bar { display:grid; grid-template-columns:3rem 1fr 3rem; align-items:center; gap:.5rem; margin:.4rem 0; }
+.ta-bar span { background:var(--line); border-radius:.3rem; height:.65rem; }
+.ta-bar i { display:block; height:100%; background:var(--accent,#7953c8); border-radius:inherit; }
+.ta-line { width:100%; height:auto; color:var(--text); }.ta-line text { font-size:11px; fill:currentColor; }
+.ta-line polyline,.ta-grid { fill:none; stroke:var(--accent,#7953c8); stroke-width:2; }.ta-line circle { fill:var(--accent,#7953c8); }.ta-grid { stroke:var(--line); stroke-width:1; }
+.ta-range { justify-content:space-between;font-size:.8rem; }.ta-pages { align-items:center; margin-top:.4rem; }
+.ta-pill { display:inline-block; padding:.15rem .5rem; border:1px solid currentColor; border-radius:1rem; font-size:.8rem; }
+.ta .ta-late,.ta .ta-low {color:#70192a;background:#ffe0e4}.ta .ta-returned,.ta .ta-mid {color:#654a00;background:#fff0ac}
+.ta .ta-rule,.ta .ta-recorded {color:#45336f;background:#eee7ff}.ta .ta-high {color:#174a31;background:#d7f0dc}.ta .ta-na {color:#404650;background:#e6e8ed}
+.ta-heat td,.ta-heat th { min-width:6.25rem; }.ta-heat small { display:block; font-size:.74rem; }
+
+/* @edition journal */
+/* Клавиатурный фокус редактируемой клетки: остаётся заметным и в старых темах. */
+.jt td:is(.cell,.acell):focus-visible {
+  outline:2px solid currentColor;
+  outline-offset:-3px;
+  position:relative;
+  z-index:1;
+}
+@media (forced-colors:active) {
+  .jt td:is(.cell,.acell):focus-visible { outline-color:Highlight; }
+}
+/* @end */

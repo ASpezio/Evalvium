@@ -2,7 +2,7 @@
 use super::json::Json;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
-pub const SERVER_NAME: &str = "proverka-zadaniy";
+pub const SERVER_NAME: &str = "evalvium";
 
 /// Модель иногда присылает ошибки и признаки ИИ объектами ({"error": "…", "quote": "…"})
 /// вместо строк — приводим к строкам: «текст — «цитата»».

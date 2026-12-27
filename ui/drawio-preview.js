@@ -20,7 +20,7 @@
   const num = (v, def) => Number.isFinite(v) ? cap(v,-1e7,1e7) : def;
   const paint = (v, def) => v === "none" || /^#[0-9a-f]{6}$/i.test(v || "") ? v : def;
   const hasArrow = v => typeof v === "boolean" ? v : !!v && !["none","0","false"].includes(String(v).toLowerCase());
-  const name = n => n.label || n.id || "Без подписи";
+  const name = n => n.label || n.id || uiTextDrawioPreview("Без подписи", "Unlabeled");
   const center = n => ({x:n.x+n.w/2,y:n.y+n.h/2});
   function polygon(n) {
     const {x,y,w,h,shape} = n;
@@ -116,12 +116,12 @@
     return out;
   }
   function diagram(page, uid) {
-    const g=svg("svg",{xmlns:SVG,role:"img","aria-label":page.name || "Схема",preserveAspectRatio:"xMidYMid meet"});
+    const g=svg("svg",{xmlns:SVG,role:"img","aria-label":page.name || uiTextDrawioPreview("Схема", "Diagram"),preserveAspectRatio:"xMidYMid meet"});
     const nodes=(page.nodes || []).map(n=>({...n,x:num(n.x,0),y:num(n.y,0),w:Math.max(1,num(n.w,80)),h:Math.max(1,num(n.h,40))}));
     const ids=new Map(nodes.map(n=>[n.id,n]));
     if (typeof page.vector === "string" && page.vector) {
       // Only the inert SVG subset rebuilt by the backend, loaded as an image, not DOM.
-      const img=html("img","drawio-vector");img.alt=page.name || "Рисунок SVG";img.draggable=false;
+      const img=html("img","drawio-vector");img.alt=page.name || uiTextDrawioPreview("Рисунок SVG", "SVG image");img.draggable=false;
       img.src="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(page.vector);
       return {svg:img,w:Math.max(1,num(page.vectorWidth,300)),h:Math.max(1,num(page.vectorHeight,150)),ids};
     }
@@ -129,7 +129,7 @@
     const defs=svg("defs"), mark=svg("marker",{id:uid,viewBox:"0 0 10 10",refX:9,refY:5,markerWidth:7,markerHeight:7,orient:"auto-start-reverse"});
     mark.append(svg("path",{d:"M0 0 L10 5 L0 10 Z",fill:"#445166"}));defs.append(mark);
     const groups=svg("g"),links=svg("g"),shapes=svg("g"),labels=svg("g");
-    g.append(svg("title",{},page.name || "Схема"),defs,groups,links,shapes,labels);
+    g.append(svg("title",{},page.name || uiTextDrawioPreview("Схема", "Diagram")),defs,groups,links,shapes,labels);
     let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
     function include(x,y) {minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y);}
     for(const n of nodes) {
@@ -150,7 +150,7 @@
       const line=svg("polyline",{points:p.map(v=>v.x+","+v.y).join(" "),fill:"none",stroke:"#445166","stroke-width":1.6,"stroke-linejoin":"round"});
       if(hasArrow(e.startArrow)) line.setAttribute("marker-start","url(#"+uid+")");
       if(hasArrow(e.endArrow)) line.setAttribute("marker-end","url(#"+uid+")");
-      line.append(svg("title",{},e.label || "Связь"));links.append(line);
+      line.append(svg("title",{},e.label || uiTextDrawioPreview("Связь", "Relationship")));links.append(line);
       if(e.label) {
         const m=midpoint(p),text=lines(e.label,35,1)[0] || "";
         const tx=svg("text",{x:m.x,y:m.y-4,"text-anchor":"middle","font-size":12,fill:"#162033",stroke:"white","stroke-width":4,"paint-order":"stroke","stroke-linejoin":"round"},text);
@@ -165,19 +165,19 @@
   }
   function mount(root, model) {
     const pages=model.pages || [], panel=html("section","drawio-view");
-    const toolbar=html("div","drawio-bar"), pick=html("label","drawio-pick","Страница "), select=html("select","select input drawio-pages");
-    pages.forEach((p,i)=>{const o=html("option","",p.name || ("Страница "+(i+1)));o.value=String(i);select.append(o);});
+    const toolbar=html("div","drawio-bar"), pick=html("label","drawio-pick",uiTextDrawioPreview("Страница ", "Page ")), select=html("select","select input drawio-pages");
+    pages.forEach((p,i)=>{const o=html("option","",p.name || (uiTextDrawioPreview("Страница ", "Page ")+(i+1)));o.value=String(i);select.append(o);});
     pick.append(select);toolbar.append(pick);
     function button(action,label,text) {
       const b=html("button","btn sm ghost",text);b.type="button";b.title=label;b.setAttribute("aria-label",label);b.dataset.drawio=action;toolbar.append(b);return b;
     }
-    const minus=button("zoom-out","Уменьшить схему","−"), value=html("span","drawio-zoom");toolbar.append(value);
-    const plus=button("zoom-in","Увеличить схему","+"), fit=button("fit","Показать всю страницу","По размеру");
-    const stage=html("div","drawio-stage");stage.tabIndex=0;stage.setAttribute("role","region");stage.setAttribute("aria-label","Поле схемы. Стрелки прокручивают увеличенную страницу.");
+    const minus=button("zoom-out",uiTextDrawioPreview("Уменьшить схему", "Zoom out"),"−"), value=html("span","drawio-zoom");toolbar.append(value);
+    const plus=button("zoom-in",uiTextDrawioPreview("Увеличить схему", "Zoom in"),"+"), fit=button("fit",uiTextDrawioPreview("Показать всю страницу", "Show entire page"),uiTextDrawioPreview("По размеру", "Fit"));
+    const stage=html("div","drawio-stage");stage.tabIndex=0;stage.setAttribute("role","region");stage.setAttribute("aria-label",uiTextDrawioPreview("Поле схемы. Стрелки прокручивают увеличенную страницу.", "Diagram area. Use arrow keys to scroll when zoomed in."));
     const warning=html("p","small drawio-warning");
     const info=html("details","drawio-info"), summary=html("summary"), information=html("div","drawio-index");info.append(summary,information);
     const viewport=html("div","drawio-viewport");stage.append(viewport);panel.append(toolbar,stage,warning,info);root.replaceChildren(panel);
-    if(!pages.length) {panel.replaceChildren(html("p","muted","В файле нет страниц для просмотра."));return {stop(){}};}
+    if(!pages.length) {panel.replaceChildren(html("p","muted",uiTextDrawioPreview("В файле нет страниц для просмотра.", "No pages to display.")));return {stop(){}};}
     let current, sheet, scale=1, fitting=true, listed=false, grip=null;
     const uid="drawio-arrow-"+(++serial);
     function sizing(zoom) {
@@ -199,21 +199,21 @@
       listed=true;
       const ul=html("ul"), table=html("ul"), nodes=sheet.nodes||[], edges=sheet.edges||[];
       for(const node of nodes)ul.append(html("li","",name(node)));
-      const end=id=>id?name(current.ids.get(id) || {id}):"свободная точка";
+      const end=id=>id?name(current.ids.get(id) || {id}):uiTextDrawioPreview("свободная точка", "free point");
       for(const e of edges) {
         const a=hasArrow(e.startArrow),b=hasArrow(e.endArrow), arrow=a?(b?" ↔ ":" ← "):(b?" → ":" — ");
         table.append(html("li","",end(e.source)+arrow+end(e.target)+(e.label?" · "+e.label:"")));
       }
-      information.replaceChildren(html("h4","","Блоки"),nodes.length?ul:html("p","","Нет блоков."),html("h4","","Связи"),edges.length?table:html("p","","Нет связей."),
-        html("p","muted","Просмотр без редактирования. Сложное оформление показано упрощённо; встроенные картинки и внешние ресурсы не загружаются."));
+      information.replaceChildren(html("h4","",uiTextDrawioPreview("Блоки", "Nodes")),nodes.length?ul:html("p","",uiTextDrawioPreview("Нет блоков.", "No nodes.")),html("h4","",uiTextDrawioPreview("Связи", "Connections")),edges.length?table:html("p","",uiTextDrawioPreview("Нет связей.", "No connections.")),
+        html("p","muted",uiTextDrawioPreview("Просмотр без редактирования. Сложное оформление показано упрощённо; встроенные картинки и внешние ресурсы не загружаются.", "Read-only preview. Complex formatting is simplified; embedded images and external resources are not loaded.")));
     }
     function show() {
       sheet=pages[select.selectedIndex] || pages[0];current=diagram(sheet,uid);
       const nodes=sheet.nodes||[], edges=sheet.edges||[];
       viewport.replaceChildren(current.svg);
-      if(!nodes.length && !edges.length) viewport.replaceChildren(html("p","drawio-empty","На этой странице нет блоков и связей."));
+      if(!nodes.length && !edges.length) viewport.replaceChildren(html("p","drawio-empty",uiTextDrawioPreview("На этой странице нет блоков и связей.", "There are no nodes or connections on this page.")));
       warning.textContent=(sheet.warnings || []).join(" ");warning.hidden=!warning.textContent;
-      summary.textContent="Структура страницы · блоков: "+nodes.length+" · связей: "+edges.length;
+      summary.textContent=uiTextDrawioPreview("Структура страницы · блоков: ", "Page structure · nodes: ")+nodes.length+uiTextDrawioPreview(" · связей: ", " · connections: ")+edges.length;
       listed=false;information.replaceChildren();list();fitting=true;sizing();
     }
     select.addEventListener("change",show);
@@ -232,3 +232,7 @@
   }
   window.DrawioPreview=Object.freeze({mount});
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextDrawioPreview(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

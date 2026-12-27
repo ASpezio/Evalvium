@@ -1330,6 +1330,7 @@ struct XStyle {
     dec: i32,
     thousands: bool,
     time: bool,
+    zero_pad: usize,
 }
 
 pub fn col_letters(mut n: usize) -> String {
@@ -1396,6 +1397,7 @@ fn x_styles(zip: &ZipArchive) -> Vec<XStyle> {
             }
             let id = xf.num("numFmtId") as u32;
             let code = fmts.get(&id).cloned().unwrap_or_default();
+            if (2..=120).contains(&code.len()) && code.bytes().all(|b|b==b'0'){s.zero_pad=code.len();}
             let lc = code.to_lowercase();
             // убрать текст в кавычках и [цвета] перед поиском d/m/y
             let mut bare = String::new();
@@ -1689,6 +1691,20 @@ pub(super) fn xlsx_table_rows_with_styles(
     bytes: &[u8], mut formula: impl FnMut(&str, usize, usize, &str, &str) -> Option<&'static str>,
     mut style: impl FnMut(&str, usize, usize, usize, &str, &str),
 ) -> Result<Vec<(String, Vec<Vec<String>>)>, String> {
+    xlsx_table_rows_mode(bytes,&mut formula,&mut style,false)
+}
+type XlsxRows = Vec<(String, Vec<Vec<String>>)>;
+
+/// Для списков студентов учитываем простой формат числового идентификатора 000000.
+/// Остальные импортёры по-прежнему получают исходное числовое значение.
+#[cfg(not(feature="checking-only"))]
+pub(super) fn xlsx_roster_rows(bytes:&[u8])->Result<XlsxRows,String>{
+    xlsx_table_rows_mode(bytes,|_,_,_,_,_|None,|_,_,_,_,_,_|{},true)
+}
+fn xlsx_table_rows_mode(
+    bytes:&[u8], mut formula:impl FnMut(&str,usize,usize,&str,&str)->Option<&'static str>,
+    mut style:impl FnMut(&str,usize,usize,usize,&str,&str), pad_ids:bool,
+)->Result<XlsxRows,String>{
     const MAX_CELLS: usize = 1_000_000;
     const MAX_TEXT_BYTES: usize = 64 << 20;
     let zip = ZipArchive::open(bytes)?;
@@ -1728,6 +1744,7 @@ pub(super) fn xlsx_table_rows_with_styles(
                         match (raw.trim().parse::<f64>(), style) {
                             (Ok(n), Some(style)) if style.fmt == "date" =>
                                 serial_date(n + if book.date_1904 { 1462.0 } else { 0.0 }, false),
+                            (_,Some(style)) if pad_ids && style.zero_pad>raw.len() && !raw.is_empty() && raw.bytes().all(|b|b.is_ascii_digit()) => format!("{raw:0>width$}",width=style.zero_pad),
                             _ => raw,
                         }
                     } else if kind == "d" {
@@ -2879,7 +2896,7 @@ pub fn pptx_save(bytes: &[u8], edits: &Json) -> Result<Vec<u8>, String> {
 
 /// Текстовые форматы, которые правятся как текст (код, разметка, конфигурации).
 const TEXT_EXT: &[&str] = &[
-    "txt", "text", "md", "markdown", "log", "json", "xml", "yaml", "yml", "ini", "cfg", "conf", "toml", "properties", "env", "py", "pyw", "js", "mjs", "ts", "jsx", "tsx", "css", "scss", "less", "c", "h", "cpp", "hpp", "cc", "cs", "java", "kt", "swift", "go", "rs", "php", "rb", "pl", "lua", "r", "m", "sql", "sh", "bash", "bat", "cmd", "ps1", "pas", "dpr", "bas", "vb", "vbs", "asm", "s", "tex", "bib", "svg", "dot", "puml", "gitignore", "dockerfile", "makefile", "srt", "vtt",
+    "txt", "text", "md", "markdown", "log", "json", "xml", "yaml", "yml", "ini", "cfg", "conf", "toml", "properties", "env", "py", "pyw", "js", "mjs", "cjs", "ts", "jsx", "tsx", "css", "scss", "less", "c", "h", "cpp", "hpp", "hh", "hxx", "cc", "cxx", "cs", "java", "kt", "swift", "go", "rs", "php", "rb", "pl", "lua", "r", "m", "sql", "sh", "bash", "bat", "cmd", "ps1", "pas", "dpr", "bas", "vb", "vbs", "asm", "s", "tex", "bib", "sty", "cls", "svg", "dot", "puml", "gitignore", "dockerfile", "makefile", "srt", "vtt",
 ];
 
 pub fn kind_of(path: &str) -> &'static str {
@@ -3105,7 +3122,10 @@ pub fn model(path: &str, bytes: &[u8]) -> Result<Json, String> {
             let ext = path.rsplit('.').next().unwrap_or("").to_lowercase();
             if super::source::supported(&ext) { super::source::checked_text(bytes)?; }
             let (text, enc, eol) = text_decode(bytes);
-            Ok(Json::obj().with("kind", kind_of(path)).with("text", text).with("enc", enc).with("eol", if eol == "\r\n" { "crlf" } else { "lf" }).with("ext", ext))
+            let outline=super::source::code_outline(&ext,&text);
+            let mut view=Json::obj().with("kind", kind_of(path)).with("text", text).with("enc", enc).with("eol", if eol == "\r\n" { "crlf" } else { "lf" }).with("ext", ext);
+            if let Some(outline)=outline {view.set("outline",outline);}
+            Ok(view)
         }
         "image" if super::raster_import::is_tiff(path) => {
             let frames = super::raster_import::tiff_pages(bytes)?.iter().map(|b| raster_url(b)).collect::<Result<Vec<_>,_>>()?;

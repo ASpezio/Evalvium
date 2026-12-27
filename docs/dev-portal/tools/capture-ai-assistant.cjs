@@ -11,7 +11,7 @@ const http = require('node:http');
 const {once} = require('node:events');
 const {chromium} = require('playwright');
 const servers = require('../../../tools/audit_smoke_server')();
-const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'proverka-doc-chat-'));
+const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'evalvium-doc-chat-'));
 const out = path.resolve('docs/screenshots');
 const question = 'Проверь расчёт скидки в этой работе. Какой вопрос задать на защите?';
 const replyTemplate = [
@@ -49,18 +49,20 @@ const mock = http.createServer(async(req,res) => {
   mock.listen(0,'127.0.0.1');await once(mock,'listening');
   const {base,api}=await servers.server(path.join(temp,'profile'));
   const provider={id:'demo-chat',kind:'llamacpp',name:'Учебный стенд',model:'учебный-стенд',base_url:`http://127.0.0.1:${mock.address().port}/v1`,retries:0,timeout:10};
-  await api('set_settings',{settings:{onboarded:true,updates:{mode:'manual'},providers:[provider],active_provider:provider.id,sound:false,animations:false,look_style:'notebook'}});
+  await api('set_settings',{settings:{onboarded:true,updates:{mode:'manual'},providers:[provider],active_provider:provider.id,sound:false,animations:false,look_style:'precision',theme:'precision-light',font_ui:'Golos Text',font_head:'Golos Text',font_size:14.5,ui_language:'ru',chat_layout:'window'}});
   const work=path.join(temp,'Примерова Алина Вариант 1.txt');
   fs.writeFileSync(work,'Практическая работа. Скидки и проценты.\nЦена — 1200 руб. Скидка — 10 %.\nСумма скидки: 120 руб. Итоговая цена: 1080 руб.');
   const added=await api('add_paths',{kind:'works',paths:[work],group:'Учебная группа',free_check:true});assert.equal(added.added_ids?.length,1);
-  browser=await chromium.launch();const ctx=await browser.newContext({viewport:{width:1360,height:840},deviceScaleFactor:1.5,reducedMotion:'reduce'});
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM ||process.env.PV_CHROMIUM ||undefined});const ctx=await browser.newContext({viewport:{width:1360,height:1040},deviceScaleFactor:1.5,reducedMotion:'reduce'});
+  const errors=[];ctx.on('page',p=>p.on('pageerror',e=>errors.push(String(e))));
+  await ctx.route('**/*',route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
   const main=await ctx.newPage();await main.goto(base); await main.locator('[data-view="works"]').click();
   const button=main.locator('#chatGlobalBtn');await button.waitFor();await main.getByText('Примерова Алина Вариант 1.txt',{exact:false}).first().waitFor({timeout:8000});
   await main.evaluate(()=>document.fonts.ready);await main.screenshot({path:path.join(out,'ai-assistant-workspace.png')});
   const entry = await main.locator('#chatGlobalBtn').boundingBox();
   assert(entry && entry.width>100 && entry.height>15);
   await main.screenshot({path:path.join(out,'ai-assistant-entry.png'),clip:{x:entry.x-5,y:entry.y-5,width:entry.width+10,height:entry.height+10}});
-  const [chat]=await Promise.all([main.waitForEvent('popup'),button.click()]);await chat.setViewportSize({width:840,height:700});
+  const [chat]=await Promise.all([main.waitForEvent('popup'),button.click()]);await chat.setViewportSize({width:840,height:740});
   await chat.locator('#composer').waitFor();await chat.locator('#mentionButton').click();await chat.locator('#entityQuery').fill('Примерова');
   await chat.locator('#entityList button').filter({hasText:'Примерова'}).first().click();
   await chat.locator('#composer').fill(question);await chat.locator('#send').click();
@@ -70,6 +72,6 @@ const mock = http.createServer(async(req,res) => {
   const badge=chat.locator('#messages button.chat-cite-badge');assert.equal(await badge.count(),1,await chat.locator('#messages .chat-md').innerText());await badge.click();await chat.locator('#messages details[open] q').filter({hasText:'Итоговая цена: 1080 руб.'}).waitFor();await chat.locator('#messages details[open] summary').click();
   await chat.evaluate(()=>document.fonts.ready);await chat.locator('#messages details summary').blur();await chat.locator('#messages').evaluate(box=>{box.scrollTop=0;});
   const box=await chat.locator('#messages').boundingBox(), first=await chat.getByText(question,{exact:true}).boundingBox(), last=await chat.locator('#messages .chat-sources summary').boundingBox();assert(box&&first&&last&&first.y>=box.y-1&&last.y+last.height<=box.y+box.height+1,'Keep both the question and its source visible.');await chat.screenshot({path:path.join(out,'ai-assistant-conversation.png')});
-  assert.equal(calls,1);console.log('Captured real UI + verified selected work, real message, fixture reply and no external model.');
+  assert.equal(calls,1);assert.deepEqual(errors,[]);console.log('Captured real UI + verified selected work, real message, fixture reply and no external model.');
  } finally {if(browser)await browser.close();await servers.close();await new Promise(r=>mock.close(r));fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});

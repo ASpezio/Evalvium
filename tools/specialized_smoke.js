@@ -68,15 +68,42 @@ const { chromium } = require("playwright");
     assert.equal(modules.files.some(p=>p.startsWith("/modules/checking/")), modules.viewer);
     assert.equal(modules.files.some(p=>p.startsWith("/modules/journal/")), modules.charts);
     if (first) {
-      await page.locator("#frOk").waitFor();
+      const beforeCalls=calls;
+      await page.locator("#frLanguage").waitFor();
+      assert.equal(await page.locator("#frLanguage").inputValue(),"ru");
+      // The first page must actually persist the selected language to the native
+      // profile, not merely translate the current dialog.
+      const switchLanguage = async (value, label) => {
+        await page.selectOption("#frLanguage",value);
+        await page.waitForFunction(lang=>document.documentElement.lang===lang&&document.querySelector("#frLanguage")?.value===lang,value);
+        await page.waitForFunction(text=>document.querySelector("#frOk")?.textContent.trim()===text,label);
+        for(let i=0;i<60;i++){
+          if((await source.api("state")).settings.ui_language===value)return;
+          await page.waitForTimeout(100);
+        }
+        assert.fail("Wizard did not persist language to the native profile");
+      };
+      await switchLanguage("en","Next");
+      assert.equal(await page.locator('input[name="frRoute"]').count(),0,"A fixed edition cannot select the unavailable module");
+      await switchLanguage("ru","Далее");
+      assert.equal(await page.locator('input[name="frRoute"]').count(),0,"A fixed edition cannot select the unavailable module");
       if (name === "journal") assert.equal(await page.locator('input[name="frP"]:visible').count(), 0);
       await page.click("#frOk");
-      if(await page.locator('input[name="frV"][value="off"]').count())await page.check('input[name="frV"][value="off"]');
+      await page.locator('input[name="frV"][value="off"]').waitFor({state:"attached"});
+      await page.check('input[name="frV"][value="off"]');
       await page.click("#frOk");
-      if(name!=="checking"){await page.locator('[name=frStorage][value=keep]:checked').waitFor();await page.click("#frOk");}
-        else assert.equal(await page.locator('[name=frStorage]').count(),0);
-        await page.locator("#frStyle").waitFor();await page.click("#frOk");
-        await page.locator("#frOk").waitFor({ state: "detached" });
+      if(name!=="checking"){
+        await page.locator('[name=frStorage][value=keep]:checked').waitFor({state:"attached"});
+        await page.click("#frOk");
+      }else assert.equal(await page.locator('[name=frStorage]').count(),0);
+      await page.locator("#frStyle").waitFor();
+      assert.equal(await page.locator("#frStyle").inputValue(),"precision");
+      await page.click("#frOk");
+      await page.locator("#frOk").waitFor({ state: "detached" });
+      const prefs=(await source.api("state")).settings;
+      assert.equal(prefs.onboarded,true);assert.equal(prefs.app_mode,name);
+      assert.equal(prefs.ui_language,"ru");assert.equal(prefs.look_style,"precision");
+      assert.equal(calls,beforeCalls,"First run must not contact a model");
     }
     await page.locator("#view .page-head").waitFor();
     if (first) {
@@ -110,7 +137,7 @@ const { chromium } = require("playwright");
       page.waitForRequest(r => r.url() === source.base + "/api/open_url" && r.method() === "POST"),
       about.getByRole("button", { name: "Документация", exact: true }).click()
     ]);
-    assert.equal(opened.postDataJSON().url, "https://aspezio.github.io/Proverka-Zadaniy/");
+    assert.equal(opened.postDataJSON().url, "https://aspezio.github.io/Evalvium/");
     await page.unroute("**/api/open_url");
     assert.equal(await page.locator("#sMode,#sModeApply").count(), 0);
     assert.doesNotMatch(await page.innerText("#drawerBody"), /\bundefined\b/);
@@ -138,6 +165,8 @@ const { chromium } = require("playwright");
   try {
     assert.ok([2, 5].includes(process.argv.length), "Нужны три пути: полный, проверка, журнал");
     const exe = process.platform === "win32" ? "devserver.exe" : "devserver";
+    const version=fs.readFileSync(path.resolve("tools/devserver/Cargo.toml"),"utf8").match(/^version\s*=\s*"([^"]+)"/m)?.[1];
+    assert.match(version||"",/^\d+\.\d+\.\d+$/);
     const seen = new Set();
     for (const [i, name] of editions.entries()) {
       const dir = path.join(temp, name);
@@ -152,6 +181,7 @@ const { chromium } = require("playwright");
       for (const id of editions) {
         assert.equal(binary.includes("PROVERKA_EDITION=" + id + ";"), id === name, "Встроенная метка: " + name);
       }
+      assert.ok(binary.includes("EVALVIUM_BUILD="+version+";"),name+": метка версии финального канала");
       // Не полагаемся только на объявленное имя сборки: в отдельном ядре
       // нет обработчика запроса к модели или сборщика выгрузки журнала.
       assert.equal(binary.includes("/chat/completions"), name !== "journal", "Клиент проверки: " + name);
@@ -170,24 +200,42 @@ const { chromium } = require("playwright");
     model.listen(0, "127.0.0.1");
     await once(model, "listening");
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined });
-    for (const name of ["checking", "journal"]) {
+    for (const name of editions) {
       const fresh = await start(name, path.join(temp, name + "-data"));
-      // 2.x direct updates remain an edition-pinned channel. Use a valid future
-      // 2.x tag and plausible size so the wrong-edition test actually reaches
-      // the edition/URL guard. The devserver transport NEVER downloads files.
-      const own = name === "checking" ? "Proverka-Checking.exe" : "Proverka-Journal.exe";
-      const version = "2.9.9", size = 600_000;
-      const urlFor = asset => "https://github.com/ASpezio/Proverka-Zadaniy/releases/download/v" + version + "/" + asset;
-      await assert.rejects(fresh.api("update_download", {url:urlFor(own), version, size:0}), /некорректная версия или размер файла обновления/i);
-      await assert.rejects(fresh.api("update_download", {url:urlFor(own), version:"2.9.9-beta", size}), /некорректный номер версии/i);
-      for (const asset of ["ProverkaZadaniy.exe", "Proverka-Journal.exe", "Proverka-Checking.exe"]) {
-        await assert.rejects(fresh.api("update_download", {url:urlFor(asset), version, size}),
-          asset === own ? /скачивание файлов здесь недоступно/i : /для этой сборки нужен файл обновления с официальной страницы соответствующей версии/i);
+      const own = name === "checking" ? "Evalvium-Checking.exe" : name === "journal" ? "Evalvium-Journal.exe" : "Evalvium.exe";
+      const canonical = asset => "https://github.com/ASpezio/Evalvium/releases/download/v99.0.0/" + asset;
+      const valid = {url:canonical(own),version:"99.0.0",size:600000,digest:"sha256:"+"a".repeat(64)};
+      // Validate request size separately. This precedes platform policy and
+      // prevents malformed JSON from becoming a fictitious size.
+      await assert.rejects(fresh.api("update_download",{url:valid.url,version:valid.version,digest:valid.digest}),/недопустимый размер файла обновления/i);
+      for(const size of [0,-1,600000.5,512*1024*1024+1,"not-a-size"]){
+        await assert.rejects(fresh.api("update_download",{...valid,size}),/недопустимый размер файла обновления/i);
       }
-      const page = await open(fresh, name, true);
-      await page.close();
+      if(process.platform!=="win32"){
+        // Even a perfectly formed current-edition Windows release request is
+        // manual-only on Unix; no asset/network staging is attempted.
+        for(const asset of ["Evalvium.exe","Evalvium-Journal.exe","Evalvium-Checking.exe"]){
+          await assert.rejects(fresh.api("update_download",{...valid,url:canonical(asset)}),/установите пакет для своей системы вручную/i);
+        }
+      } else {
+        // Real release metadata verification is covered by Rust mock tests.
+        // On this offline Windows test, reject malformed/cross-edition requests
+        // before any GitHub network I/O; never ask for a real asset.
+        const bad=/неверный адрес, версия, размер или контрольная сумма/i;
+        await assert.rejects(fresh.api("update_download",{...valid,digest:"sha256:invalid"}),bad);
+        await assert.rejects(fresh.api("update_download",{...valid,version:"99.0"}),bad);
+        await assert.rejects(fresh.api("update_download",{...valid,url:"https://github.com/ASpezio/Other/releases/download/v99.0.0/"+own}),bad);
+        for(const asset of ["Evalvium.exe","Evalvium-Journal.exe","Evalvium-Checking.exe"].filter(a=>a!==own)){
+          await assert.rejects(fresh.api("update_download",{...valid,url:canonical(asset)}),bad);
+        }
+      }
+      assert.equal(fs.existsSync(path.join(temp,name+"-data","updates")),false,"No update staging in negative test");
+      if(name!=="full"){
+        const page=await open(fresh,name,true);
+        await page.close();
+      }
       await fresh.stop();
-      console.log(name, "первый запуск и настройки: OK");
+      console.log(name, "обновления и первый запуск: OK");
     }
 
     // В полной программе есть и список группы, и оценка, и сохранённая автозапись.

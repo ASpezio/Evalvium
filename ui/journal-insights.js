@@ -6,13 +6,13 @@ window.JournalInsights = (() => {
     const { rows, total, codes } = data;
     const line = (student, i) => `<tr><th scope="row">${esc(student.name)}</th>${student.cells.map((cell, k) =>
       `<td><button class="ji-detail" data-comp="${k}" data-person="${i}"
-         title="${esc(student.name)} · ${esc(codes[k])}: показать основания">
-        ${!cell || cell.archived ? `—<small>${cell?.archived ? "архив" : "нет данных"}</small>` :
-          `<b>${fmtG(cell.pct)} %</b><small>${fmtG(cell.points)} из ${fmtG(cell.max)}</small>`}</button></td>`
+         title="${esc(student.name)} · ${esc(codes[k])}${JText(": показать основания", ": show supporting evidence")}">
+        ${!cell || cell.archived ? `—<small>${cell?.archived ? JText("архив", "archived") : JText("нет данных", "no data")}</small>` :
+          `<b>${fmtG(cell.pct)} %</b><small>${fmtG(cell.points)} ${JText("из", "of")} ${fmtG(cell.max)}</small>`}</button></td>`
     ).join("")}</tr>`;
-    out.innerHTML = `<p class="small muted">Нажмите на код или результат, чтобы увидеть работы и критерии. Процент — сумма набранных баллов от суммы максимумов. Прочерк не означает «не освоено».</p>
-      <div class="fg-scroll ji-matrix"><table class="tp-table"><thead><tr><th>Студент</th>${codes.map((code, k) =>
-        `<th scope="col"><button class="ji-detail" data-comp="${k}" title="Работы и критерии по группе">${esc(code)}</button></th>`
+    out.innerHTML = `<p class="small muted">${JText("Нажмите на код или результат, чтобы увидеть работы и критерии. Процент — сумма набранных баллов от суммы максимумов. Прочерк не означает «не освоено».", "Select a code or result to view submissions and criteria. Percentages use total points earned divided by total possible. A dash means no data, not a failed competency.")}</p>
+      <div class="fg-scroll ji-matrix"><table class="tp-table"><thead><tr><th>${JText("Студент", "Student")}</th>${codes.map((code, k) =>
+        `<th scope="col"><button class="ji-detail" data-comp="${k}" title="${JText("Работы и критерии по группе", "Group submissions and criteria")}">${esc(code)}</button></th>`
       ).join("")}</tr></thead><tbody>${rows.map(line).join("")}</tbody><tfoot>${line(total, -1)}</tfoot></table></div>
       <section class="ji-support" hidden tabindex="-1"></section>`;
     const panel = $(".ji-support", out);
@@ -25,18 +25,18 @@ window.JournalInsights = (() => {
       const direct = details.filter(x => x.criterion?.trim());
       const shown = student || total, cell = shown.cells[k];
       const summary = direct.length && cell && !cell.archived
-        ? `${fmtG(cell.points)} из ${fmtG(cell.max)} баллов · ${fmtG(cell.pct)} % · критериев с оценкой: ${direct.length}`
-        : "Недостаточно данных: нет оценённых критериев с этим кодом.";
+        ? `${fmtG(cell.points)} ${JText("из", "of")} ${fmtG(cell.max)} ${JText("баллов ·", "points ·")} ${fmtG(cell.pct)} ${JText("% · критериев с оценкой:", "% · scored criteria:")} ${direct.length}`
+        : JText("Недостаточно данных: нет оценённых критериев с этим кодом.", "Insufficient data: no scored criteria with this code.");
       const supporting = x => x.criterion?.trim() ? esc(x.criterion) :
-        (x.max != null ? "Архив: критерий не сохранён. Не входит в подтверждённые баллы." :
-          "Код указан в РПД, но баллов по критерию нет.");
+        (x.max != null ? JText("Архив: критерий не сохранён. Не входит в подтверждённые баллы.", "Archived criterion not retained; excluded from confirmed points.") :
+          JText("Код указан в РПД, но баллов по критерию нет.", "The course outline lists this code, but no criterion score is available."));
       panel.innerHTML = `<h3>${esc(codes[k])} · ${esc(shown.name)}</h3><p>${summary}</p>
         ${details.length ? `<div class="ji-scroll"><table class="tp-table">
-          <thead><tr>${student ? "" : "<th>Студент</th>"}<th>Работа</th><th>Критерий</th><th>Баллы</th></tr></thead>
+          <thead><tr>${student ? "" : ("<th>" + JText("Студент", "Student") + "</th>")}<th>${JText("Работа", "Assignment")}</th><th>${JText("Критерий", "Criterion")}</th><th>${JText("Баллы", "Points")}</th></tr></thead>
           <tbody>${details.map(x=>`<tr>${student ? "" : `<td>${esc(x.author)}</td>`}
             <td>${esc(x.work)}</td><td>${supporting(x)}</td>
             <td>${x.criterion?.trim() ? `${fmtG(x.points)} / ${fmtG(x.max)}` : "—"}</td></tr>`).join("")}</tbody></table></div>` : ""}
-        <p class="small muted">Ноль баллов за отдельный критерий не определяет освоение всей компетенции. Общая оценка за работу не заменяет оценку критерия.</p>`;
+        <p class="small muted">${JText("Ноль баллов за отдельный критерий не определяет освоение всей компетенции. Общая оценка за работу не заменяет оценку критерия.", "A zero on one criterion does not establish that the whole competency has not been attained.")}</p>`;
       panel.hidden = false;
       panel.focus({preventScroll:true});
       panel.scrollIntoView({block:"nearest"});
@@ -73,17 +73,17 @@ window.JournalInsights = (() => {
   function studentProfile(host, group, topics, state) {
     if (!host) return;
     if (!group || !group.students.length) {
-      host.textContent = "Для персонального графика выберите одну группу со студентами.";
+      host.textContent = JText("Для персонального графика выберите одну группу со студентами.", "Select one group with students to view a student chart.");
       return;
     }
     const students = group.students;
     if (!students.some(p => p.name === state.student)) state.student = "";
     if (!topics.some(t => t.code === state.topic)) state.topic = "";
     const topicLabel = t => [...new Set([journalCode(t), t.title, t.subject, t.semester].filter(Boolean))].join(" · ");
-    host.innerHTML = `<div class="ji-profile-head"><div><h3>Студент и группа по темам</h3>
-      <p class="small muted">Сопоставьте оценку с результатами остальных студентов той же группы.</p></div>
-      <label>Студент<select class="input select" data-ji-student><option value="">Выберите студента</option>${students.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("")}</select></label>
-      <label>Тема<select class="input select" data-ji-topic><option value="">Все темы выборки</option>${topics.map(t => `<option value="${esc(t.code)}">${esc(topicLabel(t))}</option>`).join("")}</select></label></div>
+    host.innerHTML = `<div class="ji-profile-head"><div><h3>${JText("Студент и группа по темам", "Student and group by topic")}</h3>
+      <p class="small muted">${JText("Сопоставьте оценку с результатами остальных студентов той же группы.", "Compare the student’s grade against other students in the same group.")}</p></div>
+      <label>${JText("Студент", "Student")}<select class="input select" data-ji-student><option value="">${JText("Выберите студента", "Select a student")}</option>${students.map(s => `<option value="${esc(s.name)}">${esc(s.name)}</option>`).join("")}</select></label>
+      <label>${JText("Тема", "Topic")}<select class="input select" data-ji-topic><option value="">${JText("Все темы выборки", "All topics in selection")}</option>${topics.map(t => `<option value="${esc(t.code)}">${esc(topicLabel(t))}</option>`).join("")}</select></label></div>
       <div class="ji-profile-result" data-ji-profile-result></div>`;
     const student = host.querySelector("[data-ji-student]"), topic = host.querySelector("[data-ji-topic]");
     student.value = state.student;
@@ -111,12 +111,12 @@ window.JournalInsights = (() => {
         const avg = vals.length ? vals.reduce((sum,n) => sum+n,0)/vals.length : null;
         return `<tr><th scope="row">${esc(topicLabel(t))}</th>
           <td>${mark(mine)}${chart(mine,"mine")}</td><td>${mark(avg)}${chart(avg,"peers")}</td>
-          <td>${vals.length} из ${others.length}</td></tr>`;
+          <td>${vals.length} ${JText("из", "of")} ${others.length}</td></tr>`;
       }).join("");
-      area.innerHTML = `<p><b>${esc(person.name)}</b> · оценено тем: ${count} из ${selected.length}.</p>
-        <div class="ji-scroll" tabindex="0" role="region" aria-label="Оценки по темам"><table class="tp-table"><thead><tr>
-        <th>Тема</th><th>Студент</th><th>Среднее остальных</th><th>У остальных есть оценка</th></tr></thead><tbody>${rows}</tbody></table></div>
-        <p class="small muted">Шкала столбцов от 0 до 5. Прочерк означает, что нет оценки для сравнения. Берутся показанные в журнале оценки от 2 до 5; возвраты, прежние попытки и подставленные двойки за пропуск не учитываются. Это срез ячеек, не формула аттестации. Персональный выбор не меняет групповые графики и выгрузки.</p>`;
+      area.innerHTML = `<p><b>${esc(person.name)}</b> ${JText("· оценено тем:", "· topics graded:")} ${count} ${JText("из", "of")} ${selected.length}.</p>
+        <div class="ji-scroll" tabindex="0" role="region" aria-label="${JText("Оценки по темам", "Grades by topic")}"><table class="tp-table"><thead><tr>
+        <th>${JText("Тема", "Topic")}</th><th>${JText("Студент", "Student")}</th><th>${JText("Среднее остальных", "Average of other students")}</th><th>${JText("У остальных есть оценка", "Others with a grade")}</th></tr></thead><tbody>${rows}</tbody></table></div>
+        <p class="small muted">${JText("Шкала столбцов от 0 до 5. Прочерк означает, что нет оценки для сравнения. Берутся показанные в журнале оценки от 2 до 5; возвраты, прежние попытки и подставленные двойки за пропуск не учитываются. Это срез ячеек, не формула аттестации. Персональный выбор не меняет групповые графики и выгрузки.", "Bar scale: 0 to 5. A dash means no grade is available for comparison.")}</p>`;
     };
     student.onchange = topic.onchange = redraw;
     redraw();
@@ -134,7 +134,7 @@ window.JournalInsights = (() => {
   function gradeButton(s) {
     const grade = s.semester_result?.grade || "—";
     return `<button type="button" class="ji-detail" data-jr-final="${esc(s.name)}"
-      title="Как получился итог: ${esc(s.name)}">${esc(grade)}</button>`;
+      title="${JText("Как получился итог:", "How the result was calculated:")} ${esc(s.name)}">${esc(grade)}</button>`;
   }
 
   function calculation(group, student, filter) {
@@ -143,51 +143,50 @@ window.JournalInsights = (() => {
     const included = new Set(r.included);
     const why = t => {
       const x = student.cells[t.code] || {};
-      if (t.kind === "custom") return "Свой столбец, в средний не входит";
-      if (t.kind === "exam") return "Аттестация учитывается отдельно";
-      if (x.returned) return x.returned_debt ? "Возвращена на доработку, долг без оценки" : "Возвращена на доработку, без оценки";
-      if (x.viol_debt || x.rule_debt) return included.has(t.code) ? "Есть долг, оценка учитывается" : "Долг вместо оценки";
-      if (x.violation && x.grade != null && !included.has(t.code)) return "Оценка исключена из среднего по настройкам журнала. Нарушение не добавляет долг";
-      if (x.missing_two) return "Автоматическая двойка за несданную работу";
-      if (x.grade == null) return t.due ? "Нет оценки, есть долг" : "Нет оценки";
-      if (x.raw != null && x.raw !== x.grade) return `Тест: ${fmtNum(x.raw)} заменено на ${fmtNum(x.grade)}`;
-      return t.kind === "test" ? "Тест" : "Практическая работа";
+      if (t.kind === "custom") return JText("Свой столбец, в средний не входит", "Custom column; excluded from average");
+      if (t.kind === "exam") return JText("Аттестация учитывается отдельно", "Final assessment counted separately");
+      if (x.returned) return x.returned_debt ? JText("Возвращена на доработку, долг без оценки", "Returned for revision; outstanding without a grade") : JText("Возвращена на доработку, без оценки", "Returned for revision without a grade");
+      if (x.viol_debt || x.rule_debt) return included.has(t.code) ? JText("Есть долг, оценка учитывается", "Outstanding; grade included") : JText("Долг вместо оценки", "Outstanding instead of a grade");
+      if (x.violation && x.grade != null && !included.has(t.code)) return JText("Оценка исключена из среднего по настройкам журнала. Нарушение не добавляет долг", "Grade excluded from the average under gradebook rules. Violation flag retained.");
+      if (x.missing_two) return JText("Автоматическая двойка за несданную работу", "Automatic grade of 2 for missing work");
+      if (x.grade == null) return t.due ? JText("Нет оценки, есть долг", "No grade; outstanding") : JText("Нет оценки", "No grade");
+      if (x.raw != null && x.raw !== x.grade) return `${JText("Тест:", "Test:")} ${fmtNum(x.raw)} ${JText("заменено на", "replaced with")} ${fmtNum(x.grade)}`;
+      return t.kind === "test" ? JText("Тест", "Test") : JText("Практическая работа", "Practical assignment");
     };
     const exact = n => Number(n.toPrecision(14)).toString().replace(".", ",");
-    const scope = [group.name, filter.subject || "все предметы", filter.semester || "все семестры"].join(" · ");
-    const formula = r.count ? `${exact(r.sum)} ÷ ${r.count} ≈ ${fmtNum(student.avg)}` : "Нет оценок для среднего";
+    const scope = [group.name, filter.subject || JText("все предметы", "all subjects"), filter.semester || JText("все семестры", "all semesters")].join(" · ");
+    const formula = r.count ? `${exact(r.sum)} ÷ ${r.count} ≈ ${fmtNum(student.avg)}` : JText("Нет оценок для среднего", "No grades available for the average");
     const rule = r.threshold > 0
-      ? `Дробная часть от ${fmtNum(r.threshold)} включительно округляется вверх, меньшая — вниз. Оценка от 2 до 5.${student.avg === 0 ? " При нулевом среднем оценка не выставляется." : ""}`
-      : "В параметрах выгрузки отключена итоговая оценка.";
-    const debts = r.na_debt ? "При долге вместо оценки ставится «н/а»." : "Долги не заменяют итог на «н/а».";
+      ? `${JText("Дробная часть от", "Fractional parts at or above")} ${fmtNum(r.threshold)} ${JText("включительно округляется вверх, меньшая — вниз. Оценка от 2 до 5.", "round up; smaller fractions round down. Grades range from 2 to 5.")}${student.avg === 0 ? JText(" При нулевом среднем оценка не выставляется.", " No grade is assigned for a zero average.") : ""}`
+      : JText("В параметрах выгрузки отключена итоговая оценка.", "Final grade disabled in export settings.");
+    const debts = r.na_debt ? JText("При долге вместо оценки ставится «н/а».", "Outstanding work changes the result to “н/а” (not assessed).") : JText("Долги не заменяют итог на «н/а».", "Outstanding work does not change the result to “н/а”.");
     const list = orderedTopics(group).map(t => `<tr><td>${esc(t.code)}
         <small>${esc([t.title && t.title !== t.code ? t.title : "", t.semester, t.subject].filter(Boolean).join(" · "))}</small></td>
         <td>${student.cells[t.code]?.grade != null ? exact(student.cells[t.code].grade) : "—"}</td>
         <td>${included.has(t.code) ? `1/${r.count}` : "—"}</td><td>${why(t)}</td></tr>`).join("");
     const extra = (group.calcs || []).map(c => `<li><b>${esc(c.name)}: ${calcCell(student.calc?.[c.name],c)}</b>
-      <code>${esc(c.expr)}</code> · ${c.error ? esc(c.error) : c.digits < 0 ? "округление до оценки" : `знаков после запятой: ${c.digits}`}</li>`).join("");
-    simpleModal(`Итог · ${student.name}`, `<section class="ji-calc">
+      <code>${esc(c.expr)}</code> · ${c.error ? esc(c.error) : c.digits < 0 ? JText("округление до оценки", "rounding to a grade") : `${JText("знаков после запятой:", "decimal places:")} ${c.digits}`}</li>`).join("");
+    simpleModal(`${JText("Итог ·", "Result ·")} ${student.name}`, `<section class="ji-calc">
       <div class="muted small">${esc(scope)}</div>
       <h3>${formula} → ${esc(r.grade || "—")}</h3>
-      <p>У всех учтённых оценок одинаковый вес. Среднее округляется до сотых. ${rule}</p>
-      <p>Долгов: ${student.missing}. ${r.threshold ? debts : ""}</p>
-      <div class="ji-scroll"><table class="tp-table"><thead><tr><th>Тема</th><th>Оценка</th><th>Вес</th><th>Учёт</th></tr></thead>
+      <p>${JText("У всех учтённых оценок одинаковый вес. Среднее округляется до сотых.", "All included grades carry equal weight. The displayed average is rounded.")} ${rule}</p>
+      <p>${JText("Долгов:", "Outstanding items:")} ${student.missing}. ${r.threshold ? debts : ""}</p>
+      <div class="ji-scroll"><table class="tp-table"><thead><tr><th>${JText("Тема", "Topic")}</th><th>${JText("Оценка", "Grade")}</th><th>${JText("Вес", "Weight")}</th><th>${JText("Учёт", "Treatment")}</th></tr></thead>
         <tbody>${list}</tbody></table></div>
-      ${extra ? `<h3>Отдельные расчётные столбцы</h3><ul>${extra}</ul>` : ""}
-      <p class="small muted">Итог считается из среднего по выбранным темам, без пользовательских формул. Порог и учёт долгов берутся из параметров выгрузки журнала.${!filter.semester ? " Для итога за один семестр выберите его в фильтре журнала." : ""}</p>
+      ${extra ? `<h3>${JText("Отдельные расчётные столбцы", "Separate calculated columns")}</h3><ul>${extra}</ul>` : ""}
+      <p class="small muted">${JText("Итог считается из среднего по выбранным темам, без пользовательских формул. Порог и учёт долгов берутся из параметров выгрузки журнала.", "The result uses the mean for the selected topics, excluding custom or calculated columns.")}${!filter.semester ? JText(" Для итога за один семестр выберите его в фильтре журнала.", " To view the result for one semester, select it in the gradebook filter.") : ""}</p>
     </section>`, {width:820});
   }
   /* @end */
 
-  /* @edition checking */
   // Стандартные PDF-шрифты не кодируют кириллицу; как в редакторе PDF,
   // рисуем системным шрифтом в повышенном разрешении без сетевых шрифтов.
-  async function renderPdf(recipient) {
+  async function renderPdf(recipient, overview=null) {
     if (!window.PDFLib) await new Promise((ok, fail) => {
       const script = document.createElement("script");
       script.src = "./vendor/pdf-lib.min.js";
       script.onload = ok;
-      script.onerror = () => fail(Error("Не загрузилась локальная библиотека PDF."));
+      script.onerror = () => fail(Error(JText("Не загрузилась локальная библиотека PDF.", "The local PDF library could not be loaded.")));
       document.head.appendChild(script);
     });
     const doc = await PDFLib.PDFDocument.create();
@@ -205,11 +204,11 @@ window.JournalInsights = (() => {
     };
     let y = 0, page = 0;
     function begin() {
-      if (++page > 100) throw Error("Больше 100 страниц в одном отзыве. Уменьшите выборку.");
+      if (++page > 100) throw Error(JText("Больше 100 страниц в одном отзыве. Уменьшите выборку.", "Feedback would exceed 100 pages. Narrow the selection."));
       ctx.fillStyle = "white";
       ctx.fillRect(0,0,width,height);
-      draw("ОТЗЫВ ПО РАБОТАМ", margin, 47, 11, accent, 700);
-      draw(`Стр. ${page}`, width - 90, 47, 10, ink, 400);
+      draw(overview ? JText("ОТЧЁТ ПРЕПОДАВАТЕЛЯ","TEACHER REPORT") : JText("ОТЗЫВ ПО РАБОТАМ", "ASSIGNMENT FEEDBACK"), margin, 47, 11, accent, 700);
+      draw(`${JText("Стр.", "Page")} ${page}`, width - 90, 47, 10, ink, 400);
       ctx.fillStyle = accent;
       ctx.fillRect(margin, 58, width - 2*margin, 1);
       y = 84;
@@ -220,6 +219,7 @@ window.JournalInsights = (() => {
     }
     async function space(want) {
       if (y + want <= height - margin) return;
+      if(overview?.singlePage) throw Error(JText("Сводка не помещается на одну страницу. Уточните выборку или выберите HTML.","The brief exceeds one page. Narrow the scope or choose HTML."));
       await finish();
       begin();
     }
@@ -246,13 +246,20 @@ window.JournalInsights = (() => {
       }
     }
     begin();
+    if(overview){
+      await paragraph(overview.title,17,ink,700);
+      y+=6;
+      for(const line of overview.lines){await paragraph(String(line),10);y+=4;}
+      await finish();
+      return doc.saveAsBase64();
+    }
     await paragraph(recipient.name,19,ink,700);
-    if (recipient.group) await paragraph("Группа: " + recipient.group,11);
+    if (recipient.group) await paragraph(JText("Группа: ", "Group: ") + recipient.group,11);
     for (const [i,work] of recipient.works.entries()) {
       y += 14;
       await space(70);
       await paragraph(`${i+1}. ${work.title}${work.semester ? " · "+work.semester : ""}`,14,ink,700);
-      await paragraph(`Оценка: ${work.grade}`,13,accent,700);
+      await paragraph(`${JText("Оценка:", "Grade:")} ${work.grade}`,13,accent,700);
       y += 4;
       for (const fix of work.fixes) {
         await paragraph("•  "+fix);
@@ -263,12 +270,13 @@ window.JournalInsights = (() => {
     return doc.saveAsBase64();
   }
 
+  /* @edition checking */
   async function feedback(rows) {
-    if (window.BlindReview?.active()) return toast("Сначала верните ФИО в ведомости.", "err");
+    if (window.BlindReview?.active()) return toast(JText("Сначала верните ФИО в ведомости.", "Show student names in the review list first."), "err");
     const selected = rows.filter(r => S.sel.has(r.id));
     const scoped = S.sel.size ? selected : rows;
     const ids = scoped.filter(r => r.grade != null).map(r => r.id);
-    if (!ids.length) return toast("Среди видимых и выбранных работ нет оценённых. Уточните фильтр или снимите выделение.", "err");
+    if (!ids.length) return toast(JText("Среди видимых и выбранных работ нет оценённых. Уточните фильтр или снимите выделение.", "No graded submissions are visible and selected. Check the filter."), "err");
     const trigger = $("#fbPdf");
     if (!trigger || trigger.disabled) return;
     trigger.disabled = true;
@@ -278,23 +286,23 @@ window.JournalInsights = (() => {
     finally { trigger.disabled = false; }
     if (!trigger.isConnected || window.BlindReview?.active() || S.view !== "report") return;
     if (selected.length !== rows.filter(r => S.sel.has(r.id)).length || selected.some(r => !S.sel.has(r.id))) {
-      return toast("Выбор работ изменился. Откройте отзывы ещё раз.", "err");
+      return toast(JText("Выбор работ изменился. Откройте отзывы ещё раз.", "Submission selection changed. Open the feedback list again."), "err");
     }
-    const workPreview = (w,i) => `<div class="ji-review"><small>Исходная работа: ${esc(w.source)}</small><b>${i+1}. ${esc(w.title)} · Оценка: ${esc(w.grade)}</b>
+    const workPreview = (w,i) => `<div class="ji-review"><small>${JText("Исходная работа:", "Source submission:")} ${esc(w.source)}</small><b>${i+1}. ${esc(w.title)} ${JText("· Оценка:", "· Grade:")} ${esc(w.grade)}</b>
       ${w.semester ? `<small>${esc(w.semester)}</small>` : ""}
       <ul>${w.fixes.map(f=>`<li>${esc(f)}</li>`).join("")}</ul></div>`;
-    const md = simpleModal("Персональные отзывы · PDF", `
-      <div class="ji-info">${selected.length ? "Отмеченные" : "Все видимые"} оценённые работы: ${ids.length}.
-        Один файл на студента в группе. Только сохранение в папку, без рассылки.
-        <p class="muted small">Раскройте строки и сверьте получателей, оценки и текст. Имена из файлов без подтверждения нужно отметить вручную. Для другой выборки вернитесь к фильтрам ведомости.</p></div>
+    const md = simpleModal(JText("Персональные отзывы · PDF", "Individual feedback · PDF"), `
+      <div class="ji-info">${selected.length ? JText("Отмеченные", "Selected") : JText("Все видимые", "All visible")} ${JText("оценённые работы:", "graded submissions:")} ${ids.length}.
+        ${JText("Один файл на студента в группе. Только сохранение в папку, без рассылки.", "One file per student within each group. Files are saved locally, not sent.")}
+        <p class="muted small">${JText("Раскройте строки и сверьте получателей, оценки и текст. Имена из файлов без подтверждения нужно отметить вручную. Для другой выборки вернитесь к фильтрам ведомости.", "Expand the rows to verify recipients, grades and feedback before saving.")}</p></div>
       <div class="ji-packets">${recipients.map((r,i)=>`<div class="ji-packet">
-        <input type="checkbox" class="cbx" data-recipient="${i}" ${r.known ? "checked" : ""} aria-label="Сохранить для ${esc(r.name)}">
-        <details><summary><b>${esc(r.name)}</b> · ${esc(r.group || "Без группы")} · работ: ${r.works.length}
-          · ${r.works.length === 1 ? "оценка" : "оценки"}: ${r.works.map(w => esc(w.grade)).join("; ")}
-          ${!r.known ? `<span class="chip warn">Сверьте автора</span>` : ""}
+        <input type="checkbox" class="cbx" data-recipient="${i}" ${r.known ? "checked" : ""} aria-label="${JText("Сохранить для", "Save for")} ${esc(r.name)}">
+        <details><summary><b>${esc(r.name)}</b> · ${esc(r.group || JText("Без группы", "No group"))} ${JText("· работ:", "· submissions:")} ${r.works.length}
+          · ${r.works.length === 1 ? JText("оценка", "grade") : JText("оценки", "grades")}: ${r.works.map(w => esc(w.grade)).join("; ")}
+          ${!r.known ? `<span class="chip warn">${JText("Сверьте автора", "Check author")}</span>` : ""}
           <small>${esc(r.file)}</small></summary>${r.works.map(workPreview).join("")}</details></div>`).join("")}</div>`, {
-      width:780, foot:`<label class="idea ji-verify"><input type="checkbox" class="cbx" id="jiVerified">Получатели, оценки, имена файлов и отзывы проверены</label>
-        <div id="jiStatus" role="status" class="small"></div><button class="btn primary" id="jiSave" disabled>Сохранить PDF…</button>`});
+      width:780, foot:`<label class="idea ji-verify"><input type="checkbox" class="cbx" id="jiVerified">${JText("Получатели, оценки, имена файлов и отзывы проверены", "I checked the recipients, grades, filenames and feedback.")}</label>
+        <div id="jiStatus" role="status" class="small"></div><button class="btn primary" id="jiSave" disabled>${JText("Сохранить PDF…", "Save PDFs…")}</button>`});
     const root = md.el, boxes = $$("[data-recipient]", root);
     const verify = $("#jiVerified",root), save = $("#jiSave",root), status = $("#jiStatus",root);
     const chosen = () => boxes.filter(box=>box.checked && !box.dataset.saved);
@@ -302,7 +310,7 @@ window.JournalInsights = (() => {
       const n = chosen().length;
       verify.disabled = !n;
       save.disabled = !verify.checked || !n;
-      save.textContent = `Сохранить PDF (${n})…`;
+      save.textContent = `${JText("Сохранить PDF (", "Save PDFs (")}${n})…`;
     };
     boxes.forEach(b => b.onchange = () => { verify.checked = false; refresh(); });
     verify.onchange = refresh;
@@ -314,26 +322,26 @@ window.JournalInsights = (() => {
       for (const el of [...boxes, verify, save]) el.disabled = true;
       let saved = 0, dir = "";
       try {
-        [dir] = await pickFiles({directory:true, multiple:false, title:"Локальная папка для персональных PDF"});
+        [dir] = await pickFiles({directory:true, multiple:false, title:JText("Локальная папка для персональных PDF", "Local folder for individual PDFs")});
         if (!dir || closed()) return;
         for (const b of list) {
           if (closed()) break;
           const person = recipients[+b.dataset.recipient];
-          status.textContent = `${saved+1} из ${list.length}: ${person.name}`;
+          status.textContent = `${saved+1} ${JText("из", "of")} ${list.length}: ${person.name}`;
           const pdf = await renderPdf(person);
           if (closed()) break;
           await api("feedback_pdf", {ids, token:person.token, verified:true, dir, pdf});
           b.dataset.saved = "1";
           b.checked = false;
-          b.closest(".ji-packet").querySelector("summary").append(" ✓ Сохранено");
+          b.closest(".ji-packet").querySelector("summary").append(JText(" ✓ Сохранено", " ✓ Saved"));
           saved++;
         }
-        const msg = `Сохранено PDF: ${saved} из ${list.length} · ${dir}`;
+        const msg = `${JText("Сохранено PDF:", "PDFs saved:")} ${saved} ${JText("из", "of")} ${list.length} · ${dir}`;
         status.textContent = msg;
-        if (saved && !closed()) showSavedResult("Персональные отзывы PDF", dir, msg, {folder:true, warning:saved !== list.length});
+        if (saved && !closed()) showSavedResult(JText("Персональные отзывы PDF", "Individual PDF feedback"), dir, msg, {folder:true, warning:saved !== list.length});
       } catch(e) {
-        status.textContent = `Сохранено: ${saved} из ${list.length}. ${e.message || e}`;
-        if (saved && !closed()) showSavedResult("Персональные отзывы PDF", dir, status.textContent, {folder:true, warning:true});
+        status.textContent = `${JText("Сохранено:", "Saved:")} ${saved} ${JText("из", "of")} ${list.length}. ${e.message || e}`;
+        if (saved && !closed()) showSavedResult(JText("Персональные отзывы PDF", "Individual PDF feedback"), dir, status.textContent, {folder:true, warning:true});
         else toast(status.textContent,"err");
       } finally {
         boxes.forEach(b=>b.disabled=!!b.dataset.saved);
@@ -343,7 +351,7 @@ window.JournalInsights = (() => {
     };
   }
   /* @end */
-  return {matrix, options,
+  return {matrix, options, renderPdf,
     /* @edition journal */
     rememberExport, refreshGrade, gradeButton, calculation, studentProfile,
     /* @end */

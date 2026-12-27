@@ -15,10 +15,10 @@ const LegacyOfficeView = (() => {
     if (title) { b.title = title; b.setAttribute("aria-label",title); }
     return b;
   }
-  const byKind = {"legacy-doc":"Документ Word (.doc)","legacy-ppt":"Презентация PowerPoint (.ppt)"};
-  function active(model) { return model?.legacy === true || Object.hasOwn(byKind, model?.kind); }
+  const byKind = () => ({"legacy-doc":uiTextLegacyOffice("Документ Word (.doc)", "Word document (.doc)"),"legacy-ppt":uiTextLegacyOffice("Презентация PowerPoint (.ppt)", "PowerPoint presentation (.ppt)")});
+  function active(model) { return model?.legacy === true || Object.hasOwn(byKind(), model?.kind); }
   function label(model) {
-    return byKind[model.kind] || ({docx:"Документ Word",pptx:"Презентация PowerPoint",xlsx:"Книга Excel"})[model.kind] || "Документ";
+    return byKind()[model.kind] || ({docx:uiTextLegacyOffice("Документ Word", "Word document"),pptx:uiTextLegacyOffice("Презентация PowerPoint", "PowerPoint presentation"),xlsx:uiTextLegacyOffice("Книга Excel", "Excel workbook")})[model.kind] || uiTextLegacyOffice("Документ", "Document");
   }
   function docParts(model) {
     const paragraphs = model.paragraphs?.length ? model.paragraphs : String(model.text || "").split(/\r?\n/u);
@@ -40,14 +40,14 @@ const LegacyOfficeView = (() => {
     const el = elem("section","lo-view");
     el.style.setProperty("--lo-size", String(st.zoom));
     const bar = elem("nav","lo-toolbar");
-    bar.setAttribute("aria-label","Части документа");
-    const previous = button("←","Предыдущий фрагмент");
-    const next = button("→","Следующий фрагмент");
+    bar.setAttribute("aria-label",uiTextLegacyOffice("Части документа", "Document sections"));
+    const previous = button("←",uiTextLegacyOffice("Предыдущий фрагмент", "Previous excerpt"));
+    const next = button("→",uiTextLegacyOffice("Следующий фрагмент", "Next excerpt"));
     const count = elem("span","lo-count");
     const selector = elem("select","select input sm lock-ok lo-select");
-    selector.setAttribute("aria-label","Перейти к фрагменту");
+    selector.setAttribute("aria-label",uiTextLegacyOffice("Перейти к фрагменту", "Go to excerpt"));
     items.forEach((v,i) => {
-      const opt = elem("option","","Фрагмент "+(i+1));
+      const opt = elem("option","",uiTextLegacyOffice("Фрагмент ", "Excerpt ")+(i+1));
       opt.value = String(i); selector.append(opt);
     });
     const deck = elem("div","lo-pages");
@@ -61,13 +61,13 @@ const LegacyOfficeView = (() => {
       selector.value = String(index);
       previous.disabled = !index;
       next.disabled = index+1 >= items.length;
-      count.textContent = items.length>1 ? (index+1)+" / "+items.length+" · по объёму текста" : "";
+      count.textContent = items.length>1 ? (index+1)+" / "+items.length+uiTextLegacyOffice(" · по объёму текста", " · by text length") : "";
       bar.hidden = items.length<=1;
       target.replaceChildren();
       const page = elem("article","lo-paper dv-page");
-      page.setAttribute("aria-label","Текст документа");
+      page.setAttribute("aria-label",uiTextLegacyOffice("Текст документа", "Document text"));
       for (const p of item || []) page.append(elem("p","lo-para",p));
-      if (!item?.some(p=>p.trim())) page.append(elem("p","muted","Текста в документе не найдено."));
+      if (!item?.some(p=>p.trim())) page.append(elem("p","muted",uiTextLegacyOffice("Текста в документе не найдено.", "No text found in the document.")));
       target.append(page);
     }
     function go(i) {
@@ -83,3 +83,7 @@ const LegacyOfficeView = (() => {
   }
   return {active,label,draw};
 })();
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiTextLegacyOffice(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

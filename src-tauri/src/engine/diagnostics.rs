@@ -16,7 +16,7 @@ struct Local {
     enabled: Mutex<bool>,
 }
 pub(super) fn local_entry(name: &std::ffi::OsStr) -> bool {
-    name.to_str()
+    super::enterprise::local_entry(name) || name.to_str()
         .is_some_and(|s| matches!(s, CONSENT | PANIC | PARSE))
 }
 
@@ -77,7 +77,7 @@ impl Local {
     fn new(dir: &Path) -> Self {
         Self {
             dir: dir.into(),
-            enabled: Mutex::new(has_consent(dir)),
+            enabled: Mutex::new(super::enterprise::diagnostics_allowed() && has_consent(dir)),
         }
     }
     fn enabled(&self) -> bool {
@@ -102,6 +102,7 @@ impl Local {
     }
     fn note(&self, name: &str) {
         // Never block a panic hook on an application-held lock.
+        if !super::enterprise::diagnostics_allowed() { return; }
         if let Ok(flag) = self.enabled.try_lock() {
             if *flag {
                 let _ = touch(&self.dir, name);

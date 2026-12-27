@@ -1,4 +1,4 @@
-//! Экспорт и импорт всего, что есть в приложении, одним файлом .proverka (zip):
+//! Экспорт и импорт в .evalvium (ZIP); ранее сохранённые .proverka читаются по тому же формату:
 //! настройки (по желанию — без ключей API), работы и результаты проверки, журнал групп,
 //! предметы и компетенции, кэш результатов, оформление и по желанию исходные файлы.
 //! Так приложение переносится на другой компьютер или сохраняется целиком.
@@ -29,6 +29,7 @@ pub struct Parts {
     /// Выбор для одного экспорта. Без него следуем настройке хранилища.
     pub encrypt: Option<bool>,
     pub session: bool,
+    pub review_drafts: bool,
     pub journal: bool,
     pub results: bool,
     pub looks: bool,
@@ -55,6 +56,7 @@ impl Parts {
             parts.chat_history = false;
             parts.chat_files = false;
             parts.session = false;
+            parts.review_drafts = false;
             parts.results = false;
             parts.files = false;
             parts.keys = false;
@@ -76,6 +78,7 @@ impl Parts {
             keys: b("keys", false),
             encrypt: j.get("encrypt").as_bool(),
             session: b("session", true),
+            review_drafts: !cfg!(feature="journal-only") && b("review_drafts",false),
             journal: b("journal", true),
             results: b("results", true),
             looks: b("looks", true),
@@ -95,13 +98,8 @@ impl Parts {
 #[allow(dead_code, reason = "Вход установщика Windows из Tauri отсутствует у devserver")]
 pub fn backup_all(base: &str) -> Result<(), String> {
     let mut dirs = super::core::uninstall_data_dirs();
-    if let Some(portable) = std::env::current_exe().ok().and_then(|exe| {
-        let dir = exe.parent()?.join("Данные");
-        dir.is_dir().then_some(dir)
-    }) {
-        if !dirs.iter().any(|(path, _)| path == &portable) {
-            dirs.push((portable, false));
-        }
+    for portable in super::core::legacy_portable_parents().into_iter().map(|p| p.join("Данные")).filter(|p| p.is_dir()) {
+        if !dirs.iter().any(|(path, _)| path == &portable) { dirs.push((portable, false)); }
     }
     let keys = super::vault::default_key_files();
     backup_snapshot(Path::new(base), &dirs, &keys).map_err(|e| e.to_string())
@@ -113,7 +111,7 @@ fn backup_snapshot(dest: &Path, dirs: &[(PathBuf, bool)], keys: &[PathBuf]) -> s
     let parent = dest.parent().ok_or_else(|| Error::other("не указана папка копии"))?.canonicalize()?;
     let name = dest.file_name().ok_or_else(|| Error::other("не указано имя копии"))?;
     let dest = parent.join(name);
-    let staging = parent.join(format!(".proverka-backup-{}-{}.tmp", std::process::id(), now_s()));
+    let staging = parent.join(format!(".evalvium-backup-{}-{}.tmp", std::process::id(), now_s()));
     match fs::symlink_metadata(&dest) {
         Err(e) if e.kind() == ErrorKind::NotFound => {}
         _ => return Err(Error::new(ErrorKind::AlreadyExists, "путь копии уже занят")),
@@ -168,7 +166,7 @@ fn backup_snapshot(dest: &Path, dirs: &[(PathBuf, bool)], keys: &[PathBuf]) -> s
                 copy_backup_entry(key, &key_dir.join(name), false)?;
             }
         }
-        sources.push_str("\nДля восстановления закройте приложение и скопируйте содержимое нужной папки «Данные-N» в НОВУЮ пустую папку данных. Журнал в копии переносимый (JSON); не накладывайте его поверх существующего профиля SQLite. Для действующего профиля используйте импорт .proverka. Если требуется файл ключа, укажите его при входе или возьмите копию из папки «Ключи».\n");
+        sources.push_str("\nДля восстановления закройте приложение и скопируйте содержимое нужной папки «Данные-N» в НОВУЮ пустую папку данных. Журнал в копии переносимый (JSON); не накладывайте его поверх существующего профиля SQLite. Для действующего профиля используйте импорт .evalvium или ранее созданной копии. Если требуется файл ключа, укажите его при входе или возьмите копию из папки «Ключи».\n");
         super::vault::write_atomic(&staging.join("Состав копии.txt"), sources.as_bytes())?;
         fs::rename(&staging, &dest)
     })();
@@ -555,6 +553,9 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
     if dest.trim().is_empty() {
         return Err("Не выбран файл".into());
     }
+    if parts.review_drafts && (automatic || !parts.session || parts.works.is_some() || parts.groups.is_some() || !core.checking_enabled()){
+        return Err("Черновики можно включить только в полный защищённый перенос работ. / Drafts require a complete encrypted submission transfer.".into());
+    }
     if !automatic && parts.chat_history && !core.checking_enabled() {
         return Err("История диалогов доступна только в режиме проверки.".into());
     }
@@ -603,6 +604,18 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
         }
         z.add("curriculum.json", data.to_string().as_bytes())?;
     }
+    #[allow(unused_mut)]
+    let mut course_assist=false;
+    #[cfg(not(feature="journal-only"))]
+    if parts.curriculum && parts.works.is_none() && parts.groups.is_none() && (automatic||core.checking_enabled()){
+        let data=super::course_assist::portable_export(core,parts.session)?;
+        if !data.get("materials").as_arr().is_empty()||!data.get("library").as_arr().is_empty(){
+            counts.set("course_materials",data.get("materials").as_arr().len());
+            counts.set("course_templates",data.get("library").as_arr().len());
+            z.add("course-assist.json",data.to_string().as_bytes())?;
+            course_assist=true;
+        }
+    }
     if parts.settings || parts.looks {
         let mut st = settings.unwrap();
         curriculum::remove_from(&mut st);
@@ -621,6 +634,14 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
             st = only;
         }
         z.add("settings.json", st.to_string().as_bytes())?;
+    }
+    #[allow(unused_mut)]
+    let mut draft_section=false;
+    #[cfg(not(feature="journal-only"))]
+    if parts.review_drafts {
+        let doc=super::review_drafts::portable_export(core)?;
+        counts.set("review_drafts",doc.as_obj().len());
+        if !doc.as_obj().is_empty(){z.add("review-drafts.json",doc.to_string().as_bytes())?;draft_section=true;}
     }
     if parts.session {
         let text = super::vault::read_to_string(dd.join("session.json"))
@@ -712,9 +733,11 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
             Json::obj()
                 .with("settings", parts.settings)
                 .with("curriculum", parts.curriculum)
+                .with("course_assist",course_assist)
                 .with("chat_history", !cfg!(feature="journal-only") && parts.chat_history)
                 .with("keys", parts.keys && parts.settings)
                 .with("session", parts.session)
+                .with("review_drafts",draft_section)
                 .with("journal", parts.journal)
                 .with("results", parts.results && parts.works.is_none())
                 .with("looks", parts.looks)
@@ -730,7 +753,7 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
     ZipArchive::open(&bytes).map_err(|e| format!("Не удалось проверить пакет: {e}"))?;
     // Автокопии всегда следуют настройке хранилища. Ключи нельзя сохранить открыто.
     let vault_on = super::vault::is_on_in(&core.data_dir);
-    let encrypted = (parts.settings && parts.keys)
+    let encrypted = parts.review_drafts || (parts.settings && parts.keys)
         || if automatic { vault_on } else { parts.encrypt.unwrap_or(vault_on) };
     let mut package_code = String::new();
     if encrypted {
@@ -752,7 +775,10 @@ fn export_inner(core: &Core, dest: &str, parts: &Parts, automatic: bool) -> Resu
 
 /// Содержимое пакета: зашифрованный — кодом. Без кода — ошибка «PACK_CODE».
 fn pack_bytes(path: &str, code: impl FnOnce() -> Result<String, String>) -> Result<Vec<u8>, String> {
-    let data = super::zip::read_file(path)?;
+    pack_contents(path,code).map(|(bytes,_)|bytes)
+}
+fn pack_contents(path: &str, code: impl FnOnce() -> Result<String, String>) -> Result<(Vec<u8>,bool), String> {
+    let data = super::vault::unwrap_local_package(Path::new(path),super::zip::read_file(path)?)?;
     if super::vault::is_pack(&data) {
         super::vault::check_pack_size(&data)?;
         let code = code()?;
@@ -760,9 +786,9 @@ fn pack_bytes(path: &str, code: impl FnOnce() -> Result<String, String>) -> Resu
             return Err("PACK_CODE".into());
         }
         // «PACK_CODE» — интерфейс попросит файл ключа или код
-        return super::vault::open_pack(&code, &data).map_err(|_| "PACK_CODE: код не подошёл — введите код пакета или используйте ключ исходного хранилища для прежнего экспорта или автокопии".to_string());
+        return super::vault::open_pack(&code, &data).map(|b|(b,true)).map_err(|_| "PACK_CODE: код не подошёл — введите код пакета или используйте ключ исходного хранилища для прежнего экспорта или автокопии".to_string());
     }
-    Ok(data)
+    Ok((data,false))
 }
 
 /// Что лежит в файле экспорта.
@@ -779,6 +805,7 @@ pub fn inspect(path: &str, code: impl FnOnce() -> Result<String, String>) -> Res
     if !matches!(parts, Json::Obj(_)) { parts = Json::obj(); }
     parts.set("curriculum", section.is_some());
     parts.set("chat_history", !cfg!(feature="journal-only") && archive_parts(&m,&z).chat_history);
+    parts.set("review_drafts",archive_parts(&m,&z).review_drafts);
     m.set("parts", parts);
     if let Some(section) = section {
         let mut counts = m.get("counts").clone();
@@ -794,7 +821,7 @@ pub fn inspect(path: &str, code: impl FnOnce() -> Result<String, String>) -> Res
 fn manifest(z: &ZipArchive<'_>) -> Result<Json, String> {
     let m = z.read_string("manifest.json").and_then(|t| json::parse(&t).ok()).ok_or("В файле нет описания (manifest.json) — это не экспорт приложения")?;
     if m.get("type").str_or("") != KIND {
-        return Err("Это не файл экспорта «Проверки заданий»".into());
+        return Err("Это не файл экспорта Evalvium".into());
     }
     Ok(m)
 }
@@ -917,6 +944,7 @@ fn archive_parts(m: &Json, z: &ZipArchive<'_>) -> Parts {
         chat_history: !cfg!(feature="journal-only") && file("chat_history", "chat-history.json"),
         looks: file("looks", "settings.json"),
         session: file("session", "session.json"),
+        review_drafts: !cfg!(feature="journal-only") && p.get("review_drafts").bool_or(false),
         journal: file("journal", "journal.json"),
         files: p.get("files").bool_or(false),
         results: p.get("results").bool_or(names.iter().any(|n| n.starts_with("data/results/"))),
@@ -967,10 +995,22 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
         return Err("История диалогов доступна только в режиме проверки.".into());
     }
     busy(core, "Открываю файл переноса", 0, 0);
-    let data = pack_bytes(path, code)?;
+    let (data,protected) = pack_contents(path, code)?;
     let z = ZipArchive::open(&data)?;
     let m = manifest(&z)?;
     let has = archive_parts(&m, &z);
+    if want.review_drafts && (!protected || !want.session || !has.session || !has.review_drafts || m.get("parts").get("partial").bool_or(false) || !core.checking_enabled()){
+        return Err("Черновики можно загрузить только с полной сессией из защищённого пакета. / Review drafts require a complete encrypted submission package.".into());
+    }
+    #[cfg(not(feature="journal-only"))]
+    let incoming_drafts=if want.review_drafts{
+        core.ensure_loaded()?;
+        super::review_drafts::portable_destination(core)?;
+        if z.names().iter().filter(|&&name|name=="review-drafts.json").count()!=1{return Err("Некорректный раздел черновиков / Invalid review drafts section".into());}
+        let doc=super::review_drafts::portable_validate(&checked_entry(&z,"review-drafts.json")?)?;
+        check_count(&m,"review_drafts",doc.as_obj().len())?;
+        Some(doc)
+    }else{None};
     #[cfg(not(feature="journal-only"))]
     let incoming_chat=if want.chat_history && has.chat_history {
         if super::vault::is_locked_in(&core.data_dir){return Err("Откройте хранилище перед импортом диалогов".into())}
@@ -979,6 +1019,16 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
         check_count(&m,"chat_history",doc.get("threads").as_arr().len())?;
         Some(doc)
     }else{None};
+    #[cfg(not(feature="journal-only"))]
+    let incoming_course=if want.curriculum&&core.checking_enabled()&&m.get("parts").get("course_assist").bool_or(false){
+        let doc=read_object(&z,"course-assist.json")?;
+        super::course_assist::validate_portable(&doc)?;
+        check_count(&m,"course_materials",doc.get("materials").as_arr().len())?;
+        check_count(&m,"course_templates",doc.get("library").as_arr().len())?;
+        Some(doc)
+    }else{None};
+    #[cfg(not(feature="journal-only"))]
+    if core.checking_enabled()&&(incoming_course.is_some()||want.session&&has.session){super::course_assist::validate_destination(core)?;}
     let dd = core.data_dir.clone();
     let folder = super::crypto::to_code(&super::crypto::random(10)?);
     let sections = [
@@ -1181,10 +1231,18 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
     let mut settings_next = save_settings.then(|| core.settings());
     if let (Some(mut incoming), Some(cur)) = (incoming_settings, settings_next.as_mut()) {
         super::settings::discard_protected_credentials(&mut incoming);
+        // Old portable appearance packages omitted implicit Notebook/Paper settings.
+        if want.looks && has.looks {
+            super::settings::complete_saved_appearance(&mut incoming);
+        }
         if want.settings && has.settings {
             // ключи API: если в файле их нет — оставляем свои
             let mine = cur.get("providers").clone();
             let mut next = incoming.clone();
+            #[cfg(not(feature="journal-only"))]
+            if !next.get("ai_assist").is_null(){
+                let mut a=next.get("ai_assist").clone();a.set("economy",false);a.set("ab",false);next.set("ai_assist",a);
+            }
             let provs: Vec<Json> = incoming
                 .get("providers")
                 .as_arr()
@@ -1254,6 +1312,13 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
     core.ensure_loaded().map_err(|_| "Часть данных не удалось восстановить. Исходная копия для отмены сохранена.")?;
     core.journal.lock().unwrap_or_else(|e| e.into_inner()).ensure_readable()?;
     #[cfg(not(feature="journal-only"))]
+    let skipped_course=if core.checking_enabled(){
+        let skipped=super::course_assist::portable_import(core,incoming_course.as_ref(),want.session&&has.session,want.session&&has.session)?;
+        if incoming_course.is_some(){done.push("библиотека и материалы курса");}skipped
+    }else{0};
+    #[cfg(feature="journal-only")]
+    let skipped_course=0;
+    #[cfg(not(feature="journal-only"))]
     if let Some(incoming)=incoming_chat {
         if let Err(e)=super::chat::store::package_import_with_undo(core,&incoming,want.replace_chat_history) {
             // До установки истории ничего в ней не меняется. Остальные части
@@ -1262,6 +1327,14 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
         }
         done.push("история диалогов");
     }
+    #[cfg(not(feature="journal-only"))]
+    let (imported_drafts,skipped_drafts)=if let Some(doc)=incoming_drafts {
+        let result=super::review_drafts::portable_import(core,&doc,!want.wipe)?;
+        if result.0>0{done.push("черновики проверок");}
+        result
+    }else{(0,0)};
+    #[cfg(feature="journal-only")]
+    let (imported_drafts,skipped_drafts)=(0usize,0usize);
     if want.wipe {
         // «с концами»: без возможности отменить, и файлы прежних работ, на которые больше ничего не ссылается, — тоже
         let _ = std::fs::remove_dir_all(dd.join("undo"));
@@ -1272,7 +1345,9 @@ pub fn import(core: &Core, path: &str, want: Parts, code: impl FnOnce() -> Resul
     }
     core.log(&format!("Импорт из файла: {}", done.join(", ")));
     Ok(Json::obj().with("imported", done.into_iter().map(String::from).collect::<Vec<_>>())
-        .with("curriculum_conflicts", conflicts))
+        .with("curriculum_conflicts", conflicts)
+        .with("skipped_course", skipped_course)
+        .with("imported_drafts",imported_drafts).with("skipped_drafts",skipped_drafts))
 }
 
 #[cfg(test)]

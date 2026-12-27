@@ -5,7 +5,7 @@ const DV_PAL = ["#4472c4", "#ed7d31", "#a5a5a5", "#ffc000", "#5b9bd5", "#70ad47"
 /** @typedef {{title?:string,type:string,series?:OfficeSeries[],palette?:string[],hasLegend?:boolean,axis?:{min?:number,max?:number,majorUnit?:number}}} OfficeChart */
 /** @param {OfficeChart|null} ch @param {number} W @param {number} H @param {(text:string)=>string} esc */
 export function officeChart(ch, W, H, esc) {
-  if (!ch || !ch.series?.length) return `<div class="dv-noimg">диаграмма</div>`;
+  if (!ch || !ch.series?.length) return `<div class="dv-noimg">${uiText("диаграмма", "chart")}</div>`;
   W = Math.max(260, Math.min(W || 520, 1400)); H = Math.max(180, Math.min(H || 300, 900));
   const ser = ch.series.slice(0, 10);
   const ppt = typeof ch.hasLegend === "boolean";
@@ -17,8 +17,9 @@ export function officeChart(ch, W, H, esc) {
   const n = Math.max(cats.length, ...ser.map((s) => s.vals.length));
   /** @param {number|string|null} v */
   const num = (v) => (v == null ? null : +v);
+  const decimal = uiText(",", "."); // Tick labels only; never change input values or SVG coordinates.
   /** @param {number|null} v */
-  const fmt = (v) => (v == null ? "" : (v!==0 && (Math.abs(v)<.001 || Math.abs(v)>1e12) ? v.toExponential(2) : String(Math.round(v * 1000) / 1000)).replace(".", ","));
+  const fmt = (v) => (v == null ? "" : (v!==0 && (Math.abs(v)<.001 || Math.abs(v)>1e12) ? v.toExponential(2) : String(Math.round(v * 1000) / 1000)).replace(".", decimal));
   const title = ch.title ? `<text x="${W / 2}" y="18" text-anchor="middle" font-size="14" font-weight="600" fill="#222">${esc(ch.title)}</text>` : "";
   const top = ch.title ? 30 : 12;
   const legendH = (ch.hasLegend ?? (ser.length > 1 || ch.type === "pie" || ch.type === "doughnut")) ? 22 : 0;
@@ -40,12 +41,12 @@ export function officeChart(ch, W, H, esc) {
     return `<svg class="dv-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Calibri, Carlito, Segoe UI, sans-serif">${title}${g}<text x="${W / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#333">${lg}</text></svg>`;
   }
   const all = ser.flatMap((s) => s.vals.map(num)).filter((v) => v != null).filter(Number.isFinite);
-  if (!all.length) return `<div class="dv-noimg">диаграмма без данных</div>`;
+  if (!all.length) return `<div class="dv-noimg">${uiText("диаграмма без данных", "chart without data")}</div>`;
   const axis = ch.axis || {};
   let lo = axis.min ?? Math.min(0,...all), hi = axis.max ?? Math.max(0,...all);
   if (hi === lo) hi = lo + 1;
   const range = hi - lo;
-  if (!Number.isFinite(range) || !(range > 0)) return `<div class="dv-noimg">Диапазон оси недоступен. Числа приведены в тексте слайда.</div>`;
+  if (!Number.isFinite(range) || !(range > 0)) return `<div class="dv-noimg">${uiText("Диапазон оси недоступен. Числа приведены в тексте слайда.", "Axis range unavailable. See the slide text for values.")}</div>`;
   const step = (() => {
     const raw = range / (ppt ? 7 : 5) || range, power = 10 ** Math.floor(Math.log10(raw));
     return (axis.majorUnit && axis.majorUnit > 0 && axis.majorUnit >= range/64) ? axis.majorUnit :
@@ -53,7 +54,7 @@ export function officeChart(ch, W, H, esc) {
   })();
   if (axis.min == null) lo = Math.floor(lo / step) * step;
   if (axis.max == null) hi = Math.ceil(hi / step) * step;
-  if(!Number.isFinite(hi-lo) || !(hi > lo)) return '<div class="dv-noimg">Диапазон оси недоступен.</div>';
+  if(!Number.isFinite(hi-lo) || !(hi > lo)) return `<div class="dv-noimg">${uiText("Диапазон оси недоступен.", "Axis range unavailable.")}</div>`;
   const horiz = ch.type === "hbar";
   const pl = horiz ? Math.min(160, 14 + Math.max(...cats.map((c) => String(c).length)) * 6.5) : 44, pr = 12, pb = (horiz ? 24 : 34) + legendH, pt = top;
   const iw = W - pl - pr, ih = H - pt - pb;
@@ -99,6 +100,10 @@ export function officeChart(ch, W, H, esc) {
   g += "</g>";
   const baseline=Math.max(lo,Math.min(hi,0));
   g += horiz ? `<line x1="${vx(baseline)}" x2="${vx(baseline)}" y1="${pt}" y2="${pt + ih}" stroke="#888"/>` : `<line x1="${pl}" x2="${pl + iw}" y1="${vy(baseline)}" y2="${vy(baseline)}" stroke="#888"/>`;
-  const lg = legendH ? `<text x="${W / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#333">${ser.map((s, i) => `<tspan fill="${palette[i % palette.length]}">■</tspan> ${esc(String(s.name || `Ряд ${i + 1}`).slice(0, 24))}`).join("   ")}</text>` : "";
+  const lg = legendH ? `<text x="${W / 2}" y="${H - 6}" text-anchor="middle" font-size="11" fill="#333">${ser.map((s, i) => `<tspan fill="${palette[i % palette.length]}">■</tspan> ${esc(String(s.name || `${uiText("Ряд", "Series")} ${i + 1}`).slice(0, 24))}`).join("   ")}</text>` : "";
   return `<svg class="dv-chart" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Calibri, Carlito, Segoe UI, sans-serif">${title}${g}${lg}</svg>`;
 }
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiText(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

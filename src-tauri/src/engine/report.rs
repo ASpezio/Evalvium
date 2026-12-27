@@ -5,6 +5,27 @@ use super::core::{Core, Outcome};
 use super::json::Json;
 use super::zip::ZipWriter;
 
+fn english(core: &Core) -> bool {
+    core.settings().get("ui_language").as_str() == Some("en")
+}
+
+fn label(en: bool, ru: &'static str, eng: &'static str) -> &'static str {
+    if en { eng } else { ru }
+}
+
+// Выбираем только один шаблон, не переводим имена, комментарии, выдержки
+// из работы и ответы модели. Итоги и формулы остаются числовыми.
+macro_rules! localized_fmt {
+    ($lang:expr, $ru:literal, $en:literal $(, $arg:expr)* $(,)?) => {
+        if $lang { format!($en $(, $arg)*) } else { format!($ru $(, $arg)*) }
+    };
+}
+
+fn display_grade(en: bool, g: f64) -> String {
+    let v = super::core::fmt_grade(g);
+    if en { v.replace(',', ".") } else { v }
+}
+
 pub struct Row {
     pub n: usize,
     pub id: String,
@@ -13,6 +34,7 @@ pub struct Row {
     pub variant: String,
     pub free_check: bool,
     pub violation: String,
+    pub violation_kind: String,
     pub grade: String,
     pub grade_num: Option<f64>,
     pub comment: String,
@@ -55,31 +77,31 @@ fn xml_esc(s: &str) -> String {
     o
 }
 
-pub fn violation_label(o: &Outcome) -> String {
+pub fn violation_label(o: &Outcome, en: bool) -> String {
     match o.violation.as_str() {
-        "ai" => "Да — ИИ".into(),
-        "plagiarism" => "Да — списывание".into(),
+        "ai" => label(en, "Да — ИИ", "Yes — AI").into(),
+        "plagiarism" => label(en, "Да — списывание", "Yes — copying").into(),
         _ => {
             if o.status != "done" && o.override_grade.is_none() {
                 "—".into()
             } else {
-                "Нет".into()
+                label(en, "Нет", "No").into()
             }
         }
     }
 }
 
-pub fn comment_of(o: &Outcome) -> String {
+pub fn comment_of(o: &Outcome, en: bool) -> String {
     let mut parts: Vec<String> = Vec::new();
     match o.override_violation.as_str() {
-        "ai" => parts.push("Преподаватель отметил использование ИИ.".into()),
-        "plagiarism" => parts.push("Преподаватель отметил списывание.".into()),
-        "none" if !o.auto_violation.is_empty() => parts.push("Преподаватель снял нарушение, найденное при проверке.".into()),
+        "ai" => parts.push(label(en, "Преподаватель отметил использование ИИ.", "The instructor marked AI use.").into()),
+        "plagiarism" => parts.push(label(en, "Преподаватель отметил списывание.", "The instructor marked copying.").into()),
+        "none" if !o.auto_violation.is_empty() => parts.push(label(en, "Преподаватель снял нарушение, найденное при проверке.", "The instructor cleared the detected violation.").into()),
         _ => {}
     }
     let g = o.final_grade();
     if let Some(g) = g {
-        parts.push(format!("Оценка «{}».", super::core::fmt_grade(g)));
+        parts.push(localized_fmt!(en, "Оценка «{}».", "Grade: {}.", display_grade(en, g)));
     }
     for r in &o.reasons {
         parts.push(format!("{}.", r.trim_end_matches('.')));
@@ -90,12 +112,12 @@ pub fn comment_of(o: &Outcome) -> String {
     }
     let errs = o.llm.get("errors").str_list();
     if !errs.is_empty() && o.violation.is_empty() {
-        parts.push(format!("Замечания: {}.", errs.iter().take(4).map(|e| e.trim_end_matches('.').to_string()).collect::<Vec<_>>().join("; ")));
+        parts.push(localized_fmt!(en, "Замечания: {}.", "Issues: {}.", errs.iter().take(4).map(|e| e.trim_end_matches('.').to_string()).collect::<Vec<_>>().join("; ")));
     }
     if !o.override_comment.trim().is_empty() {
-        parts.push(format!("Комментарий преподавателя: {}", o.override_comment.trim()));
+        parts.push(localized_fmt!(en, "Комментарий преподавателя: {}", "Instructor comment: {}", o.override_comment.trim()));
     } else if o.override_grade.is_some() && o.override_grade != o.grade {
-        parts.push(format!("Оценка изменена преподавателем (была «{}»).", o.grade.map(super::core::fmt_grade).unwrap_or("—".into())));
+        parts.push(localized_fmt!(en, "Оценка изменена преподавателем (была «{}»).", "The instructor changed the grade (previous grade: {}).", o.grade.map(|g| display_grade(en, g)).unwrap_or("—".into())));
     }
     let mut ops: Vec<Json> = o.llm.get("opinions").as_arr().to_vec();
     if ops.is_empty() && !o.llm.get("second_opinion").is_null() {
@@ -104,12 +126,12 @@ pub fn comment_of(o: &Outcome) -> String {
     if !ops.is_empty() {
         parts.push(format!(
             "{}: {}.",
-            if ops.len() == 1 { "Вторая модель" } else { "Другие модели" },
-            ops.iter().map(|x| format!("{} — «{}»", x.get("model").str_or(""), super::core::fmt_grade(x.get("grade").f64_or(0.0)))).collect::<Vec<_>>().join(", ")
+            if ops.len() == 1 { label(en, "Вторая модель", "Second model") } else { label(en, "Другие модели", "Other models") },
+            ops.iter().map(|x| format!("{} — «{}»", x.get("model").str_or(""), display_grade(en, x.get("grade").f64_or(0.0)))).collect::<Vec<_>>().join(", ")
         ));
     }
     if o.status == "error" {
-        parts.push(format!("Не проверено: {}", o.message));
+        parts.push(localized_fmt!(en, "Не проверено: {}", "Not graded: {}", o.message));
     }
     parts.join(" ")
 }
@@ -136,6 +158,7 @@ pub fn set_matches(core: &Core, ws: &super::core::Workspace, w: &super::core::Wo
 
 /// Строки ведомости. `only` — группа или направление («» — все работы), `set` — задание.
 pub fn rows(core: &Core, only: &str, set: &str) -> (Vec<Row>, Json) {
+    let en = english(core);
     let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
     let mut rows = Vec::new();
     let (mut cnt, mut sum, mut ai, mut plag) = (0usize, 0f64, 0usize, 0usize);
@@ -166,12 +189,12 @@ pub fn rows(core: &Core, only: &str, set: &str) -> (Vec<Row>, Json) {
             plag += 1;
         }
         let (student, in_roster) = core.student_of(&ws, w);
-        let mut tag = if w.free_check() { format!(" · {}", super::core::FREE_LABEL) } else { String::new() };
+        let mut tag = if w.free_check() { format!(" · {}", label(en, super::core::FREE_LABEL, "Without assignment")) } else { String::new() };
         if !w.semester.is_empty() {
             tag.push_str(&format!(" · {}", w.semester));
         }
         let review = if o.manual_review() {
-            format!(" На ручную проверку. Оценка предварительная: {}.", o.review_reasons().join("; ").trim_end_matches('.'))
+            localized_fmt!(en, " На ручную проверку. Оценка предварительная: {}.", " Requires manual review. Grade is provisional: {}.", o.review_reasons().join("; ").trim_end_matches('.'))
         } else { String::new() };
         let (checked, bad) = super::evidence::counts(&o.llm);
         quotes += checked;
@@ -187,15 +210,16 @@ pub fn rows(core: &Core, only: &str, set: &str) -> (Vec<Row>, Json) {
                 format!("{}{}", w.name, tag)
             },
             group: w.group.clone(),
-            variant: scan.variant_shown().unwrap_or_else(|| if scan.variant_source == "content" { "не указан".into() } else { "—".into() }),
-            violation: violation_label(&o),
-            grade: g.map(super::core::fmt_grade).unwrap_or("—".into()),
+            variant: scan.variant_shown().unwrap_or_else(|| if scan.variant_source == "content" { label(en, "не указан", "not specified").into() } else { "—".into() }),
+            violation: violation_label(&o, en),
+            violation_kind: o.violation.clone(),
+            grade: g.map(|v| display_grade(en, v)).unwrap_or("—".into()),
             grade_num: g,
             comment: format!(
                 "{}{}{}",
-                comment_of(&o),
+                comment_of(&o, en),
                 review,
-                if o.checked_at > 0 && (o.status == "done" || o.override_grade.is_some()) { format!(" Проверено: {}.", fmt_dt(o.checked_at)) } else { String::new() }
+                if o.checked_at > 0 && (o.status == "done" || o.override_grade.is_some()) { localized_fmt!(en, " Проверено: {}.", " Graded: {}.", fmt_dt(o.checked_at)) } else { String::new() }
             ),
         });
     }
@@ -214,8 +238,9 @@ pub fn rows(core: &Core, only: &str, set: &str) -> (Vec<Row>, Json) {
         .with("g2", dist[2])
         .with(
             "line",
-            format!(
-                "Всего работ: {} | Проверено: {} | Использование ИИ: {} | Списывание: {} | «5» — {} ({} %), «4» — {} ({} %), «3» — {} ({} %), «2» — {} ({} %) | Средний балл: {}",
+            localized_fmt!(
+                en, "Всего работ: {} | Проверено: {} | Использование ИИ: {} | Списывание: {} | «5» — {} ({} %), «4» — {} ({} %), «3» — {} ({} %), «2» — {} ({} %) | Средний балл: {}",
+                "Total submissions: {} | Graded: {} | AI use: {} | Copying: {} | 5 — {} ({}%), 4 — {} ({}%), 3 — {} ({}%), 2 — {} ({}%) | Average grade: {}",
                 total,
                 cnt,
                 ai,
@@ -236,33 +261,34 @@ pub fn rows(core: &Core, only: &str, set: &str) -> (Vec<Row>, Json) {
 
 fn principles(core: &Core, only_free: bool) -> Vec<String> {
     let st = core.settings();
+    let en = st.get("ui_language").as_str() == Some("en");
     let pen = st.get("penalties");
     let mut p = Vec::new();
     if pen.get("enabled").bool_or(true) {
         if only_free && pen.get("ai_model").bool_or(true) {
-            p.push("Использование ИИ — по подтверждённым признакам".into());
+            p.push(label(en, "Использование ИИ — по подтверждённым признакам", "AI use — based on confirmed evidence").into());
         } else if !only_free && (pen.get("ai_markers").bool_or(true) || pen.get("ai_model").bool_or(true)) {
-            p.push("Использование ИИ (сработали скрытые ловушки / вывод нейросети) — автоматическая «2»".to_string());
+            p.push(label(en, "Использование ИИ (сработали скрытые ловушки / вывод нейросети) — автоматическая «2»", "AI use (hidden traps triggered or model conclusion) — automatic grade of 2").to_string());
         }
         if pen.get("ai_multi").bool_or(true) {
-            p.push(format!("Найдено {} и более признаков ИИ одновременно — автоматическая «2»", pen.get("ai_multi_count").i64_or(2)));
+            p.push(localized_fmt!(en, "Найдено {} и более признаков ИИ одновременно — автоматическая «2»", "At least {} concurrent indicators of AI use — automatic grade of 2", pen.get("ai_multi_count").i64_or(2)));
         }
         if pen.get("injection").bool_or(true) {
-            p.push("Попытка повлиять на проверяющую нейросеть (ИИ-инъекция в работе) — автоматическая «2»".into());
+            p.push(label(en, "Попытка повлиять на проверяющую нейросеть (ИИ-инъекция в работе) — автоматическая «2»", "Attempt to manipulate the grading model (prompt injection in the submission) — automatic grade of 2").into());
         }
         if pen.get("plagiarism").bool_or(true) {
-            p.push(format!("Порог сходства текста: {} % общих фрагментов в меньшем наборе. К обычным текстовым работам применяется заданное правило. Для XLSX, одинаковых файлов или комплекта с вложениями нужна ручная сверка без автоматического штрафа.", (pen.get("plagiarism_threshold").f64_or(0.6) * 100.0).round()));
+            p.push(localized_fmt!(en, "Порог сходства текста: {} % общих фрагментов в меньшем наборе. К обычным текстовым работам применяется заданное правило. Для XLSX, одинаковых файлов или комплекта с вложениями нужна ручная сверка без автоматического штрафа.", "Text similarity threshold: {}% shared fragments in the smaller set. The configured rule applies to ordinary text submissions. XLSX, identical files and bundles with attachments require manual review without automatic penalties.", (pen.get("plagiarism_threshold").f64_or(0.6) * 100.0).round()));
         }
     }
     let rules = st.get("rules");
     if rules.get("min_words").get("enabled").bool_or(false) {
-        p.push(format!("Меньше {} слов — максимум «{}»", rules.get("min_words").get("words").i64_or(150), rules.get("min_words").get("max").i64_or(3)));
+        p.push(localized_fmt!(en, "Меньше {} слов — максимум «{}»", "Fewer than {} words — maximum grade of {}", rules.get("min_words").get("words").i64_or(150), rules.get("min_words").get("max").i64_or(3)));
     }
     if !only_free && rules.get("screenshots").get("enabled").bool_or(false) {
-        p.push(format!("Нет скриншотов, которых требует условие — максимум «{}»", rules.get("screenshots").get("max").i64_or(4)));
+        p.push(localized_fmt!(en, "Нет скриншотов, которых требует условие — максимум «{}»", "Required screenshots are missing — maximum grade of {}", rules.get("screenshots").get("max").i64_or(4)));
     }
     if !only_free && rules.get("wrong_variant").get("enabled").bool_or(false) {
-        p.push(format!("Выполнен чужой вариант — максимум «{}»", rules.get("wrong_variant").get("max").i64_or(2)));
+        p.push(localized_fmt!(en, "Выполнен чужой вариант — максимум «{}»", "Incorrect assigned variant — maximum grade of {}", rules.get("wrong_variant").get("max").i64_or(2)));
     }
     for c in st.get("caps").as_arr() {
         if c.get("enabled").bool_or(true) {
@@ -271,15 +297,16 @@ fn principles(core: &Core, only_free: bool) -> Vec<String> {
     }
     let v = st.get("variant_missing_cap").i64_or(3);
     if !only_free && v > 0 {
-        p.push(format!("Не указан номер варианта (ни в названии файла, ни в тексте) — максимум «{}»", v));
+        p.push(localized_fmt!(en, "Не указан номер варианта (ни в названии файла, ни в тексте) — максимум «{}»", "Variant number not specified in the filename or text — maximum grade of {}", v));
     }
     if st.get("completeness_rules").bool_or(true) {
-        p.push("Сдана половина работы — максимум «3», менее трети — «2»".into());
+        p.push(label(en, "Сдана половина работы — максимум «3», менее трети — «2»", "Half of the assignment submitted — maximum grade of 3; less than one third — grade of 2").into());
     }
     p
 }
 
 fn title_of(core: &Core, only: &str, set: &str) -> (String, String) {
+    let en = english(core);
     let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
     let selected = || ws.works.iter().filter(|w|
         (only.is_empty() || w.group == only || core.program_of(&w.group) == only) && set_matches(core, &ws, w, set)
@@ -290,27 +317,27 @@ fn title_of(core: &Core, only: &str, set: &str) -> (String, String) {
     let picked = |x: &&super::assign::AssignmentSet| used.contains(x.id.as_str());
     let mut codes: Vec<String> = ws.sets.iter().filter(picked).map(|s| s.topic()).collect();
     if free {
-        codes.push(super::core::FREE_LABEL.into());
+        codes.push(label(en, super::core::FREE_LABEL, "Without assignment").into());
     }
     let titles: Vec<String> = ws.sets.iter().filter(picked).map(|s| s.title.clone()).collect();
     drop(ws);
     let st = core.settings();
-    let title = if codes.is_empty() { "Итоговая ведомость проверки практических работ".to_string() } else { format!("Итоговая ведомость проверки: {}", codes.join(", ")) };
+    let title = if codes.is_empty() { label(en, "Итоговая ведомость проверки практических работ", "Final grading report for practical assignments").to_string() } else { localized_fmt!(en, "Итоговая ведомость проверки: {}", "Final grading report: {}", codes.join(", ")) };
     let mut sub = Vec::new();
     let disc = st.get("discipline").str_or("");
     if !disc.is_empty() {
-        sub.push(format!("Дисциплина: «{}»", disc));
+        sub.push(localized_fmt!(en, "Дисциплина: «{}»", "Subject: “{}”", disc));
     }
     let g = if only.is_empty() { st.get("group_name").str_or("") } else { only.to_string() };
     if !g.is_empty() {
-        sub.push(format!("Группа: {}", g));
+        sub.push(localized_fmt!(en, "Группа: {}", "Group: {}", g));
     }
     if !titles.is_empty() {
-        sub.push(format!("Тема: {}", titles.join("; ")));
+        sub.push(localized_fmt!(en, "Тема: {}", "Topic: {}", titles.join("; ")));
     }
     let t = st.get("teacher").str_or("");
     if !t.is_empty() {
-        sub.push(format!("Преподаватель: {}", t));
+        sub.push(localized_fmt!(en, "Преподаватель: {}", "Instructor: {}", t));
     }
     (title, sub.join(" • "))
 }
@@ -367,6 +394,7 @@ fn grade_fill(g: Option<f64>) -> &'static str {
 }
 
 pub fn docx(core: &Core, only: &str, set: &str) -> Vec<u8> {
+    let en = english(core);
     let (rows, stats) = rows(core, only, set);
     let (title, sub) = title_of(core, only, set);
     let mut body = String::new();
@@ -377,16 +405,17 @@ pub fn docx(core: &Core, only: &str, set: &str) -> Vec<u8> {
     let only_free = !rows.is_empty() && rows.iter().all(|r| r.free_check);
     let mut pr = principles(core, only_free);
     if !only_free && rows.iter().any(|r| r.free_check) {
-        pr.push("При свободной проверке требования задания, ловушки и ограничения за вариант не применяются".into());
+        pr.push(label(en, "При свободной проверке требования задания, ловушки и ограничения за вариант не применяются", "In grading without an assignment, assignment-specific requirements, traps and variant restrictions do not apply").into());
     }
     if !pr.is_empty() {
         let txt = pr.iter().enumerate().map(|(i, x)| format!("{}) {}", i + 1, x)).collect::<Vec<_>>().join("; ");
-        body.push_str(&p(&format!("Критерии и ограничения: {}.", txt), false, 20, "both", ""));
+        body.push_str(&p(&localized_fmt!(en, "Критерии и ограничения: {}.", "Criteria and restrictions: {}.", txt), false, 20, "both", ""));
     }
     body.push_str(&p(&stats.get("line").str_or(""), true, 20, "both", ""));
     // таблица: ширины в twips (альбом A4 ≈ 15400 по ширине текста)
     let widths = [500u32, 2700, 900, 900, 1500, 900, 8000];
-    let heads = ["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование и замечания"];
+    let heads = if en { ["#", "Student / file", "Group", "Variant", "AI / copying", "Grade", "Rationale and feedback"] }
+        else { ["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование и замечания"] };
     let mut tbl = String::from("<w:tbl><w:tblPr><w:tblW w:w=\"15400\" w:type=\"dxa\"/><w:tblBorders>");
     for b in ["top", "left", "bottom", "right", "insideH", "insideV"] {
         tbl.push_str(&format!("<w:{} w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"808080\"/>", b));
@@ -406,7 +435,7 @@ pub fn docx(core: &Core, only: &str, set: &str) -> Vec<u8> {
         tbl.push_str(&cell(&r.file, widths[1], false, "", ""));
         tbl.push_str(&cell(&r.group, widths[2], false, "", "center"));
         tbl.push_str(&cell(&r.variant, widths[3], false, "", "center"));
-        tbl.push_str(&cell(&r.violation, widths[4], r.violation.starts_with("Да"), if r.violation.starts_with("Да") { "FCE4D6" } else { "" }, "center"));
+        tbl.push_str(&cell(&r.violation, widths[4], matches!(r.violation_kind.as_str(), "ai" | "plagiarism"), if matches!(r.violation_kind.as_str(), "ai" | "plagiarism") { "FCE4D6" } else { "" }, "center"));
         tbl.push_str(&cell(&r.grade, widths[5], true, grade_fill(r.grade_num), "center"));
         tbl.push_str(&cell(&r.comment, widths[6], false, "", "both"));
         tbl.push_str("</w:tr>");
@@ -415,7 +444,7 @@ pub fn docx(core: &Core, only: &str, set: &str) -> Vec<u8> {
     body.push_str(&tbl);
     let teacher = core.settings().get("teacher").str_or("");
     body.push_str(&p("", false, 20, "", ""));
-    body.push_str(&p(&format!("Дата: {}        Преподаватель: {} ____________________", today(), if teacher.is_empty() { "________________".into() } else { teacher }), false, 22, "", ""));
+    body.push_str(&p(&localized_fmt!(en, "Дата: {}        Преподаватель: {} ____________________", "Date: {}        Instructor: {} ____________________", today(), if teacher.is_empty() { "________________".into() } else { teacher }), false, 22, "", ""));
     body.push_str("<w:sectPr><w:pgSz w:w=\"16838\" w:h=\"11906\" w:orient=\"landscape\"/><w:pgMar w:top=\"850\" w:right=\"720\" w:bottom=\"850\" w:left=\"720\" w:header=\"426\" w:footer=\"426\" w:gutter=\"0\"/></w:sectPr>");
 
     let doc = format!(
@@ -430,12 +459,12 @@ pub fn docx(core: &Core, only: &str, set: &str) -> Vec<u8> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}</Relationships>",
         (1..=images.len()).map(|n| format!("<Relationship Id=\"rIdImg{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/chart{n}.png\"/>")).collect::<String>()
     );
-    let core_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>Проверка заданий</dc:creator></cp:coreProperties>", xml_esc(&title));
+    let core_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>Evalvium</dc:creator></cp:coreProperties>", xml_esc(&title));
     let mut z = ZipWriter::new();
     z.add_str("[Content_Types].xml", ct);
     z.add_str("_rels/.rels", rels);
     z.add_str("word/document.xml", &doc);
-    z.add_str("word/styles.xml", styles);
+    z.add_str("word/styles.xml", &if en { styles.replace("ru-RU", "en-US") } else { styles.to_string() });
     z.add_str("word/_rels/document.xml.rels", &doc_rels);
     for (i, img) in images.iter().enumerate() {
         z.add(&format!("word/media/chart{}.png", i + 1), img);
@@ -458,9 +487,11 @@ pub(super) fn col(i: usize) -> String {
 }
 
 pub fn xlsx(core: &Core, only: &str, set: &str) -> Vec<u8> {
+    let en = english(core);
     let (rows, stats) = rows(core, only, set);
     let (title, sub) = title_of(core, only, set);
-    let heads = ["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование и замечания"];
+    let heads = if en { ["#", "Student / file", "Group", "Variant", "AI / copying", "Grade", "Rationale and feedback"] }
+        else { ["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование и замечания"] };
     let mut sheet = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"4\" topLeftCell=\"A5\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews><cols><col min=\"1\" max=\"1\" width=\"5\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"38\" customWidth=\"1\"/><col min=\"3\" max=\"4\" width=\"10\" customWidth=\"1\"/><col min=\"5\" max=\"5\" width=\"17\" customWidth=\"1\"/><col min=\"6\" max=\"6\" width=\"9\" customWidth=\"1\"/><col min=\"7\" max=\"7\" width=\"110\" customWidth=\"1\"/></cols><sheetData>");
     let s = |r: usize, c: usize, v: &str, style: u32| format!("<c r=\"{}{}\" t=\"inlineStr\" s=\"{}\"><is><t xml:space=\"preserve\">{}</t></is></c>", col(c), r, style, xml_esc(v));
     let num = |r: usize, c: usize, v: f64, style: u32| format!("<c r=\"{}{}\" s=\"{}\"><v>{}</v></c>", col(c), r, style, v);
@@ -514,7 +545,7 @@ pub fn xlsx(core: &Core, only: &str, set: &str) -> Vec<u8> {
     let mut z = ZipWriter::new();
     z.add_str("[Content_Types].xml", ct);
     z.add_str("_rels/.rels", rels);
-    z.add_str("xl/workbook.xml", wb);
+    z.add_str("xl/workbook.xml", &if en { wb.replace("Ведомость", "Grade report") } else { wb.to_string() });
     z.add_str("xl/_rels/workbook.xml.rels", wb_rels);
     z.add_str("xl/worksheets/sheet1.xml", &sheet);
     z.add_str("xl/styles.xml", &styles);
@@ -527,7 +558,9 @@ pub fn csv(core: &Core, only: &str, set: &str) -> Vec<u8> {
     let (rows, _) = rows(core, only, set);
     let st = core.settings();
     let sep = st.get("csv_sep").str_or(";").chars().next().unwrap_or(';');
-    let mut t: Vec<Vec<String>> = vec![["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование"].iter().map(|s| s.to_string()).collect()];
+    let heads = if st.get("ui_language").as_str() == Some("en") { ["#", "Student / file", "Group", "Variant", "AI / copying", "Grade", "Rationale"] }
+        else { ["№", "Студент / файл", "Группа", "Вариант", "ИИ / списывание", "Оценка", "Обоснование"] };
+    let mut t: Vec<Vec<String>> = vec![heads.iter().map(|s| s.to_string()).collect()];
     for r in rows {
         t.push(vec![r.n.to_string(), r.file.clone(), r.group.clone(), r.variant.clone(), r.violation.clone(), r.grade.to_string(), r.comment.clone()]);
     }
@@ -687,7 +720,7 @@ fn package_docx_img(title: &str, body: &str, images: &[&[u8]]) -> Vec<u8> {
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>{}</Relationships>",
         (1..=images.len()).map(|n| format!("<Relationship Id=\"rIdImg{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/chart{n}.png\"/>")).collect::<String>()
     );
-    let core_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>Проверка заданий</dc:creator></cp:coreProperties>", xml_esc(title));
+    let core_xml = format!("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<cp:coreProperties xmlns:cp=\"http://schemas.openxmlformats.org/package/2006/metadata/core-properties\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><dc:title>{}</dc:title><dc:creator>Evalvium</dc:creator></cp:coreProperties>", xml_esc(title));
     let mut z = ZipWriter::new();
     z.add_str("[Content_Types].xml", ct);
     z.add_str("_rels/.rels", rels);
@@ -751,11 +784,13 @@ fn sheet_xml(sh: &XSheet, sections: &[(usize, String)]) -> String {
                 "DDEBF7" => 5,
                 "FFEB9C" => 6,
                 "F8CBAD" => 7,
+                "D8DCE6" => 10, // neutral: missing observation
+                "FFC7CE" => 14, // low criterion score
                 _ => 3,
             };
             // числа («4», «3,5», «12») — числами, с пометками («2*») — текстом
             match t.replace(',', ".").parse::<f64>() {
-                Ok(n) if !t.is_empty() && t.len() < 15 => x.push_str(&format!("<c r=\"{}{}\" s=\"{}\"><v>{}</v></c>", col(c), rn, st, n)),
+                Ok(n) if !t.is_empty() && t.len() < 15 && n.is_finite() && !fills.get(k).and_then(|f| f.get(c)).is_some_and(|f| f == "TEXT") => x.push_str(&format!("<c r=\"{}{}\" s=\"{}\"><v>{}</v></c>", col(c), rn, st, n)),
                 _ => x.push_str(&s(rn, c, t, st)),
             }
         }
@@ -966,6 +1001,27 @@ pub fn xlsx_sheets_with_sections(sheets: &[XSheet], sections: &[Vec<(usize, Stri
     package_xlsx(&names, sheets.iter().enumerate().map(|(i, sheet)| sheet_xml(sheet, sections.get(i).map(Vec::as_slice).unwrap_or(&[]))).collect(), false, None)
 }
 
+/// Interchange workbook: row 1 is the configurable header, not a decorative title.
+pub(super) fn xlsx_exchange(heads:&[String], rows:&[Vec<String>], fills:&[Vec<String>])->Vec<u8>{
+    let mut sheet=String::from(r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetData>"#);
+    let inline=|r:usize,c:usize,v:&str,style:u32|format!(r#"<c r="{}{}" t="inlineStr" s="{}"><is><t xml:space="preserve">{}</t></is></c>"#,col(c),r,style,xml_esc(v));
+    sheet.push_str("<row r=\"1\">");
+    for (c,h) in heads.iter().enumerate(){sheet.push_str(&inline(1,c,h,2));}sheet.push_str("</row>");
+    for (i,row) in rows.iter().enumerate(){
+        let r=i+2;sheet.push_str(&format!("<row r=\"{r}\">"));
+        for (c,v) in row.iter().enumerate(){
+            if v.is_empty(){continue}
+            let text=fills.get(i).and_then(|f|f.get(c)).is_some_and(|f|f=="TEXT");
+            if let Some(n)=v.parse::<f64>().ok().filter(|n|!text&&n.is_finite()){
+                sheet.push_str(&format!(r#"<c r="{}{r}" s="3"><v>{n}</v></c>"#,col(c)));
+            }else{sheet.push_str(&inline(r,c,v,3));}
+        }
+        sheet.push_str("</row>");
+    }
+    sheet.push_str("</sheetData></worksheet>");
+    package_xlsx(&["Grades".into()],vec![sheet],false,None)
+}
+
 fn package_xlsx(names: &[String], xmls: Vec<String>, journal: bool, preset: Option<&str>) -> Vec<u8> {
     let wb = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets>{}</sheets></workbook>",
@@ -984,7 +1040,7 @@ fn package_xlsx(names: &[String], xmls: Vec<String>, journal: bool, preset: Opti
     );
     let mut z = ZipWriter::new();
     if let Some(preset)=preset {
-        z.add_str("docProps/custom.xml",&format!(r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="2" name="Proverka.Journal.Presentation"><vt:lpwstr>{}</vt:lpwstr></property></Properties>"#,xml_esc(preset)));
+        z.add_str("docProps/custom.xml",&format!(r#"<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/custom-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><property fmtid="{{D5CDD505-2E9C-101B-9397-08002B2CF9AE}}" pid="2" name="Evalvium.Journal.Presentation"><vt:lpwstr>{}</vt:lpwstr></property></Properties>"#,xml_esc(preset)));
         z.add_str("[Content_Types].xml",&ct.replace("</Types>",r#"<Override PartName="/docProps/custom.xml" ContentType="application/vnd.openxmlformats-officedocument.custom-properties+xml"/></Types>"#));
         z.add_str("_rels/.rels",&rels.replace("</Relationships>",r#"<Relationship Id="journalPresentation" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/custom-properties" Target="docProps/custom.xml"/></Relationships>"#));
     } else {
@@ -1001,8 +1057,8 @@ fn package_xlsx(names: &[String], xmls: Vec<String>, journal: bool, preset: Opti
 }
 
 fn xlsx_styles(journal: bool) -> String {
-    let fills = ["C6EFCE", "DDEBF7", "FFEB9C", "F8CBAD", "808080", "D8DCE6", "FFFF00"];
-    let mut fill_xml = String::from("<fills count=\"10\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFD9E1F2\"/></patternFill></fill>");
+    let fills = ["C6EFCE", "DDEBF7", "FFEB9C", "F8CBAD", "808080", "D8DCE6", "FFFF00", "FFC7CE"];
+    let mut fill_xml = String::from("<fills count=\"11\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFD9E1F2\"/></patternFill></fill>");
     for f in fills {
         fill_xml.push_str(&format!("<fill><patternFill patternType=\"solid\"><fgColor rgb=\"FF{}\"/></patternFill></fill>", f));
     }
@@ -1010,7 +1066,7 @@ fn xlsx_styles(journal: bool) -> String {
     let g = |fill: u32| format!("<xf numFmtId=\"0\" fontId=\"2\" fillId=\"{}\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"top\"/></xf>", fill);
     let style = |font, fill, border, align| format!("<xf numFmtId=\"0\" fontId=\"{font}\" fillId=\"{fill}\" borderId=\"{border}\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"{align}\" vertical=\"center\" wrapText=\"1\"/></xf>");
     let out = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"14\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>{}<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style=\"thin\"><color rgb=\"FF999999\"/></left><right style=\"thin\"><color rgb=\"FF999999\"/></right><top style=\"thin\"><color rgb=\"FF999999\"/></top><bottom style=\"thin\"><color rgb=\"FF999999\"/></bottom><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"14\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf><xf numFmtId=\"0\" fontId=\"2\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"top\" wrapText=\"1\"/></xf>{}{}{}{}{}{}{}{}{}{}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><fonts count=\"3\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"14\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>{}<borders count=\"2\"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style=\"thin\"><color rgb=\"FF999999\"/></left><right style=\"thin\"><color rgb=\"FF999999\"/></right><top style=\"thin\"><color rgb=\"FF999999\"/></top><bottom style=\"thin\"><color rgb=\"FF999999\"/></bottom><diagonal/></border></borders><cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs><cellXfs count=\"15\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyAlignment=\"1\"><alignment vertical=\"center\" wrapText=\"1\"/></xf><xf numFmtId=\"0\" fontId=\"2\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment horizontal=\"center\" vertical=\"center\" wrapText=\"1\"/></xf><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"1\" xfId=\"0\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"top\" wrapText=\"1\"/></xf>{}{}{}{}{}{}{}{}{}{}{}</cellXfs><cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles></styleSheet>",
         fill_xml,
         g(3),
         g(4),
@@ -1022,6 +1078,7 @@ fn xlsx_styles(journal: bool) -> String {
         style(0, 0, 1, "center"), // обычная отметка
         style(0, 7, 1, "center"), // занятие ещё не состоялось
         style(2, 9, 1, "center"), // «5» за автомат, не оценка сданного теста
+        g(10), // low criterion score
     );
     if journal { out.replace("Calibri", "Verdana") } else { out }
 }
@@ -1032,6 +1089,61 @@ pub fn today_str() -> String {
 
 #[cfg(test)]
 mod dt_tests {
+    #[cfg(not(feature = "journal-only"))]
+    #[test]
+    fn localized_grade_report_preserves_source_data_and_numbers() {
+        use super::{english, rows, docx, xlsx, csv};
+        use crate::engine::{core::Core, http::StdHttp, zip::ZipArchive};
+        use std::sync::Arc;
+        let temp = tempfile::tempdir().unwrap();
+        let core = Core::new(temp.path().join("profile"), Arc::new(StdHttp), Arc::new(|_, _| {}));
+        let path = temp.path().join("Синтетическая работа.txt");
+        std::fs::write(&path, "Тестовый пример. Это число: 42.").unwrap();
+        core.add_works(&[path.to_string_lossy().into_owned()], None, "");
+        {
+            let mut ws = core.ws.lock().unwrap();
+            let id = ws.works.first().unwrap().id.clone();
+            let out = ws.outcomes.entry(id).or_default();
+            out.status = "done".into();
+            out.grade = Some(4.5);
+            out.violation = "ai".into();
+            out.override_comment = "Не переводить: комментарий преподавателя №7".into();
+        }
+        let ru = rows(&core, "", "");
+        assert!(!english(&core));
+        assert_eq!(ru.0[0].violation, "Да — ИИ");
+        assert_eq!(ru.0[0].grade, "4,5");
+        assert!(ru.0[0].comment.contains("Оценка"));
+        core.settings.lock().unwrap().set("ui_language", "en");
+        let en = rows(&core, "", "");
+        assert_eq!(en.0[0].violation, "Yes — AI");
+        assert_eq!(en.0[0].violation_kind, "ai");
+        assert_eq!(en.0[0].grade, "4.5");
+        assert_eq!(en.0[0].grade_num, ru.0[0].grade_num);
+        assert!(en.0[0].file.contains("Синтетическая работа"));
+        assert!(en.0[0].comment.contains("Instructor comment: Не переводить: комментарий преподавателя №7"));
+        assert_eq!(en.1.get("checked"), ru.1.get("checked"));
+        assert_eq!(en.1.get("avg"), ru.1.get("avg"));
+        assert!(en.1.get("line").str_or("").contains("Total submissions: 1"));
+        let doc = docx(&core, "", "");
+        let z = ZipArchive::open(&doc).unwrap();
+        let xml = z.read_string("word/document.xml").unwrap();
+        assert!(xml.contains("Final grading report") && xml.contains("Student / file") && xml.contains("Yes — AI"));
+        assert!(xml.contains("Не переводить: комментарий преподавателя №7"));
+        assert!(z.read_string("word/styles.xml").unwrap().contains("en-US"));
+        let book=xlsx(&core,"","");
+        let z=ZipArchive::open(&book).unwrap();
+        let sheet=z.read_string("xl/worksheets/sheet1.xml").unwrap();
+        assert!(sheet.contains("Student / file") && sheet.contains("Не переводить: комментарий преподавателя №7"));
+        assert!(sheet.contains("<v>4.5</v>"));
+        assert!(z.read_string("xl/workbook.xml").unwrap().contains("Grade report"));
+        let csv=String::from_utf8_lossy(&csv(&core,"","")).into_owned();
+        assert!(csv.contains("Student / file") && csv.contains("4.5"));
+        assert!(csv.contains("Не переводить: комментарий преподавателя №7"));
+        core.settings.lock().unwrap().set("ui_language", "ru");
+        assert_eq!(rows(&core,"","").0[0].violation,ru.0[0].violation);
+    }
+
     #[test]
     fn date() {
         super::TZ_MIN.store(300, std::sync::atomic::Ordering::Relaxed);

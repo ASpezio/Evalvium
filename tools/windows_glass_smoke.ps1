@@ -1,8 +1,8 @@
-# Запускать только на пустой виртуальной машине GitHub, без данных преподавателя.
+﻿# Запускать только на пустой виртуальной машине GitHub, без данных преподавателя.
 # Стенд меняет цвет собственного окна позади приложения. Он не снимает рабочий
 # стол или содержимое работ: GetPixel берёт один пиксель на пустом поле листа.
 param(
-    [string] $Exe = 'src-tauri/target/release/ProverkaZadaniy.exe',
+    [string] $Exe = 'src-tauri/target/release/Evalvium.exe',
     [string] $Out = 'glass-proof'
 )
 $ErrorActionPreference = 'Stop'
@@ -58,7 +58,7 @@ public static class GlassProbe {
             bool visible = IsWindowVisible(h);
             bool sized = GetClientRect(h, out Rect r) && r.R >= 900 && r.B >= 550;
             log.Append($"{Describe(h)} visible={visible} size={r.R}x{r.B} title='{title}'; ");
-            if (visible && sized && title.ToString() == "Проверка заданий" &&
+            if (visible && sized && title.ToString() == "Evalvium" &&
                 !ClassName(h).EndsWith("-sic", StringComparison.OrdinalIgnoreCase)) {
                 found = h;
                 matches++;
@@ -112,7 +112,7 @@ public static class GlassProbe {
 
 $dir = Join-Path $env:RUNNER_TEMP ("glass-" + [guid]::NewGuid())
 $data = Join-Path $dir 'Данные'
-$bin = Join-Path $dir 'ProverkaZadaniy.exe'
+$bin = Join-Path $dir 'Evalvium.exe'
 New-Item -ItemType Directory -Path $data -Force | Out-Null
 New-Item -ItemType Directory -Path $Out -Force | Out-Null
 Copy-Item -LiteralPath $Exe -Destination $bin

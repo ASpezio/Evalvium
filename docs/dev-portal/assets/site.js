@@ -188,7 +188,7 @@ function makeStageMeter(){
  const heads=qa('.prose h2[id]'), links=qa('.side-links a[href*="#"]'), meter=document.querySelector('.read-meter i');
  if(heads.length){
    heads.forEach(h=>{const a=document.createElement('a');a.className='head-link';a.href='#'+h.id;a.textContent='#';a.setAttribute('aria-label','Постоянная ссылка: '+h.textContent);h.append(a)});
-   qa('.prose > p').forEach(p=>{const as=p.querySelectorAll('a');if(as.length<2||Array.from(p.childNodes).some(n=>n.nodeType===3&&n.textContent.replace(/[\s·|,;]/g,''))||Array.from(as).some(a=>!(a.getAttribute('href')||'').startsWith('https://github.com/ASpezio/Proverka-Zadaniy/')))return;
+   qa('.prose > p').forEach(p=>{const as=p.querySelectorAll('a');if(as.length<2||Array.from(p.childNodes).some(n=>n.nodeType===3&&n.textContent.replace(/[\s·|,;]/g,''))||Array.from(as).some(a=>!(a.getAttribute('href')||'').startsWith('https://github.com/ASpezio/Evalvium/')))return;
       p.classList.add('source-row');const s=document.createElement('span');s.className='source-row-label';s.textContent='В коде';p.prepend(s)});
    let pending=false;const sync=()=>{pending=false;let current=heads[0];for(const h of heads){if(h.getBoundingClientRect().top<=135)current=h;else break}
       const key=location.pathname.split('/').pop()+'#'+current.id;links.forEach(a=>{if(a.getAttribute('href')===key)a.setAttribute('aria-current','location');else a.removeAttribute('aria-current')});
@@ -251,13 +251,10 @@ function makeStageMeter(){
  const plan=(i,local)=>{
    const g=geom[i];if(!g||g.w<1||g.h<1)return;
    const desktop=query.matches, base=Math.min(1,g.w/g.iw,g.h/g.ih),
-     // Opening: a whole viewer grows into its page. Later beats start nearer their subject.
-     // The camera may move and crop, but never invent pixels above the original 1:1.
-     start=desktop?(i===0?Math.min(1,Math.max(base,.76)):Math.min(1,base*(i===4?.94:1.04))):base,
-     end=desktop?Math.min(Math.max(base*(i===4?1.26:1.69),.76),1):
-        Math.min(1,Math.max(g.w/([562,560,317,625,590][i]),g.h/g.ih)),
-     t=desktop?smooth(clamp((local-(i===0?0:.03))/(i===0?.85:.78),0,1)):1,
-     k=start+(end-start)*t, ax=desktop&&i===0?g.fx:.5+((!desktop&&i===4?.331:!desktop&&i===0?.479:g.fx)-.5)*t,ay=desktop&&i===0?g.fy:.5+((!desktop&&i===4?.535:g.fy)-.5)*t,iw=g.iw*k,ih=g.ih*k;
+     // New source geometry differs from the old stills. Zoom inside the fitted
+     // rectangle only: never point an old coordinate at a new control or clip data.
+     start=desktop?base*.96:base,end=base,t=desktop?smooth(clamp(local,0,1)):1,
+     k=start+(end-start)*t,ax=.5,ay=.5,iw=g.iw*k,ih=g.ih*k;
    const xy=(len,dim,pos)=>dim<=len?(len-dim)/2:clamp(len*.5-dim*pos,len-dim,0);
    const tx=k>=.9999?Math.round(xy(g.w,iw,ax)):xy(g.w,iw,ax), ty=k>=.9999?Math.round(xy(g.h,ih,ay)):xy(g.h,ih,ay);
    g.cam.style.width=g.iw+'px';g.cam.style.transform='translate3d('+tx.toFixed(2)+'px,'+ty.toFixed(2)+'px,0) scale('+k.toFixed(5)+')';
@@ -599,17 +596,17 @@ function makeStageMeter(){
  if(drawing){const original=drawing.getAttribute('viewBox');const small=matchMedia('(max-width: 610px)');const resize=()=>drawing.setAttribute('viewBox',small.matches?'84 26 605 505':original);small.addEventListener('change',resize);resize()}
 
  const scenes=[
-  ['Файл варианта 4','В карточке указан исходный TXT-файл студента. Условное изображение листа выше передаёт его имя, а не содержимое работы.'],
-  ['Три строки рубрики','В разборе видны баллы по каждому критерию: расчёт скидки 4 из 4, итоговая стоимость 4 из 4, проверка результата 2 из 2.'],
-  ['Довод о скидке 45% не подтверждён','Модель сослалась на скидку 45%. В исходном условии варианта 4 указано 5%; в карточке этот довод помечен как не подтверждённый текстом.'],
-  ['Решение остаётся за преподавателем','После сверки в разборе показана «5». Внизу карточки преподаватель выбирает оценку; само наличие рекомендации ещё не запись в журнале.']
+  ['Файл варианта 1','В карточке указан исходный TXT-файл студента. Условное изображение листа выше передаёт его имя, а не содержимое работы.'],
+  ['Три строки рубрики','В разборе видны баллы по каждому критерию: две заполненные строки 4 из 4 и 3 из 3; у третьей нет подтверждённого балла из 3.'],
+  ['Довод о скидке 45% не подтверждён','Модель сослалась на скидку 45%. В исходном TXT-файле эта фраза не найдена; карточка помечает цитату как неподтверждённую.'],
+  ['Решение остаётся за преподавателем','В ведомости предложена «5» с пометкой «На ручную проверку». Преподаватель выбирает оценку; рекомендация ещё не запись в журнале.']
  ];
  const tabs=[...root.querySelectorAll('button[data-target]')],play=root.querySelector('.ex-play'),details=root.querySelector('.ex-detail'),number=root.querySelector('.ex-id span');
  const targets=[...root.querySelectorAll('[data-proof-layer]')], sheetMeter=makeStageMeter(), layerMs=4800;
  const reduced=matchMedia('(prefers-reduced-motion: reduce)');
  let i=2,timer=null,visible=false,wanted=true;
  function show(next){i=(next+scenes.length)%scenes.length;root.dataset.step=String(i);
-   const origin=root.querySelector('.ex-origin');const pic=origin.querySelector('img');const separate=i===3;const file=separate?'assets/media/report-teacher.png':'assets/media/report-dark.png';origin.href=file;pic.src=file;pic.alt=separate?'Оценка преподавателя в отдельной учебной карточке':'Исходный снимок карточки проверки';origin.querySelector('.ex-thumb-name').textContent=separate?'Учебная карточка · весь экран →':'Фрагмент карточки · весь экран →';
+   const origin=root.querySelector('.ex-origin');const pic=origin.querySelector('img');const separate=i===3;const file=separate?'assets/media/report-teacher.png':i===0?'assets/media/report.png':'assets/media/report-dark.png';origin.href=file;pic.src=file;pic.alt=separate?'Оценка преподавателя в отдельной учебной карточке':'Исходный снимок карточки проверки';origin.querySelector('.ex-thumb-name').textContent=separate?'Учебная карточка · весь экран →':'Фрагмент карточки · весь экран →';
    number.textContent=String(i+1).padStart(2,'0');details.querySelector('b').textContent=scenes[i][0];details.querySelector('span').textContent=scenes[i][1];
    tabs.forEach((b,j)=>b.setAttribute('aria-pressed',String(i===j)));
    targets.forEach(t=>{const selected=Number(t.dataset.proofLayer)===i;t.setAttribute('aria-pressed',String(selected));t.setAttribute('tabindex',selected?'0':'-1')});

@@ -1,0 +1,13 @@
+{
+  "sheet": "Расчёт",
+  "cell": "C2",
+  "cached_total": 12,
+  "01": {
+    "formula": "A2*B2",
+    "after_A2_becomes_5": 20
+  },
+  "02": {
+    "formula": null,
+    "after_A2_becomes_5": 12
+  }
+}

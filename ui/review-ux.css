@@ -1,0 +1,22 @@
+/* One-card focus mode reuses the actual review controls and viewer, rather than a second grade editor. */
+.review-interactive .wk-nav { align-items:center; }
+.review-interactive #reviewFocus { white-space:normal;min-width:0;max-width:100%; }
+.review-interactive .review-draft-tools {min-width:0;overflow-wrap:anywhere;display:grid;gap:7px;margin:9px 0;}
+.review-draft-tools p {margin:0;}
+.review-draft-tools .section-actions {display:flex;flex-flow:row wrap;gap:6px;margin:0;}
+.review-draft-tools .btn {min-width:0;white-space:normal;}
+.review-focus .wk-details > :not(.review-focus-kept) { display:none !important; }
+.review-focus .wk-nav > :not(#reviewFocus):not([data-wk-go="wkGrade"]) {display:none;}
+.review-focus #recheck,.review-focus #showPrompt,.review-focus #openFile { display:none; }
+.review-focus .wk-details .review-focus-kept:has(#ovrSave){position:sticky;bottom:0;background:var(--paper-2);padding-block:8px;z-index:1;}
+.review-interactive :focus-visible {outline:2px solid currentColor;outline-offset:2px;}
+@media (max-width:860px) {
+  #drawer.review-focus #drawerBody {grid-template-rows:minmax(0,48fr) minmax(0,52fr);}
+}
+@media (forced-colors:active) {
+  .review-interactive :focus-visible {outline:2px solid Highlight;}
+  #ovr button.on {outline:3px solid Highlight;}
+}
+
+.review-open {border:0;background:transparent;color:inherit;text-align:start;padding:0;max-width:100%;overflow-wrap:anywhere;white-space:normal;cursor:pointer;}
+.review-open:focus-visible {outline:2px solid currentColor;outline-offset:3px;}

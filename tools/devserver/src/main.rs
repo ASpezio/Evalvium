@@ -1,4 +1,4 @@
-//! Тестовый стенд ядра «Проверка заданий» (только std).
+//! Тестовый стенд ядра Evalvium (только std).
 //!   devserver check <папка_заданий> <папка_работ>   — разбор и автоматические проверки
 //!   devserver serve [порт] [папка_ui]                — интерфейс в браузере (http://127.0.0.1:порт)
 //!   devserver mcp                                    — MCP-сервер по stdio
@@ -35,6 +35,35 @@ use std::sync::{Arc, Condvar, Mutex};
 
 type Queue = Arc<(Mutex<Vec<Json>>, Condvar)>;
 
+/// The brand alias selects exactly the given profile. Don't silently pick a
+/// different profile when old and new environment variables disagree.
+fn selected_data_dir(current: Option<std::ffi::OsString>, legacy: Option<std::ffi::OsString>) -> Result<PathBuf, &'static str> {
+    if let (Some(a), Some(b)) = (&current, &legacy) {
+        if a != b {
+            return Err("Conflicting data directory variables. Set only EVALVIUM_DATA.");
+        }
+    }
+    match current.or(legacy) {
+        Some(path) if path.is_empty() => Err("The data directory variable must not be empty."),
+        Some(path) => Ok(PathBuf::from(path)),
+        None => Ok(engine::core::default_data_dir()),
+    }
+}
+
+#[cfg(test)]
+mod profile_environment_tests {
+    use super::*;
+    #[test]
+    fn both_brand_and_legacy_environment_select_the_same_profile_without_guessing() {
+        let path: std::ffi::OsString = "synthetic/profile".into();
+        assert_eq!(selected_data_dir(Some(path.clone()), None).unwrap(), PathBuf::from(path.clone()));
+        assert_eq!(selected_data_dir(None, Some(path.clone())).unwrap(), PathBuf::from(path.clone()));
+        assert_eq!(selected_data_dir(Some(path.clone()), Some(path.clone())).unwrap(), PathBuf::from(path.clone()));
+        assert!(selected_data_dir(Some(path), Some("some-other-profile".into())).is_err());
+        assert!(selected_data_dir(Some("".into()), None).is_err());
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let mode = args.get(1).map(|s| s.as_str()).unwrap_or("serve");
@@ -53,7 +82,10 @@ fn main() {
         }
         cv.notify_all();
     });
-    let data_dir = std::env::var("PROVERKA_DATA").map(std::path::PathBuf::from).unwrap_or_else(|_| engine::core::default_data_dir());
+    let data_dir = selected_data_dir(
+        std::env::var_os("EVALVIUM_DATA"),
+        std::env::var_os("PROVERKA_DATA"), // backward compatibility for older scripts
+    ).unwrap_or_else(|msg| { eprintln!("{msg}"); std::process::exit(2) });
     engine::diagnostics::install(&data_dir);
     let core = Core::new(data_dir, Arc::new(engine::http::StdHttp), emitter);
     match mode {

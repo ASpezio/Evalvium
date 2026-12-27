@@ -133,7 +133,7 @@ function Press-Control($Element) {
 function Wait-Assistant([int] $PidToFind) {
     $clock = [Diagnostics.Stopwatch]::StartNew()
     while ($clock.Elapsed.TotalSeconds -lt 40) {
-        $h = [EditionWindow]::FindMin($PidToFind, 'Проверка заданий — Диалог с ИИ', 360, 380)
+        $h = [EditionWindow]::FindMin($PidToFind, 'Evalvium — Диалог с ИИ', 360, 380)
         if ($h -ne [IntPtr]::Zero) {
             try {
                 $c = @(Read-Controls $h)
@@ -149,7 +149,7 @@ function Wait-Assistant([int] $PidToFind) {
 function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
     $temp = Join-Path $env:RUNNER_TEMP ("pv-edition-$Mode-" + [Guid]::NewGuid())
     $data = Join-Path $temp 'Данные'
-    $exe = Join-Path $temp 'Проверка заданий.exe'
+    $exe = Join-Path $temp $File
     New-Item -ItemType Directory -Path $data | Out-Null
     Copy-Item -LiteralPath (Join-Path $Dist $File) -Destination $exe
     [IO.File]::WriteAllText((Join-Path $temp 'portable.txt'), '')
@@ -207,7 +207,7 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                     if ($assistantButton) { throw 'Кнопка ИИ осталась в journal-only' }
                 } else {
                     if (!$assistantButton) { throw 'Кнопка ИИ отсутствует в checking-only' }
-                    $floatingTitle='Проверка заданий — Диалог с ИИ'
+                    $floatingTitle='Evalvium — Диалог с ИИ'
                     Open-Assistant $hwnd
                     [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
                     if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 0){throw 'Открылось второе окно вместо встроенного чата'}
@@ -251,5 +251,5 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
     }
 }
 
-Test-Screen 'journal' 'Proverka-Journal.exe' 'Журнал группы'
-Test-Screen 'checking' 'Proverka-Checking.exe' 'Проверка заданий'
+Test-Screen 'journal' 'Evalvium-Journal.exe' 'Evalvium — Журнал'
+Test-Screen 'checking' 'Evalvium-Checking.exe' 'Evalvium — Проверка'

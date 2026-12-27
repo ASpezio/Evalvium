@@ -32,9 +32,10 @@ fn edition_assets(edition: &str) {
     let mut config = env::var("TAURI_CONFIG")
         .map(|s| json::parse(&s).expect("Некорректный TAURI_CONFIG"))
         .unwrap_or_else(|_| Json::obj());
+    let ext = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "icns" } else { "ico" };
     for (section, key, value) in [
         ("build", "frontendDist", Json::from(relative.to_str().expect("Путь к WebView не в UTF-8"))),
-        ("bundle", "icon", Json::from(vec![format!("icons/{edition}/icon.ico"), format!("icons/{edition}/icon.png")])),
+        ("bundle", "icon", Json::from(vec![format!("icons/{edition}/icon.{ext}"), format!("icons/{edition}/icon.png")])),
     ] {
         let mut data = config.get(section).clone();
         if data.is_null() { data = Json::obj(); }

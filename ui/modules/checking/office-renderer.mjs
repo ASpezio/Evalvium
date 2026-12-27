@@ -21,7 +21,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
   function dvSmartHtml(sm) {
     const items = sm?.items || [];
     if (!items.length) return `<span class="dv-noimg">SmartArt</span>`;
-    return `<span class="dv-smart" contenteditable="false" title="Рисунок SmartArt (текст можно поправить в Word)">${items.map((x) => `<span class="dv-sm-node" style="margin-left:${Math.min(x.d, 6) * 22}px" data-d="${x.d}">${esc(x.t)}</span>`).join("")}</span>`;
+    return `<span class="dv-smart" contenteditable="false" title="${uiText("Рисунок SmartArt (текст можно поправить в Word)", "SmartArt graphic (edit its text in Word)")}">${items.map((x) => `<span class="dv-sm-node" style="margin-left:${Math.min(x.d, 6) * 22}px" data-d="${x.d}">${esc(x.t)}</span>`).join("")}</span>`;
   }
 
   /** Контур фигуры Word (preset geometry) в SVG-пути по размеру w×h. */
@@ -118,7 +118,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
   function dvDrawWord(body, st, markDirty) {
     const M = st.M, w = M.page.w;
     if (st.wordPage?.model !== M || st.wordPage.paper.parentNode !== body) {
-      body.innerHTML = `<div class="dv-paper"><div class="dv-page" style="width:${w}px;min-height:${Math.round(w * 1.414)}px;padding:56px ${M.page.mr}px 72px ${M.page.ml}px;${M.page.sz ? `font-size:${(M.page.sz * 1.333).toFixed(1)}px` : ""}">${dvBlocks(M.blocks) || `<p class="muted">Документ пустой.</p>`}</div></div>`;
+      body.innerHTML = `<div class="dv-paper"><div class="dv-page" style="width:${w}px;min-height:${Math.round(w * 1.414)}px;padding:56px ${M.page.mr}px 72px ${M.page.ml}px;${M.page.sz ? `font-size:${(M.page.sz * 1.333).toFixed(1)}px` : ""}">${dvBlocks(M.blocks) || `<p class="muted">${uiText("Документ пустой.", "Empty document.")}</p>`}</div></div>`;
       const page = $(".dv-page", body), paper = $(".dv-paper", body);
       if (M.page.font) page.style.fontFamily = `${JSON.stringify(M.page.font)}, 'Times New Roman', serif`;
       st.orig = dvOrig(page);
@@ -150,7 +150,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     if (r.smart) return dvSmartHtml(r.smart);
     if (r.img) {
       const w = Math.min(r.img.w || 200, 2000), h = r.img.h || "";
-      return r.img.src ? `<img src="${esc(r.img.src)}" alt="" style="width:${w}px;${h ? `height:${h}px;` : ""}max-width:100%;height:auto">` : `<span class="dv-noimg" contenteditable="false">рисунок ${esc(r.img.name || "")}</span>`;
+      return r.img.src ? `<img src="${esc(r.img.src)}" alt="" style="width:${w}px;${h ? `height:${h}px;` : ""}max-width:100%;height:auto">` : `<span class="dv-noimg" contenteditable="false">${uiText("рисунок", "picture")} ${esc(r.img.name || "")}</span>`;
     }
     let s = dvText(r.t || "");
     if (r.s) s = `<s>${s}</s>`;
@@ -164,7 +164,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     if (r.bg) css.push(`background:${dvColor(r.bg)}`);
     if (r.hl && r.hl !== "none") css.push(`background:${({ yellow: "#fff59d", green: "#c8f7c5", cyan: "#b2ebf2", magenta: "#f8bbd0", blue: "#bbdefb", red: "#ffcdd2", lightGray: "#e0e0e0", darkGray: "#9e9e9e" })[r.hl] || "#fff59d"}`);
     const cls = [r.hidden ? "dv-hid" : "", r.math ? "dv-math" : "", r.box ? "dv-box" : "", r.va === "superscript" ? "dv-sup" : r.va === "subscript" ? "dv-sub" : ""].filter(Boolean).join(" ");
-    return `<span data-rp="${pi}:${r.r ?? -1}"${cls ? ` class="${cls}"` : ""}${css.length ? ` style="${css.join(";")}"` : ""}${r.hidden ? ` title="Скрытый текст (белый, крошечный или «скрытый»): студент его не видит"` : ""}>${s}</span>`;
+    return `<span data-rp="${pi}:${r.r ?? -1}"${cls ? ` class="${cls}"` : ""}${css.length ? ` style="${css.join(";")}"` : ""}${r.hidden ? uiText(` title="Скрытый текст (белый, крошечный или «скрытый»): студент его не видит"`, " title=\"Hidden text (white, tiny or marked hidden): not visible to the student\"") : ""}>${s}</span>`;
   }
 
   function dvParaHtml(b, tag = "p", scale = 1) {
@@ -174,7 +174,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     if (b.first) css.push(`text-indent:${b.first}px`);
     const runs = (b.runs || []).map((r) => dvRunHtml(r, b.pi, scale)).join("");
     const li = b.list ? `<span class="dv-li" contenteditable="false">${esc(b.list)}</span>` : "";
-    return `<${tag} class="dv-p${b.h ? ` dv-${b.h}` : ""}" data-pi="${b.pi}"${b.locked ? ` data-locked contenteditable="false" title="Абзац с рисунком, формулой, ссылкой или полем — правится только в Word"` : ""}${css.length ? ` style="${css.join(";")}"` : ""}>${li}${runs || "<br>"}</${tag}>`;
+    return `<${tag} class="dv-p${b.h ? ` dv-${b.h}` : ""}" data-pi="${b.pi}"${b.locked ? uiText(` data-locked contenteditable="false" title="Абзац с рисунком, формулой, ссылкой или полем — правится только в Word"`, " data-locked contenteditable=\"false\" title=\"Paragraph with a drawing, formula, link or field: edit only in Word\"") : ""}${css.length ? ` style="${css.join(";")}"` : ""}>${li}${runs || "<br>"}</${tag}>`;
   }
 
   function dvBlocks(blocks) {
@@ -223,9 +223,9 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
       const el = document.createElement("div");
       el.className = `dv-dobj dv-d-${d.kind}`;
       el.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
-      el.innerHTML = d.kind === "img" ? (d.src ? `<img src="${esc(d.src)}" alt="${esc(d.name || "")}">` : `<span class="dv-noimg">рисунок ${esc(d.name || "")}</span>`)
+      el.innerHTML = d.kind === "img" ? (d.src ? `<img src="${esc(d.src)}" alt="${esc(d.name || "")}">` : `<span class="dv-noimg">${uiText("рисунок", "picture")} ${esc(d.name || "")}</span>`)
         : d.kind === "chart" ? officeChart(dvChartFill(d.chart, sheets, sh), w, h, esc) : `<div class="dv-dtext">${esc(d.text || "")}</div>`;
-      el.title = d.kind === "img" ? `Рисунок ${d.name || ""}` : d.kind === "chart" ? `Диаграмма${d.chart?.title ? ` «${d.chart.title}»` : ""}` : "Надпись";
+      el.title = d.kind === "img" ? `${uiText("Рисунок", "Picture")} ${d.name || ""}` : d.kind === "chart" ? `${uiText("Диаграмма", "Chart")}${d.chart?.title ? ` «${d.chart.title}»` : ""}` : uiText("Надпись", "Text box");
       layer.appendChild(el);
     }
     // под надписями — щелчок по ячейке; рисунок можно спрятать двойным щелчком
@@ -233,7 +233,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     table.parentNode.insertBefore(layer, table.nextSibling);
     if (sh.drawings.length) {
       const tabs = $(".dv-tabs", body);
-      if (tabs && !$("#dvDrawToggle", body)) tabs.insertAdjacentHTML("beforeend", `<button class="dv-tab" id="dvDrawToggle" title="Показать или скрыть рисунки и диаграммы листа">Рисунки и диаграммы: ${sh.drawings.length}</button>`);
+      if (tabs && !$("#dvDrawToggle", body)) tabs.insertAdjacentHTML("beforeend", `<button class="dv-tab" id="dvDrawToggle" title="${uiText("Показать или скрыть рисунки и диаграммы листа", "Show or hide sheet drawings and charts")}">${uiText("Рисунки и диаграммы:", "Drawings and charts:")} ${sh.drawings.length}</button>`);
       $("#dvDrawToggle", body)?.addEventListener("click", () => layer.classList.toggle("off"));
     }
   }
@@ -289,10 +289,10 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
       const transform=[sh.rot?`rotate(${dvNum(sh.rot)}deg)`:"",sh.flipH?"scaleX(-1)":"",sh.flipV?"scaleY(-1)":""].filter(Boolean).join(" ");
       const box=`left:${dvNum(sh.x)}%;top:${dvNum(sh.y)}%;width:${dvNum(sh.w)}%;height:${dvNum(sh.h)}%;${transform?`transform:${transform};`:""}`;
       if(sh.t==="group" || (sh.t==="smart" && sh.children?.length))return `<div class="dv-shape" style="${box}"${sh.t==="smart"?` role="img" aria-label="${esc(sh.objectText||"SmartArt")}"`:""}>${sh.children.map(c=>render(c,w,h)).join("")}</div>`;
-      if(sh.t==="pic")return sh.src?`<img class="dv-shape" style="${box}object-fit:fill" src="${esc(sh.src)}" alt="Встроенный рисунок">`:`<div class="dv-shape dv-obj" style="${box}">Не удалось отобразить рисунок</div>`;
-      if(sh.t==="chart") return `<div class="dv-shape dv-ppt-chart" title="Построено по сохранённым данным. Точные значения доступны в режиме «Текст слайда»." style="${box}" role="img" aria-label="${esc(sh.objectText||"Диаграмма")}">${officeChart(sh.chart,w/scale,h/scale,esc)}</div>`;
-      if(sh.t==="smart" && sh.smart?.items?.length)return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="Текст узлов SmartArt"><span class="dv-structure-label">SmartArt · только текст узлов</span>${sh.smart.items.map(n=>`<span class="dv-sm-node dv-outline-node" style="padding-inline-start:${Math.min(6,Math.max(0,dvNum(n.d)))*.65}em">${esc(n.t)}</span>`).join("")}</div>`;
-      if(sh.t==="obj" || sh.t==="objectText") return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="Сведения об объекте">${esc(sh.objectText||"Предпросмотр объекта недоступен")}</div>`;
+      if(sh.t==="pic")return sh.src?`<img class="dv-shape" style="${box}object-fit:fill" src="${esc(sh.src)}" alt="${uiText("Встроенный рисунок", "Embedded image")}">`:`<div class="dv-shape dv-obj" style="${box}">${uiText("Не удалось отобразить рисунок", "Could not display the image")}</div>`;
+      if(sh.t==="chart") return `<div class="dv-shape dv-ppt-chart" title="${uiText("Построено по сохранённым данным. Точные значения доступны в режиме «Текст слайда».", "Drawn from saved data. Exact values are available in Slide text view.")}" style="${box}" role="img" aria-label="${esc(sh.objectText||uiText("Диаграмма", "Chart"))}">${officeChart(sh.chart,w/scale,h/scale,esc)}</div>`;
+      if(sh.t==="smart" && sh.smart?.items?.length)return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Текст узлов SmartArt", "SmartArt node text")}"><span class="dv-structure-label">${uiText("SmartArt · только текст узлов", "SmartArt · node text only")}</span>${sh.smart.items.map(n=>`<span class="dv-sm-node dv-outline-node" style="padding-inline-start:${Math.min(6,Math.max(0,dvNum(n.d)))*.65}em">${esc(n.t)}</span>`).join("")}</div>`;
+      if(sh.t==="obj" || sh.t==="objectText") return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Сведения об объекте", "Object details")}">${esc(sh.objectText||uiText("Предпросмотр объекта недоступен", "Object preview unavailable"))}</div>`;
       if(sh.t==="tbl"){
         const tw=(sh.cols||[]).reduce((a,b)=>a+b,0)||1;
         return `<div class="dv-shape" style="${box}"><table class="dv-tbl dv-ptbl"><colgroup>${(sh.cols||[]).map(c=>`<col style="width:${dvNum(c)/tw*100}%">`).join("")}</colgroup><tbody>${sh.rows.map(r=>`<tr>${r.filter(c=>!c.merged).map(c=>`<td colspan="${Math.max(1,dvNum(c.span,1))}" rowspan="${Math.max(1,dvNum(c.rspan,1))}" style="background:${dvColor(c.fill)}"><div class="dv-txt">${dvPptParas(c.paras,scale)}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
@@ -330,7 +330,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
           ends+=` marker-${attr}="url(#${id}${attr})"`;
         }
         const dash=sh.dash && sh.dash!=="solid"?` stroke-dasharray="${sw*(/dot/i.test(sh.dash)?1:4)} ${sw*2}"`:"";
-        drawing=paths?`<svg class="dv-ppt-path" aria-hidden="true" style="min-width:1px;min-height:1px" viewBox="0 0 ${Math.max(1,w)} ${Math.max(1,h)}" preserveAspectRatio="none"><defs>${defs}</defs>${paths.map(p=>`<path d="${p.d}" fill="${p.fill==="none"?"none":paint}" stroke="${p.stroke?line||"none":"none"}" stroke-width="${sw}"${dash}${ends}/>`).join("")}</svg>`:`<small class="dv-ppt-missing" title="Откройте оригинал для точной сверки">Контур недоступен: ${esc(geom)}</small>`;
+        drawing=paths?`<svg class="dv-ppt-path" aria-hidden="true" style="min-width:1px;min-height:1px" viewBox="0 0 ${Math.max(1,w)} ${Math.max(1,h)}" preserveAspectRatio="none"><defs>${defs}</defs>${paths.map(p=>`<path d="${p.d}" fill="${p.fill==="none"?"none":paint}" stroke="${p.stroke?line||"none":"none"}" stroke-width="${sw}"${dash}${ends}/>`).join("")}</svg>`:`<small class="dv-ppt-missing" title="${uiText("Откройте оригинал для точной сверки", "Open the original to compare accurately")}">${uiText("Контур недоступен:", "Outline unavailable:")} ${esc(geom)}</small>`;
       }
       const anchor=sh.anchor==="ctr"?"center":sh.anchor==="b"?"flex-end":"flex-start";
       const pad=(sh.insets||[3.6,7.2,3.6,7.2]).map(v=>(dvNum(v)*scale).toFixed(2)+"px").join(" ");
@@ -349,10 +349,10 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     const shapes = s.shapes.map((sh) => {
       const box = `left:${sh.x}%;top:${sh.y}%;width:${sh.w}%;height:${sh.h}%`;
       if (sh.t === "pic" && M.kind === "legacy-ppt" && Number.isInteger(sh.pictureRef) && M.pictures?.[sh.pictureRef])
-        return `<img class="dv-shape" data-ppt-img="${sh.pictureRef}" style="${box};object-fit:fill" alt="Встроенный рисунок">`;
-      if (sh.t === "obj" && M.kind === "legacy-ppt") return `<div class="dv-shape dv-obj" style="${box}">Объект PPT</div>`;
-      if (sh.t === "pic") return sh.src ? `<img class="dv-shape" src="${esc(sh.src)}" style="${box};object-fit:fill" alt="">` : `<div class="dv-shape dv-obj" style="${box}">рисунок</div>`;
-      if (sh.t === "obj") return `<div class="dv-shape dv-obj" style="${box}">объект (диаграмма, SmartArt)</div>`;
+        return `<img class="dv-shape" data-ppt-img="${sh.pictureRef}" style="${box};object-fit:fill" alt="${uiText("Встроенный рисунок", "Embedded image")}">`;
+      if (sh.t === "obj" && M.kind === "legacy-ppt") return `<div class="dv-shape dv-obj" style="${box}">${uiText("Объект PPT", "PowerPoint object")}</div>`;
+      if (sh.t === "pic") return sh.src ? `<img class="dv-shape" src="${esc(sh.src)}" style="${box};object-fit:fill" alt="">` : `<div class="dv-shape dv-obj" style="${box}">${uiText("рисунок", "picture")}</div>`;
+      if (sh.t === "obj") return `<div class="dv-shape dv-obj" style="${box}">${uiText("объект (диаграмма, SmartArt)", "object (chart, SmartArt)")}</div>`;
       if (sh.t === "tbl") {
         const tw = (sh.cols || []).reduce((a, b) => a + b, 0) || 1;
         return `<div class="dv-shape" style="${box}"><table class="dv-tbl dv-ptbl"><colgroup>${(sh.cols || []).map((w) => `<col style="width:${(w / tw * 100).toFixed(2)}%">`).join("")}</colgroup><tbody>${sh.rows.map((r) => `<tr>${r.filter((c) => !c.merged).map((c) => `<td${c.span > 1 ? ` colspan="${c.span}"` : ""}${c.rspan > 1 ? ` rowspan="${c.rspan}"` : ""}${c.fill ? ` style="background:${dvColor(c.fill)}"` : ""}><div class="dv-txt">${dvPptParas(c.paras, scale)}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
@@ -370,3 +370,7 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
 
   return { dvAlign, dvColor, dvDrawWord, dvOrig, dvParaEdits, dvSlide, placeDrawings, dvPlaceFloats, dvBlocks };
 }
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiText(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

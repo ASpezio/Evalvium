@@ -1,4 +1,4 @@
-﻿; Установщик «Проверки заданий» (NSIS, собирается в GitHub Actions).
+﻿; Установщик Evalvium (NSIS, собирается в GitHub Actions).
 ; Три разных EXE. Только full содержит оба модуля и даёт выбирать режим.
 ; Права установки не связаны с вариантом программы:
 ;   • только для меня — без прав администратора, по умолчанию в %LOCALAPPDATA%\Programs;
@@ -7,10 +7,14 @@
 ; Тихая установка: /S [/ALLUSERS] [/DATA=папка] [/D=папка программы — последним параметром].
 ; Программа удаления: может сохранить копию данных в «Документы» и удаляет все данные.
 Unicode true
-!define APP "Проверка заданий"
-!define EXE "Проверка заданий.exe"
+!define APP "Evalvium"
+; Legacy registry and singleton identity retained for coexistence prevention.
+!define LEGACY_APP "Проверка заданий"
+!define LEGACY_EXE "Проверка заданий.exe"
+!define UNINSTALL "Evalvium-Uninstall.exe"
+!define LEGACY_UNINSTALL "Удалить.exe"
 !define AUMID "com.spezio.proverka"
-!define SITE "https://github.com/ASpezio/Proverka-Zadaniy"
+!define SITE "https://github.com/ASpezio/Evalvium"
 !define REGKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy"
 !ifndef VERSION
   !define VERSION "1.0.0"
@@ -20,8 +24,9 @@ Unicode true
   !define EDITION "full"
 !endif
 !if "${EDITION}" == "full"
-  OutFile "..\dist\Proverka-Setup.exe"
-  !define PAYLOAD "ProverkaZadaniy.exe"
+  OutFile "..\dist\Evalvium-Setup.exe"
+  !define PAYLOAD "Evalvium.exe"
+  !define EXE "${PAYLOAD}"
   !define MANUAL "..\ИНСТРУКЦИЯ.md"
   !define BRAND_ICON "..\src-tauri\icons\icon.ico"
   !define SHORTCUT_ICON "$INSTDIR\${EXE}"
@@ -29,22 +34,24 @@ Unicode true
   !define INTRO "При первой установке выберите, с чем работать: журнал, проверка заданий или все возможности."
   !define DETAILS "Режим можно изменить в настройках без переустановки. При обновлении сохраняются прежний режим и данные."
 !else if "${EDITION}" == "journal"
-  OutFile "..\dist\Proverka-Journal-Setup.exe"
-  !define PAYLOAD "Proverka-Journal.exe"
+  OutFile "..\dist\Evalvium-Journal-Setup.exe"
+  !define PAYLOAD "Evalvium-Journal.exe"
+  !define EXE "${PAYLOAD}"
   !define MANUAL "..\docs\editions\journal.md"
   !define BRAND_ICON "..\src-tauri\icons\journal\icon.ico"
-  !define ICON_FILE "Proverka-Journal.ico"
+  !define ICON_FILE "Evalvium-Journal.ico"
   !define SHORTCUT_ICON "$INSTDIR\${ICON_FILE}"
-  !define TITLE "${APP} · Журнал"
+  !define TITLE "${APP} — Журнал"
   !define INTRO "Только журнал: группы, посещаемость, оценки и ведомости. Модуль проверки работ в этот файл не входит."
 !else if "${EDITION}" == "checking"
-  OutFile "..\dist\Proverka-Checking-Setup.exe"
-  !define PAYLOAD "Proverka-Checking.exe"
+  OutFile "..\dist\Evalvium-Checking-Setup.exe"
+  !define PAYLOAD "Evalvium-Checking.exe"
+  !define EXE "${PAYLOAD}"
   !define MANUAL "..\docs\editions\checking.md"
   !define BRAND_ICON "..\src-tauri\icons\checking\icon.ico"
-  !define ICON_FILE "Proverka-Checking.ico"
+  !define ICON_FILE "Evalvium-Checking.ico"
   !define SHORTCUT_ICON "$INSTDIR\${ICON_FILE}"
-  !define TITLE "${APP} · Проверка"
+  !define TITLE "${APP} — Проверка"
   !define INTRO "Только проверка: задания, работы студентов и отзывы. Журнал в этот файл не входит."
 !else
   !error "EDITION: full, journal, checking"
@@ -85,7 +92,20 @@ Var Failed          ; 1 — установка не завершена
 Var Edition         ; начальный режим, а не настройка уже существующего профиля
 Var Upgrade         ; предыдущая программа или её файлы в папке установки
 Var HasProfile      ; существующий профиль, в том числе после удаления программы
-Var PreviousDir     ; предыдущая установка той же области (HKCU или HKLM)
+Var PreviousDir     ; зарегистрированная предыдущая установка той же области
+Var Bridge          ; подтверждённое обновление 2.6.4 → 3.0
+Var Stage           ; уникальный временный каталог на том же диске
+Var Prepared        ; все новые файлы полностью распакованы
+Var RegTouched
+Var HadRegistration
+Var DeskTouched
+Var StartTouched
+Var DeskHad
+Var StartHad
+Var InstallError
+Var ExistingExe
+Var LegacyPsUninstall
+Var SetupMutex
 Var UserData        ; %APPDATA% пользователя даже при SetShellVarContext all
 !if "${EDITION}" == "full"
   Var hFull
@@ -119,6 +139,9 @@ Var BackupPath
 !define MUI_FINISHPAGE_TITLE "«${APP}» установлено"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "Запустить приложение"
+!if "${EDITION}" == "journal"
+  !define MUI_FINISHPAGE_RUN_FUNCTION LaunchJournal
+!endif
 !define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Посетить страницу проекта"
 !define MUI_FINISHPAGE_SHOWREADME_FUNCTION OpenSite
@@ -126,7 +149,9 @@ Var BackupPath
 
 !insertmacro MUI_PAGE_WELCOME
 Page custom ModePage ModeLeave
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipBridge
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
 !define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirLeave
 !insertmacro MUI_PAGE_DIRECTORY
 Page custom DataPage DataLeave
@@ -146,36 +171,92 @@ Page custom DataPage DataLeave
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Russian"
 
+Function DirectoryPre
+  ${If} $Bridge == 1
+    Abort
+  ${EndIf}
+  ${If} $AllUsers == 1
+    ReadRegStr $R2 HKLM "${REGKEY}" "InstallLocation"
+  ${Else}
+    ReadRegStr $R2 HKCU "${REGKEY}" "InstallLocation"
+  ${EndIf}
+  ${If} $R2 != ""
+    ; Existing registered paths cannot be moved by an upgrade. If /D was
+    ; explicitly different, the section will refuse before any file writes.
+    ${If} $DirGiven == 0
+      StrCpy $INSTDIR "$R2"
+    ${EndIf}
+    Abort
+  ${EndIf}
+FunctionEnd
+
+Function SkipBridge
+  ${If} $Bridge == 1
+    Abort
+  ${EndIf}
+FunctionEnd
+
+!if "${EDITION}" == "journal"
+Function LaunchJournal
+  ${If} $AllUsers == 1
+  ${OrIf} $IsAdmin == 1
+    MessageBox MB_ICONINFORMATION "Откройте Evalvium из меню «Пуск» обычным способом после завершения установки."
+    Return
+  ${EndIf}
+  Exec '"$INSTDIR\${EXE}"'
+FunctionEnd
+!endif
+
 Function OpenSite
   ExecShell "open" "${SITE}"
 FunctionEnd
 
 ; права администратора у текущего процесса (с учётом UAC: обычный запуск у администратора — «User»)
 !macro CheckAdmin RESULT
-  StrCpy ${RESULT} 0
-  UserInfo::GetAccountType
-  Pop $R9
-  ${If} $R9 == "Admin"
-    ; GetAccountType у неповышенного процесса тоже бывает «Admin» на старых системах — проверяем запись в Program Files
+  ; Проверяется текущий повышенный токен, без создания/удаления папок Program Files.
+  System::Call 'shell32::IsUserAnAdmin() i .r9'
+  StrCpy ${RESULT} $9
+!macroend
+
+!macro EnsureClosed BINARY
+  ${If} ${FileExists} "${BINARY}"
     ClearErrors
-    CreateDirectory "$PROGRAMFILES64\proverka-admin-check"
-    ${IfNot} ${Errors}
-      RMDir "$PROGRAMFILES64\proverka-admin-check"
-      StrCpy ${RESULT} 1
+    ; Проверка записи без изменения файла. Работающий образ Windows не допускает запись.
+    FileOpen $R8 "${BINARY}" a
+    ${If} ${Errors}
+      SetErrorLevel 1618
+      Abort "Закройте приложение (в том числе из трея) перед установкой/удалением."
     ${EndIf}
+    FileClose $R8
   ${EndIf}
 !macroend
 
 Function .onInit
   ; установщик 32-битный: без этого записи HKLM уходят в WOW6432Node
   SetRegView 64
+  ReadRegDWORD $R9 HKLM "Software\Spezio\Proverka" "MsiLauncher"
+  ${If} $R9 == 1
+    SetErrorLevel 87
+    Abort "Обнаружена управляемая MSI-установка. Не используйте NSIS поверх MSI."
+  ${EndIf}
   StrCpy $Edition "${EDITION}"
   StrCpy $UserData "$APPDATA"
   StrCpy $Failed 0
+  StrCpy $Bridge 0
+  StrCpy $Stage ""
+  StrCpy $Prepared 0
+  StrCpy $RegTouched 0
+  StrCpy $DeskTouched 0
+  StrCpy $StartTouched 0
   StrCpy $DataCustom 0
   StrCpy $AllUsers 0
   !insertmacro CheckAdmin $IsAdmin
   ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/EVALVIUMBRIDGE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $Bridge 1
+  ${EndIf}
   ClearErrors
   ${GetOptions} $R0 "/ALLUSERS" $R1
   ${IfNot} ${Errors}
@@ -187,11 +268,30 @@ Function .onInit
   ${AndIf} $R1 != ""
     StrCpy $DataCustom 1
     StrCpy $DataDir $R1
+    StrCpy $R2 $DataDir 2 1
+    StrLen $R3 $DataDir
+    ${If} $R2 != ":\"
+    ${OrIf} $R3 < 4
+      SetErrorLevel 87
+      Abort "Укажите отдельную абсолютную папку /DATA, не корень диска."
+    ${EndIf}
+  ${EndIf}
+  ${If} $AllUsers == 1
+  ${AndIf} $DataCustom == 1
+    SetErrorLevel 87
+    Abort "Для общей установки используйте отдельные профили пользователей; /ALLUSERS и /DATA несовместимы."
   ${EndIf}
   ; /D=… задан: NSIS уже положил его в $INSTDIR
   StrCpy $DirGiven 0
   ${If} "$INSTDIR" != "$LOCALAPPDATA\Programs\${APP}"
     StrCpy $DirGiven 1
+  ${EndIf}
+  ${If} $Bridge == 1
+    StrCpy $DirGiven 1
+    ${If} $DataCustom == 1
+      SetErrorLevel 87
+      Abort "Для перехода на Evalvium требуется точный путь зарегистрированной установки, без /DATA."
+    ${EndIf}
   ${EndIf}
   ; повторная установка: та же папка, что в прошлый раз
   ${If} $DirGiven == 0
@@ -219,6 +319,9 @@ Function .onInit
   ${Else}
     SetShellVarContext current
   ${EndIf}
+  ${If} $Bridge == 1
+    Call DetectExisting
+  ${EndIf}
 FunctionEnd
 
 Function UseAllUsers
@@ -243,6 +346,7 @@ FunctionEnd
 Function ModePage
   ; повторный запуск с правами администратора уже знает ответ
   ${If} $AllUsers == 1
+  ${OrIf} $Bridge == 1
     Abort
   ${EndIf}
   !insertmacro MUI_HEADER_TEXT "Для кого установить" "Только для вас или для всех, кто входит в этот компьютер."
@@ -261,7 +365,7 @@ Function ModePage
   ${If} $DirGiven == 0
   ${AndIf} $1 == ""
   ${AndIf} $0 != ""
-  ${AndIf} ${FileExists} "$0\${EXE}"
+
     ${NSD_Check} $hModeAll
   ${Else}
     ${NSD_Check} $hModeMe
@@ -288,6 +392,14 @@ Function ModeLeave
   ${EndIf}
   StrCpy $AllUsers 0
   SetShellVarContext current
+  ${If} $DirGiven == 0
+    ReadRegStr $R2 HKCU "${REGKEY}" "InstallLocation"
+    ${If} $R2 != ""
+      StrCpy $INSTDIR $R2
+    ${Else}
+      StrCpy $INSTDIR "$LOCALAPPDATA\Programs\${APP}"
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 ; ---------------------------------------------------------------- папка программы
@@ -295,13 +407,14 @@ Function DirLeave
   ; проверка записи: без неё установка «прошла», а файлов нет
   ClearErrors
   CreateDirectory "$INSTDIR"
-  FileOpen $0 "$INSTDIR\proverka-write-test.tmp" w
+  GetTempFileName $R8 "$INSTDIR"
+  FileOpen $0 "$R8" w
   ${If} ${Errors}
     MessageBox MB_ICONEXCLAMATION "Нет доступа на запись в папку:$\r$\n$INSTDIR$\r$\n$\r$\nВыберите другую папку (например, внутри вашей папки пользователя или на диске D:) или установите для всех пользователей с правами администратора."
     Abort
   ${EndIf}
   FileClose $0
-  Delete "$INSTDIR\proverka-write-test.tmp"
+  Delete "$R8"
 FunctionEnd
 
 ; Ищем только признаки профиля. Его настройки (в том числе зашифрованные)
@@ -321,24 +434,91 @@ Function DetectExisting
   StrCpy $Upgrade 0
   StrCpy $HasProfile 0
   StrCpy $PreviousDir ""
-  ${If} ${FileExists} "$INSTDIR\${EXE}"
-  ${OrIf} ${FileExists} "$INSTDIR\proverka-mode.txt"
-  ${OrIf} ${FileExists} "$INSTDIR\data_location.txt"
-  ${OrIf} ${FileExists} "$INSTDIR\portable.txt"
+  StrCpy $ExistingExe ""
+  StrCpy $LegacyPsUninstall 0
+  ${If} $AllUsers == 1
+    ReadRegStr $PreviousDir HKLM "${REGKEY}" "InstallLocation"
+    ReadRegStr $ExistingExe HKLM "${REGKEY}" "ExecutableName"
+    ReadRegStr $R2 HKCU "${REGKEY}" "InstallLocation"
+  ${Else}
+    ReadRegStr $PreviousDir HKCU "${REGKEY}" "InstallLocation"
+    ReadRegStr $ExistingExe HKCU "${REGKEY}" "ExecutableName"
+    ReadRegStr $R2 HKLM "${REGKEY}" "InstallLocation"
+  ${EndIf}
+  ; A different scope may contain another user's install: never overwrite it.
+  ${If} $R2 != ""
+    SetErrorLevel 87
+    Abort "Обнаружена установка в другой области. Обновите программу в прежнем режиме установки."
+  ${EndIf}
+  ${If} $PreviousDir != ""
+    GetFullPathName $PreviousDir "$PreviousDir"
+    GetFullPathName $R2 "$INSTDIR"
+    ${If} $PreviousDir != $R2
+      SetErrorLevel 87
+      Abort "Для безопасного обновления используйте прежнюю папку приложения. Данные не переносятся установщиком."
+    ${EndIf}
+    ${If} $ExistingExe == ""
+      StrCpy $ExistingExe "${LEGACY_EXE}"
+      ${IfNot} ${FileExists} "$PreviousDir\${LEGACY_EXE}"
+        ${If} ${FileExists} "$PreviousDir\ProverkaZadaniy.exe"
+          StrCpy $ExistingExe "ProverkaZadaniy.exe"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    ; Only these exact program filenames may be replaced/retired from a
+    ; verified registry location. Never interpret registry text as a path.
+    ${If} $ExistingExe != "${LEGACY_EXE}"
+    ${AndIf} $ExistingExe != "ProverkaZadaniy.exe"
+    ${AndIf} $ExistingExe != "Evalvium.exe"
+    ${AndIf} $ExistingExe != "Evalvium-Checking.exe"
+    ${AndIf} $ExistingExe != "Evalvium-Journal.exe"
+      SetErrorLevel 87
+      Abort "Неизвестный зарегистрированный файл программы."
+    ${EndIf}
+    ${IfNot} ${FileExists} "$PreviousDir\$ExistingExe"
+      SetErrorLevel 87
+      Abort "Зарегистрированный файл программы не найден."
+    ${EndIf}
+    ${If} $Bridge == 1
+    ${AndIf} $ExistingExe != "${LEGACY_EXE}"
+    ${AndIf} $ExistingExe != "ProverkaZadaniy.exe"
+      SetErrorLevel 87
+      Abort "Переходный установщик предназначен только для прежней версии."
+    ${EndIf}
+    ${If} $AllUsers == 1
+      ${IfNot} ${FileExists} "$PreviousDir\allusers.flag"
+        SetErrorLevel 87
+        Abort "Несовпадение области установки."
+      ${EndIf}
+    ${ElseIf} ${FileExists} "$PreviousDir\allusers.flag"
+      SetErrorLevel 87
+      Abort "Несовпадение области установки."
+    ${EndIf}
+    ${If} $AllUsers == 0
+      ReadRegStr $R7 HKCU "${REGKEY}" "UninstallString"
+      ${If} $R7 == 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PreviousDir\uninstall.ps1" -Uninstall'
+        StrCpy $LegacyPsUninstall 1
+      ${EndIf}
+    ${EndIf}
     StrCpy $Upgrade 1
   ${Else}
-    ${If} $AllUsers == 1
-      ReadRegStr $PreviousDir HKLM "${REGKEY}" "InstallLocation"
-    ${Else}
-      ReadRegStr $PreviousDir HKCU "${REGKEY}" "InstallLocation"
+    ${If} $Bridge == 1
+      SetErrorLevel 87
+      Abort "Предыдущая установка не найдена в реестре."
     ${EndIf}
-    ${If} $PreviousDir != ""
-    ${AndIf} ${FileExists} "$PreviousDir\${EXE}"
-      StrCpy $Upgrade 1
-    ${Else}
-      StrCpy $PreviousDir ""
+    ${If} ${FileExists} "$INSTDIR\${LEGACY_EXE}"
+    ${OrIf} ${FileExists} "$INSTDIR\ProverkaZadaniy.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\Evalvium.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\Evalvium-Checking.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\Evalvium-Journal.exe"
+    ${OrIf} ${FileExists} "$INSTDIR\data_location.txt"
+    ${OrIf} ${FileExists} "$INSTDIR\proverka-mode.txt"
+      SetErrorLevel 87
+      Abort "Папка содержит незарегистрированную программу или настройки. Выберите отдельную папку."
     ${EndIf}
   ${EndIf}
+  StrCpy $R3 "$UserData\evalvium"
+  Call CheckProfile
   StrCpy $R3 "$UserData\proverka"
   Call CheckProfile
   StrCpy $R3 "$UserData\ru.pspu.proverka"
@@ -402,21 +582,22 @@ Function DataPage
   Call DetectExisting
   ${If} $Upgrade == 1
   ${OrIf} $HasProfile == 1
+  ${OrIf} $AllUsers == 1
     Abort
   ${EndIf}
   !insertmacro MUI_HEADER_TEXT "Где хранить данные" "Задания, работы студентов, журналы, результаты проверки и настройки."
   nsDialogs::Create 1018
   Pop $0
   ${If} $AllUsers == 1
-    ${NSD_CreateRadioButton} 0 0 100% 14u "У каждого пользователя своя папка (%APPDATA%\proverka) — рекомендуется"
+    ${NSD_CreateRadioButton} 0 0 100% 14u "У каждого пользователя своя папка (%APPDATA%\evalvium) — рекомендуется"
   ${Else}
-    ${NSD_CreateRadioButton} 0 0 100% 14u "В папке пользователя (%APPDATA%\proverka) — рекомендуется"
+    ${NSD_CreateRadioButton} 0 0 100% 14u "В папке пользователя (%APPDATA%\evalvium) — рекомендуется"
   ${EndIf}
   Pop $hDataStd
   ${NSD_CreateRadioButton} 0 20u 100% 14u "В своей папке:"
   Pop $hDataOwn
   ${If} $DataDir == ""
-    StrCpy $DataDir "D:\Проверка заданий — данные"
+    StrCpy $DataDir "D:\Evalvium — данные"
   ${EndIf}
   ${NSD_CreateDirRequest} 12u 36u -70u 13u "$DataDir"
   Pop $hDataPath
@@ -424,9 +605,9 @@ Function DataPage
   Pop $hDataBrowse
   ${NSD_OnClick} $hDataBrowse DataBrowse
   ${If} $AllUsers == 1
-    ${NSD_CreateLabel} 0 58u 100% 60u "Своя папка будет общей для всех пользователей этого компьютера: все увидят одни и те же задания, работы и журналы. Если включите шифрование, открыть данные сможет только тот, кто его включил (или с паролем и файлом ключа). Папку и потом можно сменить в приложении: «Настройки → О программе → Сменить папку»."
+    ${NSD_CreateLabel} 0 58u 100% 60u "Для общей установки каждому пользователю нужен свой профиль. Данные не копируются и не объединяются при обновлении."
   ${Else}
-    ${NSD_CreateLabel} 0 58u 100% 60u "Удобно, если на диске C: мало места или данные нужно хранить на другом диске. Папку и потом можно сменить в приложении: «Настройки → О программе → Сменить папку». При удалении приложения данные удаляются (можно сохранить копию)."
+    ${NSD_CreateLabel} 0 58u 100% 60u "Удобно, если на диске C: мало места или данные нужно хранить на другом диске. Папку и потом можно сменить в приложении: «Настройки → О программе → Сменить папку». При обычном удалении данные сохраняются; удалить их можно только явным выбором."
   ${EndIf}
   Pop $hDataNote
   ${If} $DataCustom == 1
@@ -452,22 +633,27 @@ FunctionEnd
 Function DataLeave
   ${NSD_GetState} $hDataOwn $0
   ${If} $0 == ${BST_CHECKED}
+    ${If} $AllUsers == 1
+      MessageBox MB_ICONEXCLAMATION "Для установки всем пользователям данные должны оставаться в их отдельных профилях."
+      Abort
+    ${EndIf}
     ${NSD_GetText} $hDataPath $DataDir
     StrCpy $1 $DataDir 2 1
     ${If} $DataDir == ""
     ${OrIf} $1 != ":\"
-      MessageBox MB_ICONEXCLAMATION "Укажите полный путь к папке, например D:\Проверка заданий — данные"
+      MessageBox MB_ICONEXCLAMATION "Укажите полный путь к папке, например D:\Evalvium — данные"
       Abort
     ${EndIf}
     ClearErrors
     CreateDirectory "$DataDir"
-    FileOpen $2 "$DataDir\proverka-write-test.tmp" w
+    GetTempFileName $R8 "$DataDir"
+    FileOpen $2 "$R8" w
     ${If} ${Errors}
       MessageBox MB_ICONEXCLAMATION "Нет доступа на запись в папку:$\r$\n$DataDir$\r$\n$\r$\nВыберите другую."
       Abort
     ${EndIf}
     FileClose $2
-    Delete "$DataDir\proverka-write-test.tmp"
+    Delete "$R8"
     StrCpy $DataCustom 1
   ${Else}
     StrCpy $DataCustom 0
@@ -481,161 +667,428 @@ Function FinishPre
 FunctionEnd
 
 ; ---------------------------------------------------------------- установка
-Section "!Приложение" SecMain
-  SectionIn RO
-  ; Проверяем до распаковки EXE: /S не проходит по страницам мастера.
-  Call DetectExisting
-  ${If} $Upgrade == 1
-  ${OrIf} $HasProfile == 1
-    ; Это только резервное значение на случай возврата к полной версии.
-    ; У отдельной сборки набор функций определяет сам EXE, не маркер.
-    StrCpy $Edition "full"
+; Snapshot only installation registry metadata, not settings, data or secrets.
+!macro SnapshotValue ROOT NAME TYPE
+  ClearErrors
+  ReadReg${TYPE} $R7 ${ROOT} "${REGKEY}" "${NAME}"
+  ${If} ${Errors}
+    ClearErrors
+    WriteINIStr "$Stage\registry.ini" "${NAME}" "Present" "0"
+  ${Else}
+    ClearErrors
+    WriteINIStr "$Stage\registry.ini" "${NAME}" "Present" "1"
+    WriteINIStr "$Stage\registry.ini" "${NAME}" "Value" "X$R7X"
   ${EndIf}
-  ${If} $PreviousDir != ""
-    ${If} ${FileExists} "$PreviousDir\portable.txt"
-    ${OrIf} ${FileExists} "$PreviousDir\Данные\settings.json"
-      SetErrorLevel 1
-      Abort "Для обновления переносимой установки выберите прежнюю папку программы."
+  ${If} ${Errors}
+    StrCpy $InstallError "Не удалось сохранить параметры прежней установки."
+    Call RollbackInstall
+  ${EndIf}
+!macroend
+!macro RestoreValue ROOT NAME TYPE
+  ReadINIStr $R7 "$Stage\registry.ini" "${NAME}" "Present"
+  ${If} $R7 == "1"
+    ReadINIStr $R7 "$Stage\registry.ini" "${NAME}" "Value"
+    StrCpy $R7 "$R7" -1 1
+    WriteReg${TYPE} ${ROOT} "${REGKEY}" "${NAME}" "$R7"
+  ${ElseIf} $R7 == "0"
+    DeleteRegValue ${ROOT} "${REGKEY}" "${NAME}"
+  ${EndIf}
+!macroend
+!macro RegistryFields ACTION ROOT
+  !insertmacro ${ACTION} ${ROOT} "DisplayName" "Str"
+  !insertmacro ${ACTION} ${ROOT} "ExecutableName" "Str"
+  !insertmacro ${ACTION} ${ROOT} "Edition" "Str"
+  !insertmacro ${ACTION} ${ROOT} "DisplayVersion" "Str"
+  !insertmacro ${ACTION} ${ROOT} "Publisher" "Str"
+  !insertmacro ${ACTION} ${ROOT} "InstallLocation" "Str"
+  !insertmacro ${ACTION} ${ROOT} "DisplayIcon" "Str"
+  !insertmacro ${ACTION} ${ROOT} "URLInfoAbout" "Str"
+  !insertmacro ${ACTION} ${ROOT} "HelpLink" "Str"
+  !insertmacro ${ACTION} ${ROOT} "UninstallString" "Str"
+  !insertmacro ${ACTION} ${ROOT} "QuietUninstallString" "Str"
+  !insertmacro ${ACTION} ${ROOT} "NoModify" "DWORD"
+  !insertmacro ${ACTION} ${ROOT} "NoRepair" "DWORD"
+  !insertmacro ${ACTION} ${ROOT} "EstimatedSize" "DWORD"
+!macroend
+!macro WriteRegistration ROOT PARAMS
+  WriteRegStr ${ROOT} "${REGKEY}" "DisplayName" "${TITLE}"
+  WriteRegStr ${ROOT} "${REGKEY}" "ExecutableName" "${EXE}"
+  WriteRegStr ${ROOT} "${REGKEY}" "Edition" "${EDITION}"
+  WriteRegStr ${ROOT} "${REGKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr ${ROOT} "${REGKEY}" "Publisher" "Spezio"
+  WriteRegStr ${ROOT} "${REGKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr ${ROOT} "${REGKEY}" "DisplayIcon" "${SHORTCUT_ICON},0"
+  WriteRegStr ${ROOT} "${REGKEY}" "URLInfoAbout" "${SITE}"
+  WriteRegStr ${ROOT} "${REGKEY}" "HelpLink" "https://t.me/ASpezio"
+  WriteRegStr ${ROOT} "${REGKEY}" "UninstallString" '"$INSTDIR\${UNINSTALL}" ${PARAMS}'
+  WriteRegStr ${ROOT} "${REGKEY}" "QuietUninstallString" '"$INSTDIR\${UNINSTALL}" ${PARAMS} /S'
+  WriteRegDWORD ${ROOT} "${REGKEY}" "NoModify" 1
+  WriteRegDWORD ${ROOT} "${REGKEY}" "NoRepair" 1
+  WriteRegDWORD ${ROOT} "${REGKEY}" "EstimatedSize" "$0"
+!macroend
+; Rename within the destination volume. Keep any previous file in the unique
+; staging directory until commit. Never truncate a prior binary.
+!macro CommitFile NAME
+  ${If} ${FileExists} "$Stage\${NAME}"
+    ClearErrors
+    ${If} ${FileExists} "$INSTDIR\${NAME}"
+      Rename "$INSTDIR\${NAME}" "$Stage\previous-${NAME}"
+      ${If} ${Errors}
+        StrCpy $InstallError "Не удалось сохранить прежний файл ${NAME}."
+        Call RollbackInstall
+      ${EndIf}
+    ${EndIf}
+    Rename "$Stage\${NAME}" "$INSTDIR\${NAME}"
+    ${If} ${Errors}
+      StrCpy $InstallError "Не удалось разместить файл ${NAME}."
+      Call RollbackInstall
     ${EndIf}
   ${EndIf}
-  ; запущенное приложение (в том числе из трея) мешает заменить файл
-  nsExec::Exec 'taskkill /IM "${EXE}" /F'
-  Sleep 600
-  SetOutPath "$INSTDIR"
+!macroend
+!macro RestoreFile NAME
+  ${If} ${FileExists} "$Stage\previous-${NAME}"
+    Delete "$INSTDIR\${NAME}"
+    Rename "$Stage\previous-${NAME}" "$INSTDIR\${NAME}"
+  ${ElseIfNot} ${FileExists} "$Stage\${NAME}"
+    ; A missing staged file was successfully renamed into place.
+    Delete "$INSTDIR\${NAME}"
+  ${EndIf}
+!macroend
+
+Function RollbackInstall
+  StrCpy $Failed 1
+  ${If} $RegTouched == 1
+    ${If} $HadRegistration == 1
+      ${If} $AllUsers == 1
+        !insertmacro RegistryFields RestoreValue HKLM
+      ${Else}
+        !insertmacro RegistryFields RestoreValue HKCU
+      ${EndIf}
+    ${ElseIf} $AllUsers == 1
+      DeleteRegKey HKLM "${REGKEY}"
+    ${Else}
+      DeleteRegKey HKCU "${REGKEY}"
+    ${EndIf}
+  ${EndIf}
+  ${If} $DeskTouched == 1
+    Delete "$DESKTOP\${APP}.lnk"
+    ${If} $DeskHad == 1
+      CopyFiles /SILENT /FILESONLY "$Stage\desktop\${APP}.lnk" "$DESKTOP"
+    ${EndIf}
+  ${EndIf}
+  ${If} $StartTouched == 1
+    Delete "$SMPROGRAMS\${APP}.lnk"
+    ${If} $StartHad == 1
+      CopyFiles /SILENT /FILESONLY "$Stage\start\${APP}.lnk" "$SMPROGRAMS"
+    ${EndIf}
+  ${EndIf}
+  ${If} $Prepared == 1
+    !insertmacro RestoreFile "${EXE}"
+    !insertmacro RestoreFile "ИНСТРУКЦИЯ.md"
+    !insertmacro RestoreFile "${UNINSTALL}"
+    !ifdef ICON_FILE
+      !insertmacro RestoreFile "${ICON_FILE}"
+    !endif
+    ; Pointers are only staged if newly created. A failed upgrade never
+    ; touches pre-existing pointers or profile bytes.
+    ${If} ${FileExists} "$Stage\new-mode.flag"
+      !insertmacro RestoreFile "proverka-mode.txt"
+    ${EndIf}
+    ${If} ${FileExists} "$Stage\new-data.flag"
+      !insertmacro RestoreFile "data_location.txt"
+    ${EndIf}
+    ${If} ${FileExists} "$Stage\new-allusers.flag"
+      !insertmacro RestoreFile "allusers.flag"
+    ${EndIf}
+  ${EndIf}
+  ; Do not erase rollback copies automatically if restoring fails. The
+  ; original legacy executable is still untouched and can be launched.
+  DetailPrint "$InstallError"
+  DetailPrint "Временные файлы восстановления: $Stage"
+  SetErrorLevel 1
+  Abort "$InstallError"
+FunctionEnd
+
+Section "!Приложение" SecMain
+  SectionIn RO
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\Evalvium-Setup-Upgrade") p .r0 ?e'
+  Pop $1
+  StrCpy $SetupMutex $0
+  ${If} $SetupMutex == 0
+  ${OrIf} $1 == 183
+    SetErrorLevel 1618
+    Abort "Уже запущен другой установщик Evalvium."
+  ${EndIf}
+  ; Reject portable profiles, junctions and a changed registry/path before
+  ; extracting files. /S skips wizard pages but not these checks.
+  ${If} ${FileExists} "$INSTDIR\evalvium-portable.json"
+  ${OrIf} ${FileExists} "$INSTDIR\proverka-portable.json"
+  ${OrIf} ${FileExists} "$INSTDIR\portable.txt"
+  ${OrIf} ${FileExists} "$INSTDIR\Данные\settings.json"
+    SetErrorLevel 87
+    Abort "Папка содержит переносную копию. Выберите отдельную папку установки."
+  ${EndIf}
+  StrCpy $R4 $INSTDIR 2 1
+  StrLen $R5 $INSTDIR
+  ${If} $R4 != ":\"
+  ${OrIf} $R5 < 4
+    SetErrorLevel 87
+    Abort "Укажите отдельную абсолютную папку программы, не корень диска."
+  ${EndIf}
+  Call DetectExisting
+  ${If} $DataCustom == 1
+    GetFullPathName $R4 "$DataDir"
+    GetFullPathName $R5 "$INSTDIR"
+    ${If} $R4 == $R5
+      SetErrorLevel 87
+      Abort "Папка данных должна отличаться от папки программы."
+    ${EndIf}
+  ${EndIf}
+  ${If} $Upgrade == 1
+  ${OrIf} $HasProfile == 1
+    StrCpy $Edition "full"
+  ${EndIf}
+  ${If} $Upgrade == 1
+  ${AndIf} $DataCustom == 1
+    SetErrorLevel 87
+    Abort "При обновлении путь данных не изменяется. Уберите параметр /DATA."
+  ${EndIf}
+  ; This is a closure check, not process termination: never terminate a running
+  ; assessment or an unrelated process. Legacy and new binary may coexist
+  ; on disk only while installing, under the same runtime singleton ID.
+  ${If} $Upgrade == 1
+    !insertmacro EnsureClosed "$INSTDIR\$ExistingExe"
+    ; An unexpected second program image is not ours to overwrite. This
+    ; catches interrupted/manual copies rather than deleting arbitrary files.
+    ${If} $ExistingExe != "${EXE}"
+    ${AndIf} ${FileExists} "$INSTDIR\${EXE}"
+      SetErrorLevel 87
+      Abort "В папке уже есть другой файл Evalvium. Сохраните его отдельно перед обновлением."
+    ${EndIf}
+  ${EndIf}
+  !insertmacro EnsureClosed "$INSTDIR\${EXE}"
   ClearErrors
-  ; Состав задаётся на этапе компиляции NSIS, не при запуске установщика.
+  CreateDirectory "$INSTDIR"
+  System::Call 'kernel32::GetFileAttributesW(w "$INSTDIR") i .r4'
+  IntOp $4 $4 & 0x400
+  ${If} $4 <> 0
+    SetErrorLevel 87
+    Abort "Папка программы перенаправлена. Выберите обычный локальный каталог."
+  ${EndIf}
+  GetTempFileName $Stage "$INSTDIR"
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Abort "Не удалось создать временную папку установки."
+  ${EndIf}
+  Delete "$Stage"
+  CreateDirectory "$Stage"
+  ${If} ${Errors}
+    SetErrorLevel 1
+    Abort "Не удалось создать временную папку установки."
+  ${EndIf}
+  StrCpy $HadRegistration $Upgrade
+  ; Write everything to the stage first. Existing app, metadata, data are
+  ; untouched until the payload and the new uninstaller both exist.
+  SetOutPath "$Stage"
+  ClearErrors
   File "/oname=${EXE}" "..\dist\${PAYLOAD}"
   File "/oname=ИНСТРУКЦИЯ.md" "${MANUAL}"
   !ifdef ICON_FILE
     File "/oname=${ICON_FILE}" "${BRAND_ICON}"
   !endif
+  WriteUninstaller "$Stage\${UNINSTALL}"
   ${If} ${Errors}
-  ${OrIfNot} ${FileExists} "$INSTDIR\${EXE}"
-    StrCpy $Failed 1
-    DetailPrint "Не удалось записать файлы программы в $INSTDIR"
-    Abort "Установка не завершена: не удалось записать файлы программы."
+  ${OrIfNot} ${FileExists} "$Stage\${EXE}"
+  ${OrIfNot} ${FileExists} "$Stage\${UNINSTALL}"
+    StrCpy $InstallError "Не удалось распаковать программу."
+    Call RollbackInstall
   ${EndIf}
-  ; У ярлыков разных выпусков разные пути к значкам: Проводник кэширует
-  ; иконку по пути, хотя имя установленной программы общее.
-  !if "${EDITION}" != "journal"
-    Delete "$INSTDIR\Proverka-Journal.ico"
-  !endif
-  !if "${EDITION}" != "checking"
-    Delete "$INSTDIR\Proverka-Checking.ico"
-  !endif
-  ClearErrors
-  WriteUninstaller "$INSTDIR\Удалить.exe"
-  ${If} ${Errors}
-    StrCpy $Failed 1
-    Abort "Установка не завершена: не удалось записать программу удаления."
-  ${EndIf}
-
-  ; При смене пути программы переносим только два указателя прежней
-  ; установки. Профиль и сами данные остаются на своём месте.
-  ${If} $PreviousDir != ""
+  ; No data migration. Preserve legacy mode/data pointers byte for byte.
+  ${IfNot} ${FileExists} "$INSTDIR\proverka-mode.txt"
     ClearErrors
-    ${If} ${FileExists} "$PreviousDir\data_location.txt"
-      CopyFiles /SILENT /FILESONLY "$PreviousDir\data_location.txt" "$INSTDIR"
-    ${EndIf}
-    ${If} ${FileExists} "$PreviousDir\proverka-mode.txt"
-      CopyFiles /SILENT /FILESONLY "$PreviousDir\proverka-mode.txt" "$INSTDIR"
-    ${EndIf}
+    FileOpen $0 "$Stage\new-mode.flag" w
+    FileClose $0
+    FileOpen $0 "$Stage\proverka-mode.txt" w
+    FileWrite $0 "$Edition"
+    FileClose $0
     ${If} ${Errors}
-      SetErrorLevel 1
-      Abort "Не удалось сохранить режим и путь к данным. Выберите прежнюю папку программы."
+      StrCpy $InstallError "Не удалось сохранить начальный режим."
+      Call RollbackInstall
     ${EndIf}
   ${EndIf}
-  ; Не удаляем data_location.txt при обновлении, в том числе при /S без /DATA.
   ${If} $Upgrade == 0
   ${AndIf} $DataCustom == 1
     ClearErrors
     CreateDirectory "$DataDir"
-    ${If} ${Errors}
-      SetErrorLevel 1
-      Abort "Не удалось создать папку данных."
-    ${EndIf}
-    ClearErrors
-    FileOpen $0 "$INSTDIR\data_location.txt" w
-    ${IfNot} ${Errors}
-      FileWriteWord $0 0xFEFF
-      FileWriteUTF16LE $0 "$DataDir"
-      FileClose $0
-    ${EndIf}
-    ${If} ${Errors}
-      SetErrorLevel 1
-      Abort "Не удалось сохранить путь к данным."
-    ${EndIf}
-    ${If} $AllUsers == 1
-      ; общая папка: пользователям — право изменять
-      nsExec::Exec 'icacls "$DataDir" /grant *S-1-5-32-545:(OI)(CI)M /T /Q'
-    ${EndIf}
-    DetailPrint "Данные: $DataDir"
-  ${EndIf}
-
-  ; Только начальное значение для нового профиля. При переустановке не
-  ; перезаписываем даже до первого запуска программы. ASCII, без BOM.
-  ${IfNot} ${FileExists} "$INSTDIR\proverka-mode.txt"
-    ClearErrors
-    FileOpen $0 "$INSTDIR\proverka-mode.txt" w
-    ${IfNot} ${Errors}
-      FileWrite $0 "$Edition"
-      FileClose $0
-    ${EndIf}
-    ${If} ${Errors}
-      SetErrorLevel 1
-      Abort "Не удалось сохранить начальный режим работы."
-    ${EndIf}
-  ${EndIf}
-
-  Delete "$INSTDIR\allusers.flag"
-  ${If} $AllUsers == 1
-    FileOpen $0 "$INSTDIR\allusers.flag" w
+    FileOpen $0 "$Stage\new-data.flag" w
     FileClose $0
-    WriteRegStr HKLM "${REGKEY}" "DisplayName" "${TITLE}"
-    WriteRegStr HKLM "${REGKEY}" "Edition" "${EDITION}"
-    WriteRegStr HKLM "${REGKEY}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKLM "${REGKEY}" "Publisher" "Spezio"
-    WriteRegStr HKLM "${REGKEY}" "InstallLocation" "$INSTDIR"
-    WriteRegStr HKLM "${REGKEY}" "DisplayIcon" "${SHORTCUT_ICON},0"
-    WriteRegStr HKLM "${REGKEY}" "URLInfoAbout" "${SITE}"
-    WriteRegStr HKLM "${REGKEY}" "HelpLink" "https://t.me/ASpezio"
-    WriteRegStr HKLM "${REGKEY}" "UninstallString" '"$INSTDIR\Удалить.exe" /ALLUSERS'
-    WriteRegStr HKLM "${REGKEY}" "QuietUninstallString" '"$INSTDIR\Удалить.exe" /ALLUSERS /S'
-    WriteRegDWORD HKLM "${REGKEY}" "NoModify" 1
-    WriteRegDWORD HKLM "${REGKEY}" "NoRepair" 1
-    ; прежняя установка «только для меня» больше не нужна в списке приложений
-    DeleteRegKey HKCU "${REGKEY}"
-  ${Else}
-    WriteRegStr HKCU "Software\Classes\AppUserModelId\${AUMID}" "DisplayName" "${APP}"
-    WriteRegStr HKCU "${REGKEY}" "DisplayName" "${TITLE}"
-    WriteRegStr HKCU "${REGKEY}" "Edition" "${EDITION}"
-    WriteRegStr HKCU "${REGKEY}" "DisplayVersion" "${VERSION}"
-    WriteRegStr HKCU "${REGKEY}" "Publisher" "Spezio"
-    WriteRegStr HKCU "${REGKEY}" "InstallLocation" "$INSTDIR"
-    WriteRegStr HKCU "${REGKEY}" "DisplayIcon" "${SHORTCUT_ICON},0"
-    WriteRegStr HKCU "${REGKEY}" "URLInfoAbout" "${SITE}"
-    WriteRegStr HKCU "${REGKEY}" "HelpLink" "https://t.me/ASpezio"
-    WriteRegStr HKCU "${REGKEY}" "UninstallString" '"$INSTDIR\Удалить.exe"'
-    WriteRegStr HKCU "${REGKEY}" "QuietUninstallString" '"$INSTDIR\Удалить.exe" /S'
-    WriteRegDWORD HKCU "${REGKEY}" "NoModify" 1
-    WriteRegDWORD HKCU "${REGKEY}" "NoRepair" 1
+    FileOpen $0 "$Stage\data_location.txt" w
+    FileWriteWord $0 0xFEFF
+    FileWriteUTF16LE $0 "$DataDir"
+    FileClose $0
+    ${If} ${Errors}
+      StrCpy $InstallError "Не удалось сохранить путь к данным."
+      Call RollbackInstall
+    ${EndIf}
   ${EndIf}
+  ${If} $AllUsers == 1
+  ${AndIfNot} ${FileExists} "$INSTDIR\allusers.flag"
+    ClearErrors
+    FileOpen $0 "$Stage\new-allusers.flag" w
+    FileClose $0
+    FileOpen $0 "$Stage\allusers.flag" w
+    FileClose $0
+    ${If} ${Errors}
+      StrCpy $InstallError "Не удалось сохранить область установки."
+      Call RollbackInstall
+    ${EndIf}
+  ${EndIf}
+  ${If} $HadRegistration == 1
+    ${If} $AllUsers == 1
+      !insertmacro RegistryFields SnapshotValue HKLM
+    ${Else}
+      !insertmacro RegistryFields SnapshotValue HKCU
+    ${EndIf}
+    ${IfNot} ${FileExists} "$Stage\registry.ini"
+      StrCpy $InstallError "Не удалось сохранить параметры прежней установки."
+      Call RollbackInstall
+    ${EndIf}
+  ${EndIf}
+  StrCpy $Prepared 1
+  SetOutPath "$INSTDIR"
+  !insertmacro CommitFile "${EXE}"
+  !insertmacro CommitFile "ИНСТРУКЦИЯ.md"
+  !insertmacro CommitFile "${UNINSTALL}"
+  !ifdef ICON_FILE
+    !insertmacro CommitFile "${ICON_FILE}"
+  !endif
+  !insertmacro CommitFile "proverka-mode.txt"
+  !insertmacro CommitFile "data_location.txt"
+  !insertmacro CommitFile "allusers.flag"
+  ; Register only after the new image exists. No registry key in another
+  ; scope gets deleted; the same uninstall identity supports old upgrades.
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
+  ClearErrors
+  StrCpy $RegTouched 1
   ${If} $AllUsers == 1
-    WriteRegDWORD HKLM "${REGKEY}" "EstimatedSize" "$0"
+    !insertmacro WriteRegistration HKLM "/ALLUSERS"
   ${Else}
-    WriteRegDWORD HKCU "${REGKEY}" "EstimatedSize" "$0"
+    !insertmacro WriteRegistration HKCU ""
   ${EndIf}
+  ${If} ${Errors}
+    StrCpy $InstallError "Не удалось зарегистрировать приложение."
+    Call RollbackInstall
+  ${EndIf}
+  Call CommitShortcuts
+  ; Commit point: new EXE, uninstaller, registry and requested shortcuts
+  ; exist. Now and only now retire the previously registered image.
+  ${If} $Upgrade == 1
+    ${If} $ExistingExe != "${EXE}"
+      Delete "$INSTDIR\$ExistingExe"
+      ${If} ${FileExists} "$INSTDIR\$ExistingExe"
+        DetailPrint "Прежний exe занят; сохранён на диске: $ExistingExe"
+      ${EndIf}
+    ${EndIf}
+    Delete "$INSTDIR\${LEGACY_UNINSTALL}"
+    ${If} $LegacyPsUninstall == 1
+      Delete "$INSTDIR\uninstall.ps1"
+      Delete "$INSTDIR\install.json"
+    ${EndIf}
+    Delete "$INSTDIR\Proverka-Journal.ico"
+    Delete "$INSTDIR\Proverka-Checking.ico"
+  ${EndIf}
+  !if "${EDITION}" != "journal"
+    Delete "$INSTDIR\Evalvium-Journal.ico"
+  !endif
+  !if "${EDITION}" != "checking"
+    Delete "$INSTDIR\Evalvium-Checking.ico"
+  !endif
+  ; Delete only the known files created in the generated stage directory.
+  Delete "$Stage\previous-${EXE}"
+  Delete "$Stage\previous-ИНСТРУКЦИЯ.md"
+  Delete "$Stage\previous-${UNINSTALL}"
+  !ifdef ICON_FILE
+    Delete "$Stage\previous-${ICON_FILE}"
+  !endif
+  Delete "$Stage\registry.ini"
+  Delete "$Stage\new-mode.flag"
+  Delete "$Stage\new-data.flag"
+  Delete "$Stage\new-allusers.flag"
+  Delete "$Stage\desktop\${APP}.lnk"
+  Delete "$Stage\start\${APP}.lnk"
+  RMDir "$Stage\desktop"
+  RMDir "$Stage\start"
+  RMDir "$Stage"
+  StrCpy $Stage ""
 SectionEnd
 
+; Sections retain the public selection UI; writes happen in one transaction
+; above, using their selected state.
 Section "Ярлык на рабочем столе" SecDesktop
-  CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "${SHORTCUT_ICON}" 0
+SectionEnd
+Section "Ярлык в меню «Пуск»" SecStart
 SectionEnd
 
-Section "Ярлык в меню «Пуск»" SecStart
-  CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}" "" "${SHORTCUT_ICON}" 0
-SectionEnd
+Function CommitShortcuts
+  SectionGetFlags ${SecDesktop} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  ${If} $0 != 0
+  ${OrIf} ${FileExists} "$DESKTOP\${LEGACY_APP}.lnk"
+  ${OrIf} ${FileExists} "$DESKTOP\${APP}.lnk"
+    StrCpy $DeskHad 0
+    ${If} ${FileExists} "$DESKTOP\${APP}.lnk"
+      ClearErrors
+      CreateDirectory "$Stage\desktop"
+      CopyFiles /SILENT /FILESONLY "$DESKTOP\${APP}.lnk" "$Stage\desktop"
+      ${If} ${Errors}
+        StrCpy $InstallError "Не удалось сохранить прежний ярлык рабочего стола."
+        Call RollbackInstall
+      ${EndIf}
+      StrCpy $DeskHad 1
+    ${EndIf}
+    StrCpy $DeskTouched 1
+    ClearErrors
+    CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${EXE}" "" "${SHORTCUT_ICON}" 0
+    ${If} ${Errors}
+      StrCpy $InstallError "Не удалось создать ярлык рабочего стола."
+      Call RollbackInstall
+    ${EndIf}
+  ${EndIf}
+  SectionGetFlags ${SecStart} $0
+  IntOp $0 $0 & ${SF_SELECTED}
+  ${If} $0 != 0
+  ${OrIf} ${FileExists} "$SMPROGRAMS\${LEGACY_APP}.lnk"
+  ${OrIf} ${FileExists} "$SMPROGRAMS\${APP}.lnk"
+    StrCpy $StartHad 0
+    ${If} ${FileExists} "$SMPROGRAMS\${APP}.lnk"
+      ClearErrors
+      CreateDirectory "$Stage\start"
+      CopyFiles /SILENT /FILESONLY "$SMPROGRAMS\${APP}.lnk" "$Stage\start"
+      ${If} ${Errors}
+        StrCpy $InstallError "Не удалось сохранить прежний ярлык меню «Пуск»."
+        Call RollbackInstall
+      ${EndIf}
+      StrCpy $StartHad 1
+    ${EndIf}
+    StrCpy $StartTouched 1
+    ClearErrors
+    CreateShortcut "$SMPROGRAMS\${APP}.lnk" "$INSTDIR\${EXE}" "" "${SHORTCUT_ICON}" 0
+    ${If} ${Errors}
+      StrCpy $InstallError "Не удалось создать ярлык меню «Пуск»."
+      Call RollbackInstall
+    ${EndIf}
+  ${EndIf}
+  ; Legacy shortcuts are retired only after all requested new links exist.
+  ${If} $Upgrade == 1
+    ${If} $DeskTouched == 1
+      Delete "$DESKTOP\${LEGACY_APP}.lnk"
+    ${EndIf}
+    ${If} $StartTouched == 1
+      Delete "$SMPROGRAMS\${LEGACY_APP}.lnk"
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Само приложение и инструкция."
@@ -659,7 +1112,7 @@ Function un.onInit
       ${EndIf}
       ; программа удаления запущена без прав — перезапускаем её с правами администратора
       ClearErrors
-      ExecShell "runas" "$INSTDIR\Удалить.exe" "/ALLUSERS"
+      ExecShell "runas" "$INSTDIR\${UNINSTALL}" "/ALLUSERS"
       ${If} ${Errors}
         MessageBox MB_ICONEXCLAMATION "Приложение установлено для всех пользователей — для удаления нужны права администратора."
       ${EndIf}
@@ -669,21 +1122,43 @@ Function un.onInit
   ${Else}
     SetShellVarContext current
   ${EndIf}
+  ${If} $UnAll == 1
+    ReadRegStr $R2 HKLM "${REGKEY}" "InstallLocation"
+    ReadRegStr $R3 HKLM "${REGKEY}" "ExecutableName"
+  ${Else}
+    ReadRegStr $R2 HKCU "${REGKEY}" "InstallLocation"
+    ReadRegStr $R3 HKCU "${REGKEY}" "ExecutableName"
+  ${EndIf}
+  GetFullPathName $R2 "$R2"
+  GetFullPathName $R4 "$INSTDIR"
+  ${If} $R2 != $R4
+  ${OrIf} $R3 != "${EXE}"
+    SetErrorLevel 87
+    Abort "Это не программа удаления текущей зарегистрированной версии."
+  ${EndIf}
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w "Global\Evalvium-Setup-Upgrade") p .r0 ?e'
+  Pop $1
+  StrCpy $SetupMutex $0
+  ${If} $SetupMutex == 0
+  ${OrIf} $1 == 183
+    SetErrorLevel 1618
+    Abort "Уже запущен другой установщик Evalvium."
+  ${EndIf}
 FunctionEnd
 
-Section "un.Сохранить копию данных в «Документы»" UnSecBackup
+Section /o "un.Сохранить копию данных в «Документы»" UnSecBackup
+  IfSilent un_backup_skip
   ; копию делает само приложение (оно знает, где лежат данные и как их прочитать)
   SetShellVarContext current
-  nsExec::Exec 'taskkill /IM "${EXE}" /F'
-  Sleep 600
+  !insertmacro EnsureClosed "$INSTDIR\${EXE}"
   ; свободное имя: «… копия данных», «… копия данных 2», …
-  StrCpy $BackupPath "$DOCUMENTS\Проверка заданий — копия данных"
+  StrCpy $BackupPath "$DOCUMENTS\Evalvium — копия данных"
   StrCpy $1 1
   name_loop:
   ${If} ${FileExists} "$BackupPath.proverka"
   ${OrIf} ${FileExists} "$BackupPath\*.*"
     IntOp $1 $1 + 1
-    StrCpy $BackupPath "$DOCUMENTS\Проверка заданий — копия данных $1"
+    StrCpy $BackupPath "$DOCUMENTS\Evalvium — копия данных $1"
     IntCmp $1 99 0 name_loop
   ${EndIf}
   DetailPrint "Сохраняю копию данных…"
@@ -703,35 +1178,36 @@ Section "un.Сохранить копию данных в «Документы»
   ${If} $UnAll == 1
     SetShellVarContext all
   ${EndIf}
+  un_backup_skip:
 SectionEnd
 
 Section "un.Приложение" UnSecApp
   SectionIn RO
-  nsExec::Exec 'taskkill /IM "${EXE}" /F'
-  Sleep 600
+  !insertmacro EnsureClosed "$INSTDIR\${EXE}"
   Delete "$DESKTOP\${APP}.lnk"
   Delete "$SMPROGRAMS\${APP}.lnk"
-  ; ярлыки могли остаться и от установки в другом режиме
-  SetShellVarContext current
-  Delete "$DESKTOP\${APP}.lnk"
-  Delete "$SMPROGRAMS\${APP}.lnk"
-  ${If} $UnAll == 1
-    SetShellVarContext all
-  ${EndIf}
+  Delete "$DESKTOP\${LEGACY_APP}.lnk"
+  Delete "$SMPROGRAMS\${LEGACY_APP}.lnk"
 SectionEnd
 
-Section "un.Удалить все данные: задания, работы, журналы, настройки" UnSecData
+Section /o "un.Удалить все данные: задания, работы, журналы, настройки" UnSecData
+  IfSilent un_data_skip
   ; данные этого пользователя (и перенесённую или выбранную папку — только свои файлы) удаляет само приложение
   DetailPrint "Удаляю данные…"
-  ExecWait '"$INSTDIR\${EXE}" --wipe-data'
+  ClearErrors
+  ExecWait '"$INSTDIR\${EXE}" --wipe-data' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    SetErrorLevel 1
+    Abort "Не удалось удалить данные."
+  ${EndIf}
   SetShellVarContext current
-  RMDir /r "$APPDATA\proverka"
-  RMDir /r "$APPDATA\ru.pspu.proverka"
   RMDir /r "$LOCALAPPDATA\${AUMID}"
   ; Другие профили не входят в резервную копию текущего пользователя.
   ${If} $UnAll == 1
     SetShellVarContext all
   ${EndIf}
+  un_data_skip:
 SectionEnd
 
 Section "-un.Файлы программы"
@@ -748,13 +1224,12 @@ Section "-un.Файлы программы"
   Delete "$INSTDIR\${EXE}.old"
   Delete "$INSTDIR\${EXE}.new"
   Delete "$INSTDIR\ИНСТРУКЦИЯ.md"
-  Delete "$INSTDIR\Proverka-Journal.ico"
-  Delete "$INSTDIR\Proverka-Checking.ico"
+  Delete "$INSTDIR\Evalvium-Journal.ico"
+  Delete "$INSTDIR\Evalvium-Checking.ico"
   Delete "$INSTDIR\data_location.txt"
   Delete "$INSTDIR\proverka-mode.txt"
   Delete "$INSTDIR\allusers.flag"
-  Delete "$INSTDIR\portable.txt"
-  Delete "$INSTDIR\Удалить.exe"
+  Delete "$INSTDIR\${UNINSTALL}"
   ; без /r: если папку выбрали неудачно (например, D:\), чужие файлы не пострадают
   RMDir "$INSTDIR"
   ${If} $UnAll == 1

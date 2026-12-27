@@ -4,7 +4,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Проверка заданий",
+        "title": "Evalvium",
         "width": 1380,
         "height": 880,
         "minWidth": 1040,
@@ -15,5 +15,15 @@
         "transparent": true
       }
     ]
+  },
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "nsis/subject-runtime.nsh"
+      }
+    }
   }
 }

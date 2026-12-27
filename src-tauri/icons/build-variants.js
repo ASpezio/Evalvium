@@ -1,103 +1,119 @@
 "use strict";
 
-// Векторные исходники двух ярлыков. Для перерисовки: node build-variants.js
-// (нужен sharp 0.35; в обычную сборку входят только готовые PNG и ICO).
+// Evalvium / Precision. The vector geometry below is the single source of
+// truth for all editions. Recreate with: node src-tauri/icons/build-variants.js
+// Check committed assets without writing: node src-tauri/icons/build-variants.js --check
+// Rendering tool: sharp 0.35.6. Normal application builds use the baked files.
 const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
-const sizes = [16, 24, 32, 48, 64, 128, 256];
-
-// На маленьких значках привязываем сетку к пикселям, иначе линии слипаются.
-function journal(n) {
-  const scale = 1024 / n;
-  const [x, y, w, pad, gap] = {
-    16: [7, 7, 7, 1, 1],
-    24: [11, 11, 11, 2, 1],
-    32: [15, 16, 13, 2, 1],
-  }[n] || [0.47 * n, 0.50 * n, 0.41 * n, 0.065 * n, 0.028 * n].map(Math.round);
-  const a = w - pad * 2;
-  const rows = n === 16 ? 2 : 3;
-  const h = Math.round((a - gap * (rows - 1)) / rows);
-  const head = a - (h + gap) * (rows - 1);
-  const cols = n < 32 ? 2 : 3;
-  const col = Math.round((a - gap * (cols - 1)) / (n >= 48 ? 4 : cols));
-  const radius = n <= 32 ? 0 : a / 38;
-  const cell = (cx, cy, cw, ch) => `<rect x="${cx}" y="${cy}" width="${cw}" height="${ch}" rx="${radius}"/>`;
-  let cells = cell(0, 0, a, head);
-  for (let i = 1; i < rows; i++) {
-    const cy = a - (h + gap) * (rows - i) + gap;
-    const start = a - (col + gap) * (cols - 1);
-    cells += cell(0, cy, start, h);
-    for (let j = 1; j < cols; j++) cells += cell(a - (col + gap) * j + gap, cy, col, h);
+const check = process.argv.includes("--check");
+if (process.argv.slice(2).some(a => a !== "--check")) throw new Error("Use only --check or no argument");
+const brand = path.resolve(__dirname, "../../ui/brand");
+const palette = Object.freeze({ink:"#0B0B0D", navy:"#0A1A5C", blue:"#2840FF", silver:"#C9CDD6", white:"#FFFFFF"});
+// Drawn from the selected Precision unified-symbol reference, in a 199×128
+// optical grid. Keep the three slanted bars and the single continuous rising
+// diagonal identical in every edition. No typeface or font is needed.
+const MARK = "M40 0H140L124 30H24Z M29 49H115L101 77H12Z M16 97H101V114L168 0H199L126 128H0Z";
+const title = {full:"Evalvium", checking:"Evalvium — Checking", journal:"Evalvium — Journal"};
+const sizes = [16,20,24,32,40,48,64,96,128,256,512,1024];
+const frameSizes = [16,20,24,32,40,48,64,96,128,256];
+function doc(w,h,inner,label){
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${label}">\n  ${inner}\n</svg>\n`;
+}
+function pathMark(fill, x, y, scale) {
+  return `<path d="${MARK}" fill="${fill}" transform="translate(${x} ${y}) scale(${scale})"/>`;
+}
+function mark(fill, label) { return doc(199,128,`<path d="${MARK}" fill="${fill}"/>`,label); }
+function circleArc(cx,cy,r){
+  const at=d=>`${(cx+r*Math.cos(d*Math.PI/180)).toFixed(3)} ${(cy+r*Math.sin(d*Math.PI/180)).toFixed(3)}`;
+  // 328° sweep, with a square-ended opening at the upper-left.
+  return `M${at(-105)} A${r} ${r} 0 1 1 ${at(-137)}`;
+}
+function icon(edition, size = 1024) {
+  // Small raster frames are optical masters, not merely a shrunk large PNG.
+  // The monogram's vector remains unchanged; only the outer detail strokes
+  // and surrounding margins are adjusted to preserve separation at 16–32px.
+  const micro = size === 16, small = size <= 20, compact = size <= 32;
+  let inner = `<rect x="40" y="40" width="944" height="944" rx="220" fill="${edition==='full'?palette.navy:edition==='checking'?palette.blue:palette.silver}"/>`;
+  if(edition === "full") {
+    inner += `\n  ${small?pathMark(palette.white,180,285,3.54):pathMark(palette.white,204,298,3.35)}`;
+  } else if(edition === "checking") {
+    const r=micro?350:small?345:337, sw=micro?74:small?78:compact?68:59;
+    inner += `\n  <path d="${circleArc(512,506,r)}" fill="none" stroke="${palette.white}" stroke-width="${sw}" stroke-linecap="butt"/>`;
+    inner += `\n  ${micro?pathMark(palette.white,266,320,2.44):small?pathMark(palette.white,279,350,2.44):compact?pathMark(palette.white,296,363,2.28):pathMark(palette.white,311,369,2.16)}`;
+  } else {
+    const x=micro?224:small?241:254,y=micro?160:small?177:186,w=micro?640:small?638:602,h=micro?704:small?674:660,sw=micro?64:small?56:compact?47:38;
+    inner += `\n  <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="80" fill="none" stroke="${palette.navy}" stroke-width="${sw}"/>`;
+    const bind=micro?[128,256,224,96,208]:small?[132,290,206,86,184]:compact?[139,294,190,84,184]:[144,292,184,86,184];
+    const [bx,by,bw,bh,step]=bind;
+    for(let i=0;i<3;i++)inner += `\n  <rect x="${bx}" y="${by+i*step}" width="${bw}" height="${bh}" rx="${bh/2}" fill="${palette.navy}"/>`;
+    inner += `\n  ${micro?pathMark(palette.navy,320,320,2.44):small?pathMark(palette.navy,342,350,2.43):compact?pathMark(palette.navy,367,361,2.23):pathMark(palette.navy,381,372,2.04)}`;
   }
-  return `<g transform="scale(${scale}) translate(${x} ${y})">
-    <rect width="${w}" height="${w}" rx="${w / 5}" fill="url(#violet)"/>
-    <g transform="translate(${pad} ${pad})" fill="white">${cells}</g></g>`;
+  return doc(1024,1024,inner,title[edition]);
 }
-
-function checking(n) {
-  return `<g transform="translate(692 700) scale(${n <= 24 ? 1.07 : 1})">
-    <path d="M-25 -220Q0 -230 25 -220L194 -153Q216 -145 216 -119V-44
-      C216 103 107 190 24 226Q0 237 -24 226C-107 190 -216 103 -216 -44
-      V-119Q-216 -145 -194 -153Z" fill="url(#orange)"/>
-    <path d="M-110 -3L-32 75 110 -83" fill="none" stroke="white"
-      stroke-width="${n <= 24 ? 78 : 65}" stroke-linecap="round" stroke-linejoin="round"/></g>`;
+function write(file, value) {
+  const data = Buffer.isBuffer(value) ? value : Buffer.from(value,"utf8");
+  if(check) {
+    if(!fs.existsSync(file)||!data.equals(fs.readFileSync(file))) throw new Error(`Not reproducible: ${file}`);
+  } else {
+    fs.mkdirSync(path.dirname(file),{recursive:true});
+    fs.writeFileSync(file,data);
+  }
 }
-
-function svg(badge, n) {
-  const lines = n === 16 ? "M352 288H608M352 416H498"
-    : n === 24 ? "M342 278H608M342 363H522M342 448H445"
-    : "M337 317H613M337 397H543M337 477H569M337 557H432";
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${n}" height="${n}" viewBox="0 0 1024 1024">
-    <defs>
-      <linearGradient id="base" gradientUnits="userSpaceOnUse" x2="1024" y2="1024">
-        <stop stop-color="#7c5cff"/><stop offset=".61" stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/>
-      </linearGradient>
-      <linearGradient id="orange" x2=".45" y2="1">
-        <stop stop-color="#ff8625"/><stop offset="1" stop-color="#e14215"/>
-      </linearGradient>
-      <linearGradient id="violet" x2=".45" y2="1">
-        <stop stop-color="#7252ee"/><stop offset="1" stop-color="#4122b2"/>
-      </linearGradient>
-    </defs>
-    <rect x="40" y="40" width="944" height="944" rx="228" fill="url(#base)"/>
-    <g fill="white">
-      <rect x="250" y="190" width="450" height="610" rx="50"/>
-      <path d="M790 154L811 229 886 250 811 271 790 346 769 271 694 250 769 229Z"/>
-      ${n > 16 ? '<path d="M860 374L870 410 906 420 870 430 860 466 850 430 814 420 850 410Z"/>' : ''}
-    </g>
-    <path d="${lines}"
-      stroke="#7c5cff" stroke-width="${n === 16 ? 60 : n === 24 ? 44 : 35}" stroke-linecap="round"/>
-    ${badge(n)}
-  </svg>`;
-}
-
-// Как и в icon.ico, каждый размер хранится отдельным 32-битным PNG.
 function ico(frames) {
-  const dir = Buffer.alloc(6 + 16 * frames.length);
-  dir.writeUInt16LE(1, 2);
-  dir.writeUInt16LE(frames.length, 4);
-  let offset = dir.length;
-  frames.forEach((frame, i) => {
-    const p = 6 + i * 16;
-    dir[p] = dir[p + 1] = sizes[i] % 256;
-    dir.writeUInt16LE(1, p + 4);
-    dir.writeUInt16LE(32, p + 6);
-    dir.writeUInt32LE(frame.length, p + 8);
-    dir.writeUInt32LE(offset, p + 12);
-    offset += frame.length;
+  // Standard multi-image ICO with PNG-compressed RGBA frames. The 256px
+  // dimension is encoded as zero per ICONDIR. Includes the 125/150/200% DPI
+  // variants (20/24/40px), not only the conventional 16/32/48/256.
+  const header = Buffer.alloc(6 + frames.length*16);
+  header.writeUInt16LE(1,2); header.writeUInt16LE(frames.length,4);
+  let offset=header.length;
+  frames.forEach(([n,png],i)=>{
+    const p=6+i*16;
+    header[p]=header[p+1]=n===256?0:n;
+    header.writeUInt16LE(1,p+4);header.writeUInt16LE(32,p+6);
+    header.writeUInt32LE(png.length,p+8);header.writeUInt32LE(offset,p+12);offset+=png.length;
   });
-  return Buffer.concat([dir, ...frames]);
+  return Buffer.concat([header,...frames.map(f=>f[1])]);
 }
-
-async function generate(name, badge) {
-  const dir = path.join(__dirname, name);
-  const frames = await Promise.all(sizes.map(n => sharp(Buffer.from(svg(badge, n)))
-    .png({ compressionLevel: 9, adaptiveFiltering: true }).toBuffer()));
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, "icon.png"), frames.at(-1));
-  fs.writeFileSync(path.join(dir, "icon.ico"), ico(frames));
+function icns(frames) {
+  // Native Retina representation types, keeping actual PNG bytes rather than
+  // wrapping resized base bitmaps. Generic 16/32/64/128/256/512/1024 plus @2x.
+  const kinds=[["icp4",16],["icp5",32],["icp6",64],["ic07",128],["ic08",256],["ic09",512],["ic10",1024],
+    ["ic11",32],["ic12",64],["ic13",256],["ic14",512]];
+  const blocks=kinds.map(([kind,n])=>{
+    const png=frames.get(n),h=Buffer.alloc(8);h.write(kind,0,"ascii");h.writeUInt32BE(png.length+8,4);
+    return Buffer.concat([h,png]);
+  });
+  const head=Buffer.alloc(8);head.write("icns",0,"ascii");head.writeUInt32BE(blocks.reduce((n,b)=>n+b.length,8),4);
+  return Buffer.concat([head,...blocks]);
 }
-
-Promise.all([generate("journal", journal), generate("checking", checking)])
-  .catch(error => { console.error(error); process.exitCode = 1; });
+async function generate(edition) {
+  const dir=edition==="full"?__dirname:path.join(__dirname,edition);
+  const source=icon(edition);
+  write(path.join(dir,"icon.svg"),source);
+  write(path.join(brand,`${edition}.svg`),source);
+  const frames=new Map();
+  for(const n of sizes) {
+    // Render the corresponding optical vector at 4× then downsample with a
+    // fixed Lanczos kernel. No random effects or metadata enter the output.
+    const svg=Buffer.from(icon(edition,n).replace('width="1024" height="1024"',`width="${n*4}" height="${n*4}"`));
+    const {data,info}=await sharp(svg).resize(n,n,{kernel:"lanczos3"}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+    // Remove sub-visible filter ringing outside the tile and canonicalize its
+    // transparent RGB. Do not quantize the mark, edge or palette.
+    for(let i=0;i<data.length;i+=4)if(data[i+3]<=4)data.fill(0,i,i+4);
+    frames.set(n,await sharp(data,{raw:{width:info.width,height:info.height,channels:4}}).png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toBuffer());
+  }
+  write(path.join(dir,"icon.png"),frames.get(1024));
+  for(const [name,n] of [["32x32.png",32],["128x128.png",128],["128x128@2x.png",256]]) write(path.join(dir,name),frames.get(n));
+  write(path.join(dir,"icon.ico"),ico(frameSizes.map(n=>[n,frames.get(n)])));
+  write(path.join(dir,"icon.icns"),icns(frames));
+}
+(async()=>{
+  const ink=mark(palette.ink,"Evalvium symbol"), white=mark(palette.white,"Evalvium symbol");
+  write(path.join(__dirname,"mark.svg"),ink);
+  write(path.join(brand,"mark.svg"),ink);
+  write(path.join(brand,"mark-inverse.svg"),white);
+  for(const edition of ["full","checking","journal"])await generate(edition);
+  console.log(check?"All Precision assets match.":"Generated Precision assets for three editions.");
+})().catch(err=>{console.error(err);process.exitCode=1;});

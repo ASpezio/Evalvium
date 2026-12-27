@@ -8,15 +8,15 @@
  // the respective source PNG. Never make a grade/edit/export control "pretend" to run.
  const screens=[
   {id:'tasks',topic:'checking.html#checking-intake',group:'Подготовка',name:'Задания и ответы',alt:'ПР1 «Скидки и проценты»: наборы заданий, варианты, эталон ответов и рубрика.',caption:'Карточка ПР1 объединяет восемь вариантов, эталон ответов и рубрику. Следующий снимок показывает исходный документ задания.'},
-  {id:'docview',topic:'checking.html#checking-formats',group:'Подготовка',name:'Файл задания',alt:'Просмотр документа ПР1: условие задачи о скидке, таблица исходных цен и варианты.',caption:'Оригинальный DOCX открыт во встроенном просмотрщике. Это отдельный сохранённый снимок: нажмите крестик в правом верхнем углу, чтобы вернуться к заданиям.'},
-  {id:'works',topic:'checking.html#checking-intake',group:'Приём',name:'Работы студентов',alt:'Список присланных работ: файлы, группа, вариант и привязка к практической.',caption:'В одной строке видны файл, группа, вариант и задание. Переключитесь в раздел «Проверка» через настоящее левое меню на снимке.'},
+  {id:'docview',topic:'checking.html#checking-formats',group:'Подготовка',name:'Файл задания',alt:'Просмотр документа ПР1: условие задачи о скидке, таблица исходных цен и варианты.',caption:'Оригинальный DOCX открыт во встроенном просмотрщике. Это отдельный сохранённый снимок: выберите «Задания и ответы» под снимком.'},
+  {id:'works',topic:'checking.html#checking-intake',group:'Приём',name:'Работы студентов',alt:'Список присланных работ: файлы, группа, вариант и привязка к практической.',caption:'В одной строке видны файл, группа, вариант и задание. Перейдите к следующему сохранённому экрану через навигацию под снимком.'},
   {id:'model',topic:'checking.html#checking-providers',group:'Модели',name:'Нейросеть и MCP',alt:'Экран «Нейросеть и MCP»: выбор поставщика модели и параметры подключения.',caption:'Здесь в настольной программе выбирают поставщика модели. Настройки на снимке недоступны для редактирования, никаких подключений сайт не выполняет.'},
-  {id:'check',topic:'checking.html#checking-two-pass',group:'Проверка',name:'Проверка',alt:'Раздел «Проверка»: слева шаги программы, справа условия проверки и очередь из восьми учебных работ.',caption:'Условия проверки и очередь работ видны в одном окне. Нажмите «Ведомость» в левом меню снимка, чтобы увидеть результат.'},
-  {id:'report',topic:'checking.html#checking-score',group:'Решение',name:'Итоговая ведомость',w:1520,h:1200,alt:'Ведомость: восемь проверенных работ, предлагаемые отметки и текстовые обоснования.',caption:'В четвёртой строке есть пометка «Нужен ваш взгляд». Нажмите эту строку: откроется подлинный снимок разбора того же ответа в тёмной теме.'},
-  {id:'report-dark',topic:'checking.html#proof-source',group:'Решение',name:'Разбор спорной работы',w:1460,h:875,alt:'Карточка спорной работы Пряничкова Тихона: рубрика, основания, ошибки и решение преподавателя.',caption:'В карточке того же варианта видны предложение модели, баллы рубрики и неподтверждённая цитата. Крестик справа вверху возвращает к ведомости.'},
-  {id:'journal',topic:'journal.html#journal-route',group:'Журнал',name:'Журнал группы',alt:'Журнал ИС-21 с оценками за практические работы, средними баллами и долгами.',caption:'На верхней панели нажмите «Статистика», а над таблицей выберите «Посещаемость». Обе области открывают подлинные снимки этих экранов.'},
-  {id:'attendance',topic:'journal.html#journal-attendance',group:'Журнал',name:'Посещаемость',alt:'Журнал группы: таблица присутствия по датам занятий с плюсами и пропусками.',caption:'Посещения распределены по занятиям. Чтобы вернуться к практическим работам, нажмите вкладку «Оценки» над таблицей.'},
-  {id:'stats',topic:'journal.html#journal-average',group:'Журнал',name:'Статистика журнала',alt:'Окно статистики учебной группы с распределением оценок, выводами и долгами по темам.',caption:'Это окно статистики той же учебной группы. Кнопка «Закрыть» внизу справа возвращает к журналу.'}
+  {id:'check',topic:'checking.html#checking-two-pass',group:'Проверка',name:'Проверка',alt:'Раздел «Проверка»: слева шаги программы, справа условия проверки и очередь из восьми учебных работ.',caption:'Условия проверки и очередь работ видны в одном окне. Откройте сохранённый экран ведомости с помощью навигации под снимком.'},
+  {id:'report',topic:'checking.html#checking-score',group:'Решение',name:'Итоговая ведомость',w:1520,h:1200,alt:'Ведомость: восемь проверенных работ, предлагаемые отметки и текстовые обоснования.',caption:'В первой строке есть пометка «На ручную проверку» и оценка 5. Выберите сохранённый экран разбора в тёмной теме в навигации под снимком.'},
+  {id:'report-dark',topic:'checking.html#proof-source',group:'Решение',name:'Разбор спорной работы',w:1460,h:875,alt:'Карточка спорной работы Абрамова Тихона: рубрика, основания, ошибки и решение преподавателя.',caption:'В карточке того же варианта видны предложение модели, баллы рубрики и неподтверждённая цитата. Вернуться к ведомости можно через навигацию под снимком.'},
+  {id:'journal',topic:'journal.html#journal-route',group:'Журнал',name:'Журнал группы',alt:'Журнал ИС-21 с оценками за практические работы, средними баллами и долгами.',caption:'Выберите «Статистика» или «Посещаемость» в навигации под снимком. Откроются подлинные сохранённые экраны.'},
+  {id:'attendance',topic:'journal.html#journal-attendance',group:'Журнал',name:'Посещаемость',alt:'Журнал группы: таблица присутствия по датам занятий с плюсами и пропусками.',caption:'Посещения распределены по занятиям. Чтобы вернуться к практическим работам, выберите «Журнал группы» под снимком.'},
+  {id:'stats',topic:'journal.html#journal-average',group:'Журнал',name:'Статистика журнала',alt:'Окно статистики учебной группы с распределением оценок, выводами и долгами по темам.',caption:'Это окно статистики той же учебной группы. Выберите «Журнал группы» под снимком, чтобы вернуться.'}
   ,{"id":"generator","name":"Генератор вариантов","w":1480,"h":1040,"alt":"Генератор: пять новых вариантов, с девятого номера, по выбранному образцу ПР1.","caption":"Пять вариантов продолжат нумерацию после существующих восьми. Отдельно выбирают опции и пожелания; сохранённое окно не генерирует новые документы.","topic":"checking.html#native-generator","group":"Подготовка"},
   {"id":"task-photo","name":"Задание с фото","w":1480,"h":1040,"alt":"Форма ПР2 с условием задачи о долях и дробях и введённым эталоном.","caption":"Условие и ответы вводятся отдельно. Вместо распознавания фотографии здесь в сохранённой форме видны уже подготовленные тексты; их нужно проверить до записи.","topic":"checking.html#native-task-photo","group":"Подготовка"},
   {"id":"subject-checks","name":"Предметные проверки","w":760,"h":1206,"alt":"Настройки предметной проверки ПР1: Excel, математические и программные задания.","caption":"В этом окне задают дополнительные проверяемые признаки. Для таблиц важны формулы и связи, для кода — выбранные проверки. Откройте оригинал для чтения всех полей.","topic":"checking.html#checking-formats","group":"Проверка"},
@@ -24,28 +24,24 @@
   {"id":"passport","name":"Паспорт модели","w":1074,"h":938,"alt":"Паспорт модели на учебном наборе: показатели и результаты повторов.","caption":"Паспорт помогает оценить совпадение предложений модели с заранее размеченными работами и стабильность повторов. Цифры на снимке демонстрационные.","topic":"platform.html#native-passport","group":"Модели"},
   {"id":"mcplog","name":"Журнал MCP","w":1480,"h":1040,"alt":"Журнал запросов и ответов MCP, скорость учебной модели и сводка.","caption":"JSON-RPC показывает, какие материалы запрашивал проверяющий. Показатели скорости принадлежат учебному стенду и не являются бенчмарком оборудования.","topic":"checking.html#native-mcplog","group":"Проверка"},
   {"id":"competencies","name":"Матрица компетенций","w":960,"h":808,"alt":"Матрица компетенций ФГОС по учебной группе ИС-21.","caption":"Компетенции привязаны к результатам и критериям. В таблице видна доля освоения для студента и данные по группе; это демонстрационный пример.","topic":"journal.html#journal-model","group":"Журнал"},
-  {"id":"look","name":"Оформление","w":1480,"h":1040,"alt":"Окно выбора стилей приложения: тетрадь, стекло, Windows 11 и другие.","caption":"Оформление меняет представление программы. На сохранённом снимке выбран стиль «Тетрадь»; переключатели внутри картинки не изменяют настройки.","topic":"start.html#start-practice-ui","group":"Интерфейс"}
+  {"id":"look","name":"Оформление","w":1480,"h":1040,"alt":"Окно выбора стилей приложения: тетрадь, стекло, Windows 11 и другие.","caption":"Оформление меняет представление программы. В текущем селекторе доступен Precision; переключатели внутри картинки не изменяют настройки.","topic":"start.html#start-practice-ui","group":"Интерфейс"}
  ];
  screens.push({id:'settings',name:'Настройки',topic:'start.html#start-app-settings',group:'Приложение',alt:'Панель настроек: режим работы, профиль производительности, анимации, одновременные проверки и чтение изображений.',caption:'Здесь выбирают модули приложения и нагрузку при проверке. На снимке раскрыты параметры производительности. Это сохранённый экран учебного стенда: он не меняет параметры компьютера.'});
  const ordered=['tasks','task-photo','generator','subject-checks','docview','works','model','model-checkers','passport','check','report','report-dark','mcplog','journal','attendance','competencies','stats','look','settings'];
  screens.sort((a,b)=>ordered.indexOf(a.id)-ordered.indexOf(b.id));
- const byId=new Map(screens.map((s,i)=>[s.id,{w:1480,h:1040,...s,i}]));
+ const sizeMap=window.PV_CAPTURE_SIZES||{}; const byId=new Map(screens.map((s,i)=>{const [w,h]=sizeMap[s.id+'.png']||[s.w||1480,s.h||1040];return [s.id,{...s,w,h,i}]}));
  const rail=['tasks','works','model','check','report','journal','mcplog'];
  const mainScreens=new Set(['tasks','works','model','model-checkers','check','report','journal','attendance','mcplog']);
- // x, y, width, height in ORIGINAL PNG pixels; never applied relative to a crop.
- const specials={
-  tasks:[['task-photo',833,81,186,46,'Открыть сохранённый экран «Задание с фото»'],['generator',1028,81,205,46,'Открыть сохранённый экран генератора'],['subject-checks',373,835,165,34,'Открыть настройки предметной проверки']],
-  generator:[['tasks',744,846,87,46,'Закрыть генератор и вернуться к заданию']],
-  'task-photo':[['tasks',837,894,106,43,'Закрыть форму задания']],
-  look:[['journal',1137,91,67,35,'Вернуться к предыдущему экрану']],
-  settings:[['journal',1418,26,34,34,'Вернуться к предыдущему экрану']],
-  competencies:[['journal',897,16,42,37,'Закрыть матрицу компетенций']],
-  docview:[['tasks',1380,32,55,49,'Закрыть просмотр документа']],
-  report:[['report-dark',347,772,1114,122,'Разобрать четвёртую работу, отмеченную «Нужен ваш взгляд»']],
-  'report-dark':[['report',1397,19,38,43,'Закрыть карточку и вернуться к ведомости']],
-  journal:[['stats',820,124,120,49,'Открыть статистику журнала'],['attendance',426,351,142,40,'Открыть посещаемость'],['competencies',635,399,152,34,'Открыть матрицу компетенций']],
-  attendance:[['journal',346,350,77,40,'Вернуться к оценкам'],['stats',820,124,120,49,'Открыть статистику журнала']],
-  stats:[['journal',1215,924,98,57,'Закрыть статистику и вернуться к журналу']]
+ // The old screenshots had different layouts. Navigation outside the image is
+ // always explicit; only a verified native capture region may be overlaid.
+ const related={
+  tasks:['task-photo','generator','subject-checks','docview'],
+  generator:['tasks'],'task-photo':['tasks'],'subject-checks':['tasks','model'],'docview':['tasks','works'],
+  works:['tasks','docview','check'],model:['model-checkers','passport','mcplog'],
+  'model-checkers':['model','check'],passport:['model'],mcplog:['model','check'],
+  check:['report','model-checkers'],report:['report-dark','check','journal'],
+  'report-dark':['report','docview'],journal:['stats','attendance','competencies'],
+  attendance:['journal','stats'],stats:['journal'],competencies:['journal']
  };
  const strip=q('[data-filmstrip]'), counter=q('[data-shot-count]'), gauge=q('[data-film-progress]'),motion=matchMedia('(prefers-reduced-motion: reduce)'),thumbs=new Map();
  const boards=qa('[data-shot-board]'),list=q('[data-shot-select]'),play=q('[data-shot-play]'),dialog=q('[data-shot-dialog]'),port=q('.native-zoomport'),scale=q('[data-native-scale]');
@@ -53,7 +49,7 @@
 
  // Native captures from the same synthetic journal. Only metadata and controls
  // live on the website; no application settings or student records are loaded.
- const styles=[["notebook","Тетрадь","классическая тема с клеткой и красными полями"],["liquid","Liquid Glass","прозрачное окно в Windows, сплошной фон оценок и отзывов"],["glass","Стекло","матовые полупрозрачные панели на цветном фоне"],["fluent","Windows 11","светлая панель и плоский лист, как в системных окнах"],["swiss","Минимализм","белый лист, линии вместо карточек, крупные заголовки"],["soft","Мягкий","объёмные выпуклые и вдавленные формы без рамок"],["brutal","Брутализм","толстые рамки, жёсткие тени, жёлтый и оранжевый"],["news","Газета","сепия, засечки, двойные линейки, без скруглений"],["terminal","Терминал","чёрный экран, зелёный моноширинный текст"],["neon","Неон","ночь, светящиеся контуры и градиенты"],["archive","Архив","картотека, корешки папок и наборные заголовки"],["orbit","Орбита","круглые кнопки, плавные контуры и рассеянные тени"],["draft","Кульман","точечная сетка, деления линейки и чертёжный шрифт"]], styleCards=[["notebook",276,239,222,214],["liquid",512,239,222,214],["glass",747,239,222,214],["fluent",983,239,222,214],["swiss",276,467,222,214],["soft",512,467,222,214],["brutal",747,467,222,214],["news",983,467,222,214],["terminal",276,695,222,214],["neon",512,695,222,214],["archive",747,695,222,214],["orbit",983,695,222,214],["draft",276,923,222,47]], frames={"wide":{"w":713,"h":6660,"x":663,"y":14,"anchors":[79,323,1415,1773,1952,2188,2344,3355,3830,4326,4894,5134,5393,6353]},"phone":{"w":471,"h":8023,"x":421,"y":14,"anchors":[79,360,1796,2191,2370,2665,2843,4134,4671,5350,5975,6233,6530,7656]}}, sections=["Модули","Производительность","Предметные модули","Настройки дисциплины","Приватность и шифрование","Внешний вид","Звук","Окно и трей","Уведомления","Moodle напрямую","Обновления","Перенос: экспорт и импорт","Резервные копии","О программе"];
+ const styles=[["precision","Precision","чистые панели, Ink, Ivory, Navy и акцент Ultramarine"],["notebook","Тетрадь","классическая тема с клеткой и красными полями"],["liquid","Liquid Glass","прозрачное окно в Windows, сплошной фон оценок и отзывов"],["glass","Стекло","матовые полупрозрачные панели на цветном фоне"],["fluent","Windows 11","светлая панель и плоский лист, как в системных окнах"],["swiss","Минимализм","белый лист, линии вместо карточек, крупные заголовки"],["soft","Мягкий","объёмные выпуклые и вдавленные формы без рамок"],["brutal","Брутализм","толстые рамки, жёсткие тени, жёлтый и оранжевый"],["news","Газета","сепия, засечки, двойные линейки, без скруглений"],["terminal","Терминал","чёрный экран, зелёный моноширинный текст"],["neon","Неон","ночь, светящиеся контуры и градиенты"],["archive","Архив","картотека, корешки папок и наборные заголовки"],["orbit","Орбита","круглые кнопки, плавные контуры и рассеянные тени"],["draft","Кульман","точечная сетка, деления линейки и чертёжный шрифт"]], styleCards=[["precision",27,217,221,230],["notebook",262,217,221,230],["liquid",497,217,221,230],["glass",732,217,221,230],["fluent",27,460,221,215],["swiss",262,460,221,215],["soft",497,460,221,215],["brutal",732,460,221,215],["news",27,688,221,215],["terminal",262,688,221,215],["neon",497,688,221,215],["archive",732,688,221,215],["orbit",27,916,221,215],["draft",262,916,221,215]], gallery={"w":980,"h":1141,"close":[888,23,65,32]}, frames={"wide":{"w":760,"h":7143,"x":710,"y":14,"close":[710,14,34,34],"anchors":[142,314,555,1592,2112,2412,2590,2803,2958,3978,4417,4928,5412,5670,5927,6779]},"phone":{"w":472,"h":8665,"x":422,"y":14,"close":[422,14,34,34],"anchors":[142,334,612,2048,2683,3021,3199,3432,3586,4867,5387,6067,6608,6885,7181,8183]}}, sections=["Язык / Language","Модули","Производительность","Предметные модули","ИИ-ассистент","Настройки дисциплины","Приватность и шифрование","Внешний вид","Звук","Окно и трей","Уведомления","Moodle напрямую","Обновления","Перенос: экспорт и импорт","Резервные копии","О программе"];
  const styleSelect=q('[data-style-select]'),sectionSelect=q('[data-settings-select]'),narrow=matchMedia('(max-width:620px)');
  let selectedStyle='';
  styleSelect.add(new Option('Окно выбора стиля',''));
@@ -63,13 +59,14 @@
  function shot(id){
   const s=byId.get(id);
   if(id==='look'){
-   if(!selectedStyle)return {...s,file:'styles-gallery.webp',caption:'Все образцы из окна «Оформление». Нажмите на образец, чтобы открыть журнал в этом стиле.'};
+   if(!selectedStyle)return {...s,w:gallery.w,h:gallery.h,file:'styles-gallery.webp',caption:'14 реальных карточек текущего селектора. Нажмите на образец, чтобы открыть один и тот же учебный журнал в выбранном стиле.'};
    const [,name,note]=styles.find(v=>v[0]===selectedStyle);
-   return {...s,w:1180,h:800,file:'style-'+selectedStyle+'.webp',name:'Оформление · '+name,alt:'Учебный журнал группы УЧ-01 в стиле «'+name+'».',caption:'«'+name+'»: '+note+'.'+(selectedStyle==='liquid'?' Прозрачность рабочего стола Windows на веб-снимке не передаётся.':'')};
+   const file='style-'+selectedStyle+'.webp', [w,h]=sizeMap[file]||[1480,1040];
+   return {...s,w,h,file,name:'Оформление · '+name,alt:'Учебный журнал группы УЧ-01 в стиле «'+name+'».',caption:'«'+name+'»: '+note+'.'+(selectedStyle==='liquid'?' Прозрачность рабочего стола Windows на веб-снимке не передаётся.':'')};
   }
   if(id==='settings'){
    const key=narrow.matches?'phone':'wide',f=frames[key];
-   return {...s,...f,file:'settings-'+key+'.webp',alt:'Панель настроек от режима работы до раздела «О программе».',caption:'Показаны все 14 разделов, включая расширенные параметры производительности. Ключи не вводились, путь к учебной папке скрыт. Номер внизу относится к локальному стенду, а не к установщику.'};
+   return {...s,...f,file:'settings-'+key+'.webp',alt:'Панель настроек от режима работы до раздела «О программе».',caption:'Показаны все 16 разделов, включая расширенные параметры производительности. Ключи не вводились, путь к учебной папке скрыт. Номер внизу относится к локальному стенду, а не к установщику.'};
   }
   return {...s,file:s.id+'.png'};
  }
@@ -122,17 +119,19 @@
  }
  function stop(){clearClock();playing=false;play.setAttribute('aria-pressed','false');play.textContent='Автопоказ'}
  function allLinks(s){
-  if(s.id==='subject-checks')return [[subjectReturn,684,9,60,55,'Закрыть предметные проверки и вернуться: '+byId.get(subjectReturn).name]];
-  if(s.id==='look')return selectedStyle?[]:[[backTo,1136,92,68,34,'Вернуться к предыдущему экрану'],...styleCards.map(([key,x,y,w,h])=>['style:'+key,x,y,w,h,'Показать журнал: '+styles.find(v=>v[0]===key)[1]])];
-  if(s.id==='settings')return [[backTo,s.x,s.y,34,34,'Вернуться к предыдущему экрану']];
-  const res=[];if(mainScreens.has(s.id)){
-   rail.forEach((dest,i)=>{if(s.id!==dest&&!(s.id==="attendance"&&dest==="journal"))res.push([dest,10,129+50*i,232,46,'Открыть раздел «'+byId.get(dest).name+'»'])})
-  }
-  if(mainScreens.has(s.id)){
-   res.push(['look',16,s.h-204,220,42,'Открыть оформление приложения'],['settings',16,s.h-153,220,42,'Открыть настройки приложения']);
-  }
-  const overlay=(specials[s.id]||[]).map(link=>(s.id==='settings'||s.id==='look')?[backTo,...link.slice(1)]:link);
-  return res.concat(overlay);
+  if(s.id==='look')return selectedStyle?[]:[[backTo,...gallery.close,'Вернуться к предыдущему экрану'],...styleCards.map(([key,x,y,w,h])=>['style:'+key,x,y,w,h,'Показать журнал: '+styles.find(v=>v[0]===key)[1]])];
+  if(s.id==='settings')return [[backTo,...s.close,'Вернуться к предыдущему экрану']];
+  if(s.id==='subject-checks')return [['tasks',690,15,48,50,'Закрыть предметные проверки']];
+  return []; // old pixel targets retired; current navigation buttons are below the image
+ }
+ function drawRelated(s){
+   const el=q('[data-native-related]');if(!el)return;el.replaceChildren();
+   const destinations=related[s.id]||[];
+   if(!destinations.length)return;
+   for(const to of destinations){
+      const b=document.createElement('button');b.type='button';b.className='capture-route';b.dataset.relatedShot=to;b.textContent='→ '+byId.get(to).name;
+      b.addEventListener('click',()=>{stop();show(to);q('[data-shot-select]').focus({preventScroll:true})});el.append(b);
+   }
  }
  function drawHotspots(board,s){
   const layer=board.querySelector('[data-shot-hotspots]');layer.replaceChildren();
@@ -164,7 +163,7 @@
   if(changed){fitAll=false;scroll.scrollTop=0;scroll.scrollLeft=0;}
   qa('[data-shot-shortcut]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.shotShortcut===id)));
   qa('[data-shot-title]').forEach(n=>n.textContent=s.name);
-  q('[data-shot-caption]').textContent=s.caption; q('[data-shot-detail]').href=s.topic;
+  q('[data-shot-caption]').textContent=s.caption; q('[data-shot-detail]').href=s.topic;drawRelated(s);
   counter.textContent=String(s.i+1).padStart(2,'0')+' / '+String(screens.length).padStart(2,'0');
   thumbs.forEach((b,key)=>{if(key===id)b.setAttribute('aria-current','true');else b.removeAttribute('aria-current')});
   const active=thumbs.get(id);if(active){const offset=active.getBoundingClientRect().left-strip.getBoundingClientRect().left+strip.scrollLeft-(strip.clientWidth-active.offsetWidth)/2;strip.scrollTo({left:offset,behavior:changed&&!motion.matches?'smooth':'instant'})}

@@ -8,7 +8,7 @@ const {once} = require('node:events');
 const {chromium} = require('playwright');
 
 const dir = path.resolve(__dirname, '../site');
-const prefix = '/Proverka-Zadaniy/';
+const prefix = '/Evalvium/';
 const mime = {'.html':'text/html;charset=utf-8','.css':'text/css','.js':'application/javascript',
   '.svg':'image/svg+xml','.png':'image/png','.webp':'image/webp','.woff':'font/woff',
   '.woff2':'font/woff2','.webm':'video/webm','.json':'application/json','.gif':'image/gif'};
@@ -83,7 +83,7 @@ async function testPhoneControls(page) {
     const button=page.locator('[data-spatial="'+n+'"]');
     await button.tap(); assert.equal(await button.getAttribute('aria-pressed'),'true');
     assert.equal(await page.locator('.spatial-enlarge').getAttribute('href'),
-      'assets/media/'+['tasks','check','journal'][n]+'.png');
+      'assets/media/evalvium-precision-'+['works','report','journal'][n]+'.png');
   }
   for(const n of [0,1,2,3]) {
     const layer=page.locator('.ex-control [data-target="'+n+'"]');

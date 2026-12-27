@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- One machine product family; editions deliberately replace each other. -->
+  <Package Name="$(var.Title)" Manufacturer="Spezio" Version="$(var.Version)" UpgradeCode="4A6FF70D-8BEE-43D8-A5BA-B03C266A9D82" Scope="perMachine" InstallerVersion="500" Language="1049" Compressed="yes">
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer Evalvium package is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+    <Property Id="NSIS_MACHINE"><RegistrySearch Id="NsisMachine" Root="HKLM" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy" Name="InstallLocation" Type="raw" Bitness="always64" /></Property>
+    <Property Id="NSIS_USER"><RegistrySearch Id="NsisUser" Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\ProverkaZadaniy" Name="InstallLocation" Type="raw" Bitness="always64" /></Property>
+    <Launch Condition="Installed OR (NOT NSIS_MACHINE AND NOT NSIS_USER)" Message="Remove NSIS only after backing up profiles; do not mix installer families." />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Evalvium">
+        <Component Id="Application" Guid="*" Bitness="always64"><File Id="AppExe" Name="$(var.Exe)" Source="$(var.Payload)" KeyPath="yes" /></Component>
+        <Component Id="Guide" Guid="*" Bitness="always64"><File Id="Manual" Name="ИНСТРУКЦИЯ.md" Source="$(var.Manual)" KeyPath="yes" /></Component>
+        <Component Id="ManagedFlag" Guid="*" Bitness="always64"><File Id="MsiFlag" Name="msi-managed.txt" Source="$(var.MsiFlag)" KeyPath="yes" /></Component>
+        <Component Id="Brand" Guid="*" Bitness="always64"><File Id="BrandIcon" Name="Evalvium.ico" Source="$(var.Icon)" KeyPath="yes" /></Component>
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder"><Directory Id="AppMenu" Name="Evalvium">
+      <Component Id="Launcher" Guid="*" Bitness="always64">
+        <Shortcut Id="LaunchApp" Name="$(var.Title)" Target="[INSTALLFOLDER]$(var.Exe)" WorkingDirectory="INSTALLFOLDER" Icon="AppIcon" />
+        <RemoveFolder Id="RemoveMenu" Directory="AppMenu" On="uninstall" />
+        <RegistryValue Root="HKLM" Key="Software\Spezio\Proverka" Name="MsiLauncher" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </Directory></StandardDirectory>
+    <Icon Id="AppIcon" SourceFile="$(var.Icon)" />
+    <Feature Id="Main" Title="$(var.Title)" Level="1"><ComponentRef Id="Application"/><ComponentRef Id="Guide"/><ComponentRef Id="Brand"/><ComponentRef Id="ManagedFlag"/><ComponentRef Id="Launcher"/></Feature>
+  </Package>
+</Wix>

@@ -232,15 +232,8 @@ pub fn generate(
             .with("msg", "Готово")
             .to_string(),
     );
-    super::notify::send(
-        core,
-        "long",
-        "Варианты составлены",
-        &format!(
-            "Новых вариантов: {}. Просмотрите их перед выдачей.",
-            out.len()
-        ),
-    );
+    super::notify::bilingual(core,"long",("Варианты составлены",&format!("Новых вариантов: {}. Просмотрите их перед выдачей.",out.len())),
+        ("Variants ready",&format!("{} new variants. Review them before sharing.",out.len())));
     Ok(out)
 }
 
@@ -338,7 +331,7 @@ pub fn tasks_docx(title: &str, vars: &[GenVariant]) -> Vec<u8> {
 pub fn answers_docx(title: &str, vars: &[GenVariant]) -> Vec<u8> {
     let mut b: Vec<Block> = vec![Block::Title(format!("Ответы — {}", title))];
     if vars.iter().any(|v| !v.traps.is_empty()) {
-        b.push(Block::Para("Скрытые приписки-ловушки набраны в заданиях белым шрифтом 1 пт. Строка «ИИ» — признаки того, что ответ написала нейросеть: приложение «Проверка заданий» ищет их в работах.".into()));
+        b.push(Block::Para("Скрытые приписки-ловушки набраны в заданиях белым шрифтом 1 пт. Строка «ИИ» — признаки того, что ответ написала нейросеть: приложение Evalvium ищет их в работах.".into()));
     }
     for v in vars {
         b.push(Block::Heading(format!("Вариант {}", v.n)));

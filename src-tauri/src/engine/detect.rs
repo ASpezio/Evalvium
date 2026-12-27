@@ -773,7 +773,7 @@ pub fn file_kind(name: &str) -> &'static str {
         "zip" | "rar" | "7z" => "archive",
         "txt" | "md" => "text",
         "html" | "htm" => "html",
-        "py" | "cpp" | "c" | "cs" | "java" | "js" | "ts" | "h" | "hpp" | "css" | "xml" | "json" | "pas" | "sql" | "ipynb" => "code",
+        "py" | "pyw" | "cpp" | "cc" | "cxx" | "c" | "cs" | "java" | "js" | "mjs" | "cjs" | "ts" | "h" | "hpp" | "hh" | "hxx" | "tex" | "bib" | "sty" | "cls" | "css" | "xml" | "json" | "pas" | "sql" | "ipynb" => "code",
         _ => "other",
     }
 }

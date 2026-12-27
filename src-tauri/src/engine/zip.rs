@@ -330,10 +330,12 @@ fn u32le(b: &[u8], o: usize) -> usize {
 }
 
 pub struct ZipEntry {
+    /// Whether a directory advertises a special file instead of ordinary bytes.
+    pub special: bool,
     pub name: String,
     method: u16,
     csize: usize,
-    usize_: usize,
+    pub(crate) usize_: usize,
     local_off: usize,
     crc: u32,
     /// время изменения файла в архиве (секунды от 1970, по часам архиватора)
@@ -472,7 +474,10 @@ impl<'a> ZipArchive<'a> {
                 let name = decode_name(raw, flags, extra);
                 let mtime = dos_time(u16le(data, p + 12), u16le(data, p + 14));
                 let crc = u32le(data, p + 16) as u32;
-                entries.push(ZipEntry { name, method, csize, usize_: usz, local_off: off, crc, mtime });
+                let attr = u32le(data, p + 38);
+                let kind = (attr >> 16) & 0xf000;
+                let special = !matches!(kind, 0 | 0x4000 | 0x8000) || attr & 0x400 != 0;
+                entries.push(ZipEntry { special, name, method, csize, usize_: usz, local_off: off, crc, mtime });
                 p = end;
             }
         }
@@ -498,7 +503,7 @@ impl<'a> ZipArchive<'a> {
                 let name = decode_name(raw, flags, extra);
                 let mtime = dos_time(u16le(data, p + 10), u16le(data, p + 12));
                 let crc = u32le(data, p + 14) as u32;
-                entries.push(ZipEntry { name, method, csize, usize_: usz, local_off: p, crc, mtime });
+                entries.push(ZipEntry { special:false, name, method, csize, usize_: usz, local_off: p, crc, mtime });
                 p = (p + 30 + nlen + elen).checked_add(csize).filter(|end| *end <= data.len())
                     .ok_or("ZIP: обрезанная запись")?;
             }

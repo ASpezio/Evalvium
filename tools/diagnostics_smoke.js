@@ -22,7 +22,29 @@ const servers = require("./audit_smoke_server")();
     await page.click("#setBtn");
     await page.click("#diagnosticOpen");
     assert.equal(await page.locator("#diagSave").isDisabled(),true);
-    await page.check("#diagOn");
+    assert.equal(await page.locator("#diagOn").isChecked(),false);
+    // An unavailable credential service may immediately undo the checkbox.
+    // The test clicks it and asserts the resulting refusal below; check() would
+    // incorrectly require an intermediate checked state to survive the response.
+    if(process.env.PV_DIAGNOSTICS_EXPECT === "no-keyring") await page.click("#diagOn");
+    else await page.check("#diagOn");
+    // This branch is explicitly requested only by the isolated keyring fixture.
+    // On a normal desktop the original end-to-end test still requires a ZIP.
+    if(process.env.PV_DIAGNOSTICS_EXPECT === "no-keyring") {
+      await page.waitForFunction(()=>{const b=document.querySelector("#diagOn");return b && !b.disabled && !b.checked});
+      assert.equal(await page.locator("#diagSave").isDisabled(),true);
+      assert.equal(await page.locator("#diagPreview").textContent(),"");
+      await assert.rejects(api("diagnostic_set",{enabled:true}),/защитить локальное согласие|protect local consent/i);
+      await assert.rejects(api("doc_view",{path:sample}));
+      await assert.rejects(api("diagnostic_preview"));
+      const target=path.join(temp,"denied.zip");
+      await assert.rejects(api("diagnostic_save",{path:target,reviewed:"",confirmed:true}));
+      assert.ok(!fs.existsSync(target));
+      assert.deepEqual(await api("diagnostic_status"),{enabled:false,pending:false});
+      assert.ok(!fs.readdirSync(dir).some(name=>name.startsWith(".diagnostics-")));
+      console.log("OK: unavailable credential service declined consent, no event/preview/marker/ZIP");
+      return;
+    }
     await page.waitForFunction(()=>document.querySelector("#diagPreview").textContent.includes("app_version"));
     await assert.rejects(api("doc_view",{path:sample}));
     assert.equal((await api("diagnostic_status")).pending,true);

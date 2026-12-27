@@ -9,7 +9,7 @@ const until=async(page,fn,arg)=>{for(let i=0;i<100;i++){if(await page.evaluate(f
   try {
     const {base,api}=await servers.server(tmp);
     await api("set_settings",{settings:{chat_layout:"window",font_ui:"Golos Text",font_head:"Bitter",font_size:18}});
-    browser=await chromium.launch({headless:true,args:["--no-sandbox"]});
+    browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM||process.env.PV_CHROMIUM||undefined,args:["--no-sandbox"]});
     const ctx=await browser.newContext({viewport:{width:900,height:720},reducedMotion:"reduce"}), main=await ctx.newPage();
     await main.goto(base); await until(main,()=>typeof S!=="undefined"&&S.state?.settings);
     const popped=ctx.waitForEvent("page");await main.evaluate(()=>openChat());const chat=await popped;
@@ -50,6 +50,6 @@ const until=async(page,fn,arg)=>{for(let i=0;i<100;i++){if(await page.evaluate(f
     assert.equal(await chat.locator("#dictationMode").evaluate(el=>getComputedStyle(el).color),"rgb(57, 255, 106)");
     assert.ok(await chat.locator("#modalCancel").isVisible());await chat.locator("#modalCancel").click();
     if(shots){await chat.screenshot({path:path.join(shots,"terminal-small.png")});fs.writeFileSync(path.join(shots,"computed.json"),JSON.stringify(report,null,2));}
-    console.log("OK: 13 real skins × 2 palettes; live popup body, controls, heading and 18px text, custom imported font, custom shape, glass 17→0, effects disabled, small window, dictation modal.");
+    console.log("OK: 14 real skins × 2 palettes; live popup body, controls, heading and 18px text, custom imported font, custom shape, glass 17→0, effects disabled, small window, dictation modal.");
   }finally{if(browser)await browser.close();await servers.close();fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

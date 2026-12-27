@@ -19,7 +19,7 @@ export function createDocumentWorkspace({
   });
 
   function accessViewer(root, db) {
-    const tabs = ["Таблицы", "Связи (Схема данных)", "SQL-запросы", "Формы", "Отчёты"];
+    const tabs = [uiText("Таблицы", "Tables"), uiText("Связи (Схема данных)", "Relationships (data model)"), uiText("SQL-запросы", "SQL queries"), uiText("Формы", "Forms"), uiText("Отчёты", "Reports")];
     let stop;
     const table = (heads, rows) => labTable(heads, rows.map(row =>
       `<tr>${row.map(v=>`<td>${v == null ? '<span class="muted">NULL</span>' : esc(v)}</td>`).join("")}</tr>`).join(""));
@@ -27,13 +27,13 @@ export function createDocumentWorkspace({
       stop?.();
       const t = db.tables[index];
       let html = tab >= 3 ? '<div data-db-object></div>' : "";
-      if (tab===0) html = !t ? "Нет локальных пользовательских таблиц" :
-        `<label class="field"><span>Первые 100 записей · ${esc(db.driver)}</span><select id="dbTable" class="input select">${db.tables.map((x,i)=>labOption(i,x.name,index)).join("")}</select></label>
+      if (tab===0) html = !t ? uiText("Нет локальных пользовательских таблиц", "No local user tables") :
+        `<label class="field"><span>${uiText("Первые 100 записей ·", "First 100 records ·")} ${esc(db.driver)}</span><select id="dbTable" class="input select">${db.tables.map((x,i)=>labOption(i,x.name,index)).join("")}</select></label>
        ${table(t.fields.map(f=>f.name+" · "+f.type), t.rows)}`;
-      if (tab===1) html = db.relations.length ? table(["Главная таблица и поле","Зависимая таблица и поле","Связь","Целостность"],
-        db.relations.map(r=>[r.from,r.to,r.type,r.integrity?"Да":"Нет"])) : "Связей нет";
-      if (tab===2) html = db.queries.map((q,i)=>`<h3 data-db-query="${i}">${esc(q.name)}</h3><pre class="edu-sql">${esc(q.sql)}</pre>`).join("") || "Сохранённых запросов нет";
-      if (db.read_error && tab < 3) html = `<p class="small">${esc(db.read_error)}. Для просмотра макета из базы откройте «Формы» или «Отчёты».</p>`;
+      if (tab===1) html = db.relations.length ? table([uiText("Главная таблица и поле", "Parent table and field"),uiText("Зависимая таблица и поле", "Related table and field"),uiText("Связь", "Relationship"),uiText("Целостность", "Referential integrity")],
+        db.relations.map(r=>[r.from,r.to,r.type,r.integrity?uiText("Да", "Yes"):uiText("Нет", "No")])) : uiText("Связей нет", "No relationships");
+      if (tab===2) html = db.queries.map((q,i)=>`<h3 data-db-query="${i}">${esc(q.name)}</h3><pre class="edu-sql">${esc(q.sql)}</pre>`).join("") || uiText("Сохранённых запросов нет", "No saved queries");
+      if (db.read_error && tab < 3) html = `<p class="small">${esc(db.read_error)}${uiText(". Для просмотра макета из базы откройте «Формы» или «Отчёты».", ". Open Forms or Reports to view the layout stored in the database.")}</p>`;
       root.innerHTML=`<div class="card edu-panel"><div class="section-actions">${tabs.map((s,i)=>`<button class="btn sm ${i===tab?"primary":""}" data-db-tab="${i}">${s}</button>`).join("")}</div>${html}</div>`;
       if (tab >= 3) stop = accessPreview.open($("[data-db-object]",root), db, tab === 3, objectName);
       if (objectName) {
@@ -51,8 +51,8 @@ export function createDocumentWorkspace({
   // Общий просмотрщик. В карточке — панель чтения, в отдельном окне — редактор.
   async function openDocView(path, { title = "", criterion = null, sourceText = "", targetCell = null, inline = null, onClose = null, originalConfirmed = false } = {}) {
     if (!originalConfirmed && BlindReview.active() && works().some(w=>w.path===path || w.source_paths?.includes(path))) {
-      if (!await askConfirm("В оригинале видны текст, изображения и свойства файла. Они могут раскрыть имя студента.", {title:"Показать оригинал?",ok:"Открыть оригинал"})) return;
-      title = BlindReview.redact(title) || "Работа";
+      if (!await askConfirm(uiText("В оригинале видны текст, изображения и свойства файла. Они могут раскрыть имя студента.", "The original displays text, images and file properties. They may reveal the student’s name."), {title:uiText("Показать оригинал?", "Show the original?"),ok:uiText("Открыть оригинал", "Open original")})) return;
+      title = BlindReview.redact(title) || uiText("Работа", "Submission");
     }
     const owner = !inline && !criterion && works().find(w => w.pages && (w.path === path || w.source_paths?.includes(path)));
     async function gallery() {
@@ -74,7 +74,7 @@ export function createDocumentWorkspace({
     const m = document.createElement("div");
     const heading = `<div class="dv-title">${inline ? "" : `<h2>${esc(title || path.split(/[\\/]/).pop())}</h2>`}<span class="small muted" id="dvSub"></span></div>
       <div class="dv-tools" id="dvTools"></div>`;
-    const content = '<p class="lo-notice" hidden></p><div class="dv-body" id="dvBody" tabindex="0" aria-label="Страницы документа"><div class="thinking"><div class="spinner"></div><span>Открываю документ…</span></div></div>';
+    const content = `<p class="lo-notice" hidden></p><div class="dv-body" id="dvBody" tabindex="0" aria-label="${uiText("Страницы документа", "Document pages")}"><div class="thinking"><div class="spinner"></div><span>${uiText("Открываю документ…", "Opening document…")}</span></div></div>`;
     if (inline) {
       m.className = "wk-viewer";
       m.innerHTML = `<div class="dv-head">${heading}</div>${content}`;
@@ -83,9 +83,9 @@ export function createDocumentWorkspace({
       m.className = "modal-veil dv-veil";
       m.innerHTML = `<div class="modal dv-modal" role="dialog" aria-modal="true">
       <div class="dv-head"><div class="dv-head-main">${heading}
-        ${owner ? `<button class="btn sm" id="dvGallery">Фото и текст · ${esc(owner.pages)}</button>` : ""}
-        <button class="btn ghost sm" id="dvExt" title="Открыть в программе, назначенной для этого формата">В программе</button></div>
-        <button class="btn ghost sm" id="dvClose" aria-label="Закрыть документ" title="Закрыть (Esc)">${ICON.x}</button></div>
+        ${owner ? `<button class="btn sm" id="dvGallery">${uiText("Фото и текст ·", "Photos and text ·")} ${esc(owner.pages)}</button>` : ""}
+        <button class="btn ghost sm" id="dvExt" title="${uiText("Открыть в программе, назначенной для этого формата", "Open in the default application for this format")}">${uiText("В программе", "Open externally")}</button></div>
+        <button class="btn ghost sm" id="dvClose" aria-label="${uiText("Закрыть документ", "Close document")}" title="${uiText("Закрыть (Esc)", "Close (Esc)")}">${ICON.x}</button></div>
       ${content}</div>`;
     }
     const st = { M: null, edit: false, dirty: false, hid: true, zoom: 1, sheet: 0, slide: 0, cells: {}, sel: null };
@@ -120,7 +120,7 @@ export function createDocumentWorkspace({
       if (closing || st.disposed || st.saving) return;
       closing = true;
       try {
-        if (st.dirty && !(await askConfirm("Изменения не сохранены. Закрыть без сохранения?", { ok: "Закрыть", cancel: "Вернуться" }))) return;
+        if (st.dirty && !(await askConfirm(uiText("Изменения не сохранены. Закрыть без сохранения?", "Unsaved changes. Close without saving?"), { ok: uiText("Закрыть", "Close"), cancel: uiText("Вернуться", "Go back") }))) return;
         closeDialog();
         dispose();
         onClose?.();
@@ -137,8 +137,9 @@ export function createDocumentWorkspace({
       $("#dvClose", m).onclick = close;
       $("#dvGallery", m)?.addEventListener("click", gallery);
       // Do not hand executable student source to the system file association.
-      $("#dvExt", m).hidden=/\.(mdb|accdb|py|js|ts|sql|html?|ipynb)$/i.test(path);
-      $("#dvExt", m).onclick = () => api("open_path", { path }).catch((e) => toast(String(e), "err"));
+      const external=$("#dvExt",m);
+      if(/\.(?:mdb|accdb|pyw?|mjs|cjs|js|ts|c|cc|cpp|cxx|h|hpp|hh|hxx|tex|bib|cls|sty|sql|html?|ipynb)$/i.test(path))external.remove();
+      else external.onclick=()=>api("open_path",{path}).catch(e=>toast(String(e),"err"));
       m.addEventListener("mousedown", (e) => { if (e.target === m) close(); });
     }
     const markDirty = () => { if (!st.dirty) { st.dirty = true; drawTools(); } };
@@ -146,7 +147,7 @@ export function createDocumentWorkspace({
     const jumpToCriterion = () => {
       if (!criterion) return;
       const sub = $("#dvSub", m);
-      sub.textContent = `${criterion.name} · ${criterion.points ?? "—"} из ${criterion.max ?? "—"}`;
+      sub.textContent = `${criterion.name} · ${criterion.points ?? "—"} ${uiText("из", "of")} ${criterion.max ?? "—"}`;
       const root = $(".dv-page, .dv-grid, .dv-slide", body);
       if (markCriterion(root, criterion)) return;
       // PDF на холсте, сканы, фрагменты с других листов и недоступные оригиналы.
@@ -154,16 +155,16 @@ export function createDocumentWorkspace({
       const page = $(".dv-page", body);
       page.style.whiteSpace = "pre-wrap";
       page.textContent = sourceText;
-      sub.textContent += " · текст на момент проверки";
+      sub.textContent += uiText(" · текст на момент проверки", " · text at grading time");
       if (!markCriterion(page, criterion)) {
         const note = document.createElement("p");
         note.className = "review";
-        note.textContent = `Точного совпадения нет. Цитата модели — «${criterion.quote}»`;
+        note.textContent = `${uiText("Точного совпадения нет. Цитата модели — «", "No exact match. The model quoted “")}${criterion.quote}»`;
         page.prepend(note);
       }
     };
 
-    const pptRef = createPptReference({root:m, body, st, esc, api, askConfirm, b64ToBytes, draw:()=>drawSlides()});
+    const pptRef = createPptReference({root:m, body, st, hasNativePowerPoint:()=>settings()?.platform_capabilities?.native_powerpoint===true, esc, api, askConfirm, b64ToBytes, draw:()=>drawSlides()});
     const load = async () => {
       pptRef.reset();
       try { st.M = inline ? {...inline.model, editable:false} : await api("doc_view", { path }); } catch (e) { if (st.disposed) return; if (criterion) return jumpToCriterion(); body.innerHTML = `<div class="ev"><span class="w bad"></span><div>${esc(String(e))}</div></div>`; return; }
@@ -176,13 +177,13 @@ export function createDocumentWorkspace({
       if (old || M.sourceLabel) {
         M.editable = false; st.edit = false;
         const badge = document.createElement("b");
-        badge.textContent = "Только чтение";
-        notice.replaceChildren(badge, String(M.note || "Упрощённое представление. Исходный файл не изменяется."));
+        badge.textContent = uiText("Только чтение", "Read only");
+        notice.replaceChildren(badge, String(M.note || uiText("Упрощённое представление. Исходный файл не изменяется.", "Simplified view. The source file is not changed.")));
       }
       if (M.kind === "pdf") releasePdf(); // После сохранения или отката читаем новую версию файла.
       if (inline && M.kind === "docx" && M.page?.w > 0) st.zoom = Math.max(.4,Math.min(1,(body.clientWidth - 32) / M.page.w));
       st.codeText = null;
-      $("#dvSub", m).textContent = [M.sourceLabel || (old ? LegacyOfficeView.label(M) : { notebook:"Ноутбук Jupyter · только чтение", drawio:`Схема ${M.format || "Draw.io"} · только чтение`, access:"База данных Access · только чтение", docx: "документ Word", xlsx: "книга Excel", pptx: "презентация", pdf: "PDF", image: "изображение", text: "текст (только просмотр)", csv: "таблица CSV", code: "текстовый файл", html: "веб-страница" }[M.kind]), M.size ? `${(M.size / 1024).toFixed(M.size > 1e6 ? 0 : 1)} КБ` : "", M.work ? "работа студента" : M.task ? "файл задания" : ""].filter(Boolean).join(" · ");
+      $("#dvSub", m).textContent = [M.sourceLabel || (old ? LegacyOfficeView.label(M) : { notebook:uiText("Ноутбук Jupyter · только чтение", "Jupyter notebook · read only"), drawio:`${uiText("Схема", "Diagram")} ${M.format || "Draw.io"} ${uiText("· только чтение", "· read only")}`, access:uiText("База данных Access · только чтение", "Access database · read only"), docx: uiText("документ Word", "Word document"), xlsx: uiText("книга Excel", "Excel workbook"), pptx: uiText("презентация", "presentation"), pdf: "PDF", image: uiText("изображение", "image"), text: uiText("текст (только просмотр)", "text (read only)"), csv: uiText("таблица CSV", "CSV table"), code: uiText("текстовый файл", "text file"), html: uiText("веб-страница", "web page") }[M.kind]), M.size ? `${(M.size / 1024).toFixed(M.size > 1e6 ? 0 : 1)} ${uiText("КБ", "KB")}` : "", M.work ? uiText("работа студента", "student submission") : M.task ? uiText("файл задания", "assignment file") : ""].filter(Boolean).join(" · ");
       if (targetCell) {
         const cell = targetCell;
         targetCell = null;
@@ -199,15 +200,15 @@ export function createDocumentWorkspace({
       if (criterion) return;
       const M = st.M; if (!M) return;
       const fmt = st.edit && !st.saving && (M.kind === "docx" || M.kind === "pptx");
-      tools.innerHTML = `${M.editable ? `<button class="btn sm ${st.edit ? "primary" : ""}" id="dvEdit" title="Править текст прямо здесь">${st.edit ? "Правка включена" : "Править"}</button>` : !inline && !LegacyOfficeView.active(M) && (M.kind === "docx" || M.kind === "xlsx" || M.kind === "pptx") ? `<span class="small muted">файл только для чтения</span>` : ""}
-      ${fmt ? `<span class="dv-fmt"><button class="btn sm ghost" data-cmd="bold" title="Жирный (Ctrl+B)"><b>Ж</b></button><button class="btn sm ghost" data-cmd="italic" title="Курсив (Ctrl+I)"><i>К</i></button><button class="btn sm ghost" data-cmd="underline" title="Подчёркнутый (Ctrl+U)"><u>Ч</u></button><button class="btn sm ghost" data-cmd="strikeThrough" title="Зачёркнутый"><s>З</s></button><button class="btn sm ghost" data-cmd="undo" title="Отменить (Ctrl+Z)">↶</button><button class="btn sm ghost" data-cmd="redo" title="Повторить (Ctrl+Y)">↷</button></span>` : ""}
-      ${st.edit && M.kind === "pdf" ? `<span class="dv-fmt">${[["sel", "↖", "Выбрать, двигать (Delete — удалить)"], ["pen", "✎", "Ручка"], ["text", "T", "Надпись: щёлкните по месту на странице"], ["hl", "▮", "Маркер — выделить фрагмент"], ["wo", "▭", "Замазка — закрыть текст белым"]].map(([k, ic, t]) => `<button class="btn sm ${st.pdf.tool === k ? "primary" : "ghost"}" data-ptool="${k}" title="${t}">${ic}</button>`).join("")}</span>
-        ${st.pdf.tool === "text" ? `<select class="select input sm" id="dvPsz" title="Размер надписи">${[10, 12, 14, 18, 24, 36].map((z) => `<option ${z === st.pdf.size ? "selected" : ""}>${z}</option>`).join("")}</select>` : ""}
-        <span class="dv-fmt">${PDF_COLORS.map((c) => `<button class="dv-color ${st.pdf.color === c ? "on" : ""}" data-pcol="${c}" style="background:${c}" title="Цвет"></button>`).join("")}</span>` : ""}
-      ${M.kind === "pdf" ? `<button class="btn sm ghost" id="dvPdfText" title="Текст страниц — чтобы скопировать">Текст</button>` : ""}
-      ${M.kind === "docx" || M.kind === "pptx" ? `<label class="idea dv-chk" title="Белый, крошечный или «скрытый» текст — так прячут ловушки для нейросетей"><input type="checkbox" class="cbx" id="dvHid" ${st.hid ? "checked" : ""}><span>скрытый текст</span></label>` : ""}
-      ${M.kind !== "drawio" && M.kind !== "access" && M.kind !== "xlsx" && M.kind !== "csv" ? `<span class="dv-zoom"><button class="btn sm ghost" id="dvZm" title="Мельче">−</button><span class="small">${Math.round(st.zoom * 100)}%</span><button class="btn sm ghost" id="dvZp" title="Крупнее">+</button></span>` : ""}
-      ${M.editable ? `<button class="btn sm primary" id="dvSave" ${st.dirty ? "" : "disabled"}>Сохранить</button><button class="btn sm ghost" id="dvSaveAs" ${st.dirty ? "" : "disabled"} title="Сохранить исправленную копию, исходный файл не трогать">Сохранить как…</button>` : ""}`;
+      tools.innerHTML = `${M.editable ? `<button class="btn sm ${st.edit ? "primary" : ""}" id="dvEdit" title="${uiText("Править текст прямо здесь", "Edit text here")}">${st.edit ? uiText("Правка включена", "Editing on") : uiText("Править", "Edit")}</button>` : !inline && !LegacyOfficeView.active(M) && (M.kind === "docx" || M.kind === "xlsx" || M.kind === "pptx") ? `<span class="small muted">${uiText("файл только для чтения", "read-only file")}</span>` : ""}
+      ${fmt ? `<span class="dv-fmt"><button class="btn sm ghost" data-cmd="bold" title="${uiText("Жирный (Ctrl+B)", "Bold (Ctrl+B)")}"><b>${uiText("Ж", "B")}</b></button><button class="btn sm ghost" data-cmd="italic" title="${uiText("Курсив (Ctrl+I)", "Italic (Ctrl+I)")}"><i>${uiText("К", "I")}</i></button><button class="btn sm ghost" data-cmd="underline" title="${uiText("Подчёркнутый (Ctrl+U)", "Underline (Ctrl+U)")}"><u>${uiText("Ч", "U")}</u></button><button class="btn sm ghost" data-cmd="strikeThrough" title="${uiText("Зачёркнутый", "Strikethrough")}"><s>${uiText("З", "S")}</s></button><button class="btn sm ghost" data-cmd="undo" title="${uiText("Отменить (Ctrl+Z)", "Undo (Ctrl+Z)")}">↶</button><button class="btn sm ghost" data-cmd="redo" title="${uiText("Повторить (Ctrl+Y)", "Redo (Ctrl+Y)")}">↷</button></span>` : ""}
+      ${st.edit && M.kind === "pdf" ? `<span class="dv-fmt">${[["sel", "↖", uiText("Выбрать, двигать (Delete — удалить)", "Select and move (Delete to remove)")], ["pen", "✎", uiText("Ручка", "Pen")], ["text", "T", uiText("Надпись: щёлкните по месту на странице", "Text: click a position on the page")], ["hl", "▮", uiText("Маркер — выделить фрагмент", "Highlighter: mark a passage")], ["wo", "▭", uiText("Замазка — закрыть текст белым", "Whiteout: cover text in white")]].map(([k, ic, t]) => `<button class="btn sm ${st.pdf.tool === k ? "primary" : "ghost"}" data-ptool="${k}" title="${t}">${ic}</button>`).join("")}</span>
+        ${st.pdf.tool === "text" ? `<select class="select input sm" id="dvPsz" title="${uiText("Размер надписи", "Text size")}">${[10, 12, 14, 18, 24, 36].map((z) => `<option ${z === st.pdf.size ? "selected" : ""}>${z}</option>`).join("")}</select>` : ""}
+        <span class="dv-fmt">${PDF_COLORS.map((c) => `<button class="dv-color ${st.pdf.color === c ? "on" : ""}" data-pcol="${c}" style="background:${c}" title="${uiText("Цвет", "Color")}"></button>`).join("")}</span>` : ""}
+      ${M.kind === "pdf" ? `<button class="btn sm ghost" id="dvPdfText" title="${uiText("Текст страниц — чтобы скопировать", "Page text for copying")}">${uiText("Текст", "Text")}</button>` : ""}
+      ${M.kind === "docx" || M.kind === "pptx" ? `<label class="idea dv-chk" title="${uiText("Белый, крошечный или «скрытый» текст — так прячут ловушки для нейросетей", "White, tiny or hidden text can conceal traps for AI models")}"><input type="checkbox" class="cbx" id="dvHid" ${st.hid ? "checked" : ""}><span>${uiText("скрытый текст", "hidden text")}</span></label>` : ""}
+      ${M.kind !== "drawio" && M.kind !== "access" && M.kind !== "xlsx" && M.kind !== "csv" ? `<span class="dv-zoom"><button class="btn sm ghost" id="dvZm" title="${uiText("Мельче", "Smaller")}">−</button><span class="small">${Math.round(st.zoom * 100)}%</span><button class="btn sm ghost" id="dvZp" title="${uiText("Крупнее", "Larger")}">+</button></span>` : ""}
+      ${M.editable ? `<button class="btn sm primary" id="dvSave" ${st.dirty ? "" : "disabled"}>${uiText("Сохранить", "Save")}</button><button class="btn sm ghost" id="dvSaveAs" ${st.dirty ? "" : "disabled"} title="${uiText("Сохранить исправленную копию, исходный файл не трогать", "Save an edited copy and leave the original unchanged")}">${uiText("Сохранить как…", "Save as…")}</button>` : ""}`;
       $("#dvEdit", tools)?.addEventListener("click", () => {
         if (st.saving) return;
         pptRef.reset();
@@ -227,20 +228,21 @@ export function createDocumentWorkspace({
         const doc = st.pdf.doc; if (!doc || st.disposed) return;
         try {
           const parts = [];
-          for (let i = 1; i <= Math.min(doc.numPages, 300) && !st.disposed; i++) parts.push(`— страница ${i} —\n` + pdfPageText(await (await doc.getPage(i)).getTextContent()));
+          for (let i = 1; i <= Math.min(doc.numPages, 300) && !st.disposed; i++) parts.push(`${uiText("— страница", "— page")} ${i} —\n` + pdfPageText(await (await doc.getPage(i)).getTextContent()));
           if (st.disposed) return;
           const txt = trimText(parts.join("\n\n"));
-          const dlg = simpleModal("Текст PDF", `<textarea class="input" style="min-height:60vh;font-size:13px" readonly>${esc(txt || "В PDF нет текстового слоя — это скан. Текст распознаёт нейросеть при проверке.")}</textarea>`, {
-            width: 820, foot: '<button class="btn" id="ptCopy">Копировать</button><span style="flex:1"></span><button class="btn ghost" id="ptClose">Закрыть</button>',
+          const dlg = simpleModal(uiText("Текст PDF", "PDF text"), `<textarea class="input" style="min-height:60vh;font-size:13px" readonly>${esc(txt || uiText("В PDF нет текстового слоя — это скан. Текст распознаёт нейросеть при проверке.", "This PDF is a scan with no text layer. The model recognizes text during grading."))}</textarea>`, {
+            width: 820, foot: `<button class="btn" id="ptCopy">${uiText("Копировать", "Copy")}</button><span style="flex:1"></span><button class="btn ghost" id="ptClose">${uiText("Закрыть", "Close")}</button>`,
           });
           $("#ptClose", dlg.el).onclick = dlg.close;
-          $("#ptCopy", dlg.el).onclick = () => { copyText(txt); toast("Скопировано"); };
+          $("#ptCopy", dlg.el).onclick = () => { copyText(txt); toast(uiText("Скопировано", "Copied")); };
         } catch (e) { if (!st.disposed) toast(String(e), "err"); }
       });
       $("#dvSave", tools)?.addEventListener("click", () => save());
       $("#dvSaveAs", tools)?.addEventListener("click", () => save(true));
     };
 
+    let pdfDraw = null;
     const draw = () => {
       const M = st.M;
       drawTools();
@@ -251,8 +253,8 @@ export function createDocumentWorkspace({
       else if (M.kind === "drawio") { st.drawio?.stop(); st.drawio = DrawioPreview.mount(body,M); }
       else if (M.kind === "image") {
         const frames = M.frames || [M.src], i = st.rasterPage || 0;
-        const nav = frames.length > 1 ? `<div class="section-actions"><button class="btn sm" data-frame-prev ${i ? "" : "disabled"}>Назад</button><span>Страница ${i+1} из ${frames.length}</span><button class="btn sm" data-frame-next ${i+1 === frames.length ? "disabled" : ""}>Далее</button></div>` : "";
-        body.innerHTML = nav + `<img class="wk-image" alt="Страница ${i+1}" style="width:${st.zoom*100}%" src="${esc(frames[i])}">`;
+        const nav = frames.length > 1 ? `<div class="section-actions"><button class="btn sm" data-frame-prev ${i ? "" : "disabled"}>${uiText("Назад", "Back")}</button><span>${uiText("Страница", "Page")} ${i+1} ${uiText("из", "of")} ${frames.length}</span><button class="btn sm" data-frame-next ${i+1 === frames.length ? "disabled" : ""}>${uiText("Далее", "Next")}</button></div>` : "";
+        body.innerHTML = nav + `<img class="wk-image" alt="${uiText("Страница", "Page")} ${i+1}" style="width:${st.zoom*100}%" src="${esc(frames[i])}">`;
         $("[data-frame-prev]",body)?.addEventListener("click",()=>{st.rasterPage=i-1;draw();});
         $("[data-frame-next]",body)?.addEventListener("click",()=>{st.rasterPage=i+1;draw();});
       }
@@ -262,8 +264,8 @@ export function createDocumentWorkspace({
       else if (M.kind === "xlsx" || M.kind === "csv") drawSheet();
       else if (M.kind === "notebook") drawNotebook();
       else if (M.kind === "code" || M.kind === "html") drawCode();
-      else if (M.kind === "pdf") drawPdf();
-      else body.innerHTML = `<div class="dv-paper" style="width:${800 * st.zoom}px"><div class="dv-page dv-plain" style="font-size:${15 * st.zoom}px">${esc(M.text || "").replace(/\n/g, "<br>") || `<p class="muted">Текста нет.</p>`}${(M.hidden || []).length ? `<h4>Скрытый текст</h4>${M.hidden.map((h) => `<p class="dv-hid">${esc(h)}</p>`).join("")}` : ""}</div></div>`;
+      else if (M.kind === "pdf") pdfDraw = drawPdf();
+      else body.innerHTML = `<div class="dv-paper" style="width:${800 * st.zoom}px"><div class="dv-page dv-plain" style="font-size:${15 * st.zoom}px">${esc(M.text || "").replace(/\n/g, "<br>") || `<p class="muted">${uiText("Текста нет.", "No text.")}</p>`}${(M.hidden || []).length ? `<h4>${uiText("Скрытый текст", "Hidden text")}</h4>${M.hidden.map((h) => `<p class="dv-hid">${esc(h)}</p>`).join("")}` : ""}</div></div>`;
     };
 
     // RTF presents only validated, escaped text runs; ODP is an explicitly
@@ -279,7 +281,7 @@ export function createDocumentWorkspace({
       const nav = M.kind === "odp";
       if (nav) {
         const slide = M.slides[st.slide] || { paragraphs:[] };
-        html = '<h3>Слайд '+(st.slide+1)+(slide.title ? ": "+esc(slide.title) : "")+"</h3>"+(slide.paragraphs.map(p=>"<p>"+esc(p)+"</p>").join("") || "<p>На слайде нет доступного текста.</p>");
+        html = `<h3>${uiText("Слайд", "Slide")} `+(st.slide+1)+(slide.title ? ": "+esc(slide.title) : "")+"</h3>"+(slide.paragraphs.map(p=>"<p>"+esc(p)+"</p>").join("") || `<p>${uiText("На слайде нет доступного текста.", "No accessible text on this slide.")}</p>`);
       } else {
         for (const block of M.blocks || []) {
           if (block.cells) {
@@ -292,8 +294,8 @@ export function createDocumentWorkspace({
         }
         if (inTable) html+="</tbody></table>";
       }
-      const picker = nav ? '<label>Слайд <select class="select input sm lock-ok" aria-label="Выбрать слайд">'+M.slides.map((s,i)=>'<option value="'+i+'"'+(i===st.slide?" selected":"")+'>'+(i+1)+(s.title?" · "+esc(s.title):"")+(s.hidden?" (скрыт)":"")+"</option>").join("")+"</select></label>" : "";
-      body.innerHTML = '<div class="lo-view">'+picker+'<article class="lo-paper dv-page" style="font-size:'+Math.round(16*st.zoom)+'px;white-space:pre-wrap">'+(html || "<p>Нет доступного текста.</p>")+"</article></div>";
+      const picker = nav ? `<label>${uiText("Слайд", "Slide")} <select class="select input sm lock-ok" aria-label="${uiText("Выбрать слайд", "Select slide")}">`+M.slides.map((s,i)=>'<option value="'+i+'"'+(i===st.slide?" selected":"")+'>'+(i+1)+(s.title?" · "+esc(s.title):"")+(s.hidden?uiText(" (скрыт)", " (hidden)"):"")+"</option>").join("")+"</select></label>" : "";
+      body.innerHTML = '<div class="lo-view">'+picker+'<article class="lo-paper dv-page" style="font-size:'+Math.round(16*st.zoom)+'px;white-space:pre-wrap">'+(html || `<p>${uiText("Нет доступного текста.", "No accessible text.")}</p>`)+"</article></div>";
       const selector = body.querySelector("select");
       if (selector) selector.onchange=()=>{st.slide=Number(selector.value); drawOpenContent();body.querySelector("select")?.focus();};
     };
@@ -303,15 +305,32 @@ export function createDocumentWorkspace({
       body.innerHTML = '<div class="dv-paper dv-notebook"><div class="dv-page"><div class="dv-nb-nav"></div><p class="small muted dv-nb-note"></p><h3 class="dv-nb-title"></h3><div class="dv-nb-content"></div></div></div>';
       const page=$(".dv-page",body), nav=$(".dv-nb-nav",page), note=$(".dv-nb-note",page), dest=$(".dv-nb-content",page);
       page.style.fontSize=(14*st.zoom)+"px";
-      note.textContent="Режим чтения. Код не запускается. Вывод сохранён автором."+(st.M.omitted ? " Графический и интерактивный вывод пропущен." : "");
-      const labels={markdown:"Markdown",code:"Код",raw:"Текст"};
-      $(".dv-nb-title",page).textContent=cell ? "Ячейка "+(i+1)+" · "+labels[cell.type] : "В ноутбуке нет ячеек";
+      note.textContent=uiText("Режим чтения. Код не запускается. Вывод сохранён автором.", "Read only. Code is not executed. Output was saved by the author.")+(st.M.omitted ? uiText(" Графический и интерактивный вывод пропущен.", " Graphical and interactive output omitted.") : "");
+      const labels={markdown:"Markdown",code:uiText("Код", "Code"),raw:uiText("Текст", "Text")};
+      $(".dv-nb-title",page).textContent=cell ? uiText("Ячейка ", "Cell ")+(i+1)+" · "+labels[cell.type] : uiText("В ноутбуке нет ячеек", "No cells in the notebook");
       if(!cell) return;
-      const select=document.createElement("select"); select.setAttribute("aria-label","Перейти к ячейке");
+      const select=document.createElement("select"); select.setAttribute("aria-label",uiText("Перейти к ячейке", "Go to cell"));
       cells.forEach((v,n)=>select.add(new Option((n+1)+" / "+cells.length+" · "+labels[v.type],n)));
       select.value=String(i); select.onchange=()=>{st.nbCell=Number(select.value);drawNotebook();$(".dv-nb-nav select",body).focus();}; nav.append(select);
       function block(s){const pre=document.createElement("pre");pre.style.whiteSpace="pre-wrap";pre.style.overflowWrap="anywhere";pre.textContent=s;dest.append(pre);}
-      block(cell.source); (cell.outputs||[]).forEach(s=>{const h=document.createElement("h4");h.textContent="Сохранённый текстовый вывод";dest.append(h);block(s);});
+      if(st.M.language)note.textContent+=" · "+uiText("Язык из метаданных: ","Language in metadata: ")+st.M.language;
+      if(cell.type==="code"&&Number.isSafeInteger(cell.execution_count)){
+        const count=document.createElement("small");
+        count.className="small muted";count.textContent=uiText("Сохранённый номер запуска: ","Saved execution count: ")+cell.execution_count;
+        dest.append(count);
+      }
+      const sourceLabel=document.createElement("h4");
+      sourceLabel.textContent=cell.type==="code"?uiText("Исходный код ячейки","Cell source code"):labels[cell.type];
+      dest.append(sourceLabel);block(cell.source);
+      const kinds={stdout:uiText("Стандартный вывод (stdout)","Standard output (stdout)"),
+        stderr:uiText("Поток ошибок (stderr)","Standard error (stderr)"),stream:uiText("Текстовый поток","Text stream"),
+        execute_result:uiText("Результат выражения","Expression result"),display_data:uiText("Отображённый результат (текст)","Displayed result (text)"),
+        error:uiText("Сохранённая ошибка","Saved error")};
+      (cell.outputs||[]).forEach((value,n)=>{
+        const h=document.createElement("h4"),kind=cell.output_kinds?.[n];
+        h.textContent=Object.hasOwn(kinds,kind)?kinds[kind]:uiText("Сохранённый текстовый вывод","Saved text output");
+        dest.append(h);block(value);
+      });
     };
 
     const drawCode = () => {
@@ -321,19 +340,19 @@ export function createDocumentWorkspace({
       const canView = isMd || isHtml;
       if (!st.codeTab) st.codeTab = canView ? "view" : "code";
       if (!canView) st.codeTab = "code";
-      const encName = { utf8bom: "UTF-8 с BOM", utf8: "UTF-8", cp1251: "Windows-1251", utf16le: "UTF-16", utf16be: "UTF-16 BE" }[M.enc] || M.enc;
+      const encName = { utf8bom: uiText("UTF-8 с BOM", "UTF-8 with BOM"), utf8: "UTF-8", cp1251: "Windows-1251", utf16le: "UTF-16", utf16be: "UTF-16 BE" }[M.enc] || M.enc;
       const fs = (14 * st.zoom).toFixed(1);
       body.innerHTML = `<div class="dv-codewrap">
-      ${canView ? `<div class="seg dv-ctabs"><button class="${st.codeTab === "view" ? "on" : ""}" data-ctab="view">${isHtml ? "Читаемый вид" : "Просмотр"}</button><button class="${st.codeTab === "code" ? "on" : ""}" data-ctab="code">${isHtml ? "Код" : "Текст"}</button></div>` : ""}
-      ${st.codeTab === "view" ? (isHtml ? `<iframe class="dv-frame" sandbox="" title="Просмотр страницы"></iframe>` : `<div class="dv-paper" style="width:${Math.round(820 * st.zoom)}px"><div class="dv-page dv-md" style="font-size:${fs}px">${mdToHtml(st.codeText, esc)}</div></div>`)
+      ${canView ? `<div class="seg dv-ctabs"><button class="${st.codeTab === "view" ? "on" : ""}" data-ctab="view">${isHtml ? uiText("Читаемый вид", "Reading view") : uiText("Просмотр", "Preview")}</button><button class="${st.codeTab === "code" ? "on" : ""}" data-ctab="code">${isHtml ? uiText("Код", "Code") : uiText("Текст", "Text")}</button></div>` : ""}
+      ${st.codeTab === "view" ? (isHtml ? `<iframe class="dv-frame" sandbox="" title="${uiText("Просмотр страницы", "Page preview")}"></iframe>` : `<div class="dv-paper" style="width:${Math.round(820 * st.zoom)}px"><div class="dv-page dv-md" style="font-size:${fs}px">${mdToHtml(st.codeText, esc)}</div></div>`)
           : `<div class="dv-code" style="font-size:${fs}px"><pre class="dv-ln" aria-hidden="true"></pre><textarea class="dv-ta" spellcheck="${isMd || M.ext === "txt" ? "true" : "false"}" ${st.edit ? "" : "readonly"} wrap="${isMd || M.ext === "txt" ? "soft" : "off"}"></textarea></div>`}
-      <div class="dv-cstat small muted"><span id="dvCs"></span>${isJson && st.edit ? ` <button class="btn sm ghost" id="dvJfmt">Выровнять JSON</button>` : ""}</div></div>`;
+      <div class="dv-cstat small muted"><span id="dvCs"></span>${isJson && st.edit ? ` <button class="btn sm ghost" id="dvJfmt">${uiText("Выровнять JSON", "Format JSON")}</button>` : ""}</div></div>`;
       $$("[data-ctab]", body).forEach((b) => (b.onclick = () => { st.codeTab = b.dataset.ctab; drawCode(); }));
       const stat = () => {
         const t = st.codeText;
-        let extra = isHtml && st.codeTab==="view" ? " · Без скриптов, внешних ресурсов и авторских стилей" : "";
-        if (isJson) { try { JSON.parse(t); extra = " · JSON без ошибок"; } catch (e) { extra = ` · ошибка JSON: ${e.message}`; } }
-        $("#dvCs", body).textContent = `строк ${t.split("\n").length} · символов ${t.length} · ${encName}, ${M.eol === "crlf" ? "Windows (CRLF)" : "LF"}${extra}`;
+        let extra = isHtml && st.codeTab==="view" ? uiText(" · Без скриптов, внешних ресурсов и авторских стилей", " · No scripts, external resources or author styles") : "";
+        if (isJson) { try { JSON.parse(t); extra = uiText(" · JSON без ошибок", " · Valid JSON"); } catch (e) { extra = ` ${uiText("· ошибка JSON:", "· JSON error:")} ${e.message}`; } }
+        $("#dvCs", body).textContent = `${uiText("строк", "lines")} ${t.split("\n").length} ${uiText("· символов", "· characters")} ${t.length} · ${encName}, ${M.eol === "crlf" ? "Windows (CRLF)" : "LF"}${extra}`;
       };
       if (st.codeTab === "view" && isHtml) {
         // Parse into an inert template, then reconstruct a passive fragment. No URLs,
@@ -357,10 +376,35 @@ export function createDocumentWorkspace({
           }
         }
         copy(input.content,safe,0);
-        $(".dv-frame", body).srcdoc='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><title>Читаемая версия</title>'+safe.innerHTML;
+        $(".dv-frame", body).srcdoc=`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'"><title>${uiText("Читаемая версия", "Readable version")}</title>`+safe.innerHTML;
       }
       const ta = $(".dv-ta", body);
       if (ta) {
+        // A lexical index of the saved source only. Never run, import or grade code to navigate.
+        const outline=!st.edit && st.codeText===M.text && M.outline;
+        if(outline){
+          const bar=document.createElement("div");bar.className="dv-source-nav small";
+          const meta=document.createElement("span");meta.className="muted";meta.textContent=outline.language+" · "+uiText("Статический просмотр, без запуска","Static preview, no execution");
+          bar.append(meta);
+          if(outline.declarations?.length){
+            const picker=document.createElement("select"), jump=uiText("Перейти к объявлению","Go to declaration");
+            picker.className="select";picker.setAttribute("aria-label",jump);
+            picker.add(new Option(jump+" · "+outline.declarations.length+(outline.total>outline.declarations.length?" / "+outline.total:""),""));
+            const kinds={section:uiText("раздел","section"),label:uiText("метка","label"),macro:uiText("команда","command"),entry:uiText("запись","entry"),package:uiText("пакет","package"),class:uiText("класс","class"),struct:uiText("структура","struct"),function:uiText("функция","function"),namespace:uiText("пространство имён","namespace"),enum:uiText("перечисление","enum")};
+            for(const d of outline.declarations){picker.add(new Option(d.line+" · "+(kinds[d.kind]||d.kind)+" "+d.name,String(d.line)));}
+            picker.onchange=()=>{
+              const n=Number(picker.value);if(!Number.isSafeInteger(n)||n<1)return;
+              const text=ta.value;let pos=0;
+              for(let i=1;i<n;i++){const j=text.indexOf("\n",pos);if(j<0)return;pos=j+1;}
+              const end=text.indexOf("\n",pos);
+              ta.focus({preventScroll:true});ta.setSelectionRange(pos,end<0?text.length:end);
+              const rowHeight=parseFloat(getComputedStyle(ta).lineHeight)||parseFloat(getComputedStyle(ta).fontSize)*1.5;
+              ta.scrollTop=Math.max(0,(n-1)*rowHeight-ta.clientHeight/3);
+            };
+            bar.append(picker);
+          }
+          ta.closest(".dv-code").before(bar);
+        }
         ta.value = st.codeText;
         const ln = $(".dv-ln", body);
         const lines = () => { const n = ta.value.split("\n").length; ln.textContent = Array.from({ length: n }, (_, i) => i + 1).join("\n"); };
@@ -376,7 +420,7 @@ export function createDocumentWorkspace({
         };
       }
       $("#dvJfmt", body)?.addEventListener("click", () => {
-        try { st.codeText = JSON.stringify(JSON.parse(st.codeText), null, 2); st.dirty = st.codeText !== M.text; drawTools(); drawCode(); } catch (e) { toast(`В JSON ошибка: ${e.message}`, "err"); }
+        try { st.codeText = JSON.stringify(JSON.parse(st.codeText), null, 2); st.dirty = st.codeText !== M.text; drawTools(); drawCode(); } catch (e) { toast(`${uiText("В JSON ошибка:", "JSON error:")} ${e.message}`, "err"); }
       });
       stat();
     };
@@ -405,24 +449,24 @@ export function createDocumentWorkspace({
         }
         return out;
       };
-      body.innerHTML = `<div class="dv-deck${narrow ? " dv-compact-deck" : ""}"><div class="dv-thumbs" role="group" aria-label="Слайды">${M.slides.map((x, i) => {
+      body.innerHTML = `<div class="dv-deck${narrow ? " dv-compact-deck" : ""}"><div class="dv-thumbs" role="group" aria-label="${uiText("Слайды", "Slides")}">${M.slides.map((x, i) => {
         const options=x.shapes.filter(sh=>!sh.template && sh.paras?.length);
         const first=(options.find(sh=>sh.ph==="title"||sh.ph==="ctrTitle") ||
           options.find(sh=>sh.paras.some(p=>p.runs?.some(r=>/[\p{L}\p{N}]{2}/u.test(r.t||"")))) || options[0])?.paras;
         const t = (x.title || (first ? trimText(first.slice(0,4).map((p) => (p.runs || []).slice(0,4).map((r) => (r.t || "").slice(0,60)).join("")).join(" ")) : "")).slice(0, 60);
-        return `<button class="dv-thumb ${i === st.slide ? "on" : ""}" data-sl="${i}" aria-pressed="${i === st.slide}"><b>${i + 1}</b><span>${esc(t || "без текста")}</span>${x.hidden ? `<small class="muted">скрыт</small>` : ""}</button>`;
+        return `<button class="dv-thumb ${i === st.slide ? "on" : ""}" data-sl="${i}" aria-pressed="${i === st.slide}"><b>${i + 1}</b><span>${esc(t || uiText("без текста", "no text"))}</span>${x.hidden ? `<small class="muted">${uiText("скрыт", "hidden")}</small>` : ""}</button>`;
       }).join("")}</div>
-      <div class="dv-stage">${s && !st.edit ? `<div class="lo-slide-status"><span>Слайд ${st.slide+1} из ${M.slides.length}${ref?" · "+(textMode?"Текст слайда":pptRef.label()):""}</span>${ref?pptRef.bar():""}${hasLayout || ref ? `<button class="btn sm ghost lock-ok" id="dvPptText" aria-pressed="${textMode}">${textMode ? "К макету слайда" : "Текст слайда"}</button>` : ""}</div>` : ""}
+      <div class="dv-stage">${s && !st.edit ? `<div class="lo-slide-status"><span>${uiText("Слайд", "Slide")} ${st.slide+1} ${uiText("из", "of")} ${M.slides.length}${ref?" · "+(textMode?uiText("Текст слайда", "Slide text"):pptRef.label()):""}</span>${ref?pptRef.bar():""}${hasLayout || ref ? `<button class="btn sm ghost lock-ok" id="dvPptText" aria-pressed="${textMode}">${textMode ? uiText("К макету слайда", "Back to slide layout") : uiText("Текст слайда", "Slide text")}</button>` : ""}</div>` : ""}
         ${ref?pptRef.panel():""}
-        ${!s ? `<p class="muted">В презентации нет слайдов.</p>` : textMode ? `<article class="lo-paper dv-page lo-slide-text" aria-label="Содержание слайда" style="--lo-size:${st.zoom}"></article>` : shot ? `<img class="dv-reference-img" alt="Статический вид слайда ${st.slide+1}" width="${W}" src="${esc(shot)}">` : dvSlide(s, M, W)}
-        ${s?.notes ? `<div class="dv-notes"><b>Заметки докладчика</b><div>${esc(s.notes).replace(/\n/g, "<br>")}</div></div>` : ""}</div></div>`;
+        ${!s ? `<p class="muted">${uiText("В презентации нет слайдов.", "There are no slides in this presentation.")}</p>` : textMode ? `<article class="lo-paper dv-page lo-slide-text" aria-label="${uiText("Содержание слайда", "Slide contents")}" style="--lo-size:${st.zoom}"></article>` : shot ? `<img class="dv-reference-img" alt="${uiText("Статический вид слайда", "Static slide view")} ${st.slide+1}" width="${W}" src="${esc(shot)}">` : dvSlide(s, M, W)}
+        ${s?.notes ? `<div class="dv-notes"><b>${uiText("Заметки докладчика", "Speaker notes")}</b><div>${esc(s.notes).replace(/\n/g, "<br>")}</div></div>` : ""}</div></div>`;
       if (ref) pptRef.bind();
       const hid = $("#dvHid", tools);
       if (hid) hid.disabled = !!shot;
       if (s && !st.edit) {
         if (textMode) {
           const page = $(".lo-slide-text",body);
-          page.textContent = (legacy?s.paragraphs:slideWords(s.shapes)).join("\n\n") || "На слайде нет доступного текста.";
+          page.textContent = (legacy?s.paragraphs:slideWords(s.shapes)).join("\n\n") || uiText("На слайде нет доступного текста.", "No accessible text on this slide.");
         } else if(legacy) {
           for (const img of $$("[data-ppt-img]",body)) img.src = M.pictures[img.dataset.pptImg];
         }
@@ -476,7 +520,7 @@ export function createDocumentWorkspace({
     const drawSheet = () => {
       const M = st.M;
       const sh = M.sheets[st.sheet];
-      if (!sh) { body.innerHTML = `<p class="muted">В книге нет листов.</p>`; return; }
+      if (!sh) { body.innerHTML = `<p class="muted">${uiText("В книге нет листов.", "No sheets in the workbook.")}</p>`; return; }
       const ch = (st.cells[st.sheet] ||= {});
       const limit = st.rowsShown || Math.min(sh.rows, 400);
       const { covered, spans } = xlPreviewMerges(sh.merges, sh.cols, limit, sh.heights);
@@ -509,10 +553,10 @@ export function createDocumentWorkspace({
         rows += "</tr>";
       }
       body.innerHTML = `<div class="dv-xl">
-      <div class="dv-fbar"><span class="dv-ref" id="dvRef">${st.sel || "A1"}</span><span class="dv-fx-l">fx</span><input class="input sm" id="dvFx" ${st.edit ? "" : "readonly"} placeholder="${st.edit ? "значение или формула: =СУММ(B2:B10)" : !M.editable ? "значение выбранной ячейки или формула" : "включите «Править», чтобы менять ячейки"}"></div>
-      <div class="dv-grid-wrap"><table class="dv-grid"><thead>${head}</thead><tbody>${rows}</tbody></table>${limit < sh.rows ? `<div class="section-actions"><button class="btn sm" id="dvMore">Показать ещё строки (${sh.rows - limit})</button></div>` : ""}${sh.truncated ? `<p class="small muted">Лист очень большой — показана только часть. Целиком — «В программе».</p>` : ""}</div>
-      <div class="dv-tabs">${M.sheets.map((x, i) => `<button class="dv-tab ${i === st.sheet ? "on" : ""}${x.hidden ? " muted" : ""}" data-sh="${i}">${esc(x.name)}${x.hidden ? " (скрыт)" : ""}${st.cells[i] && Object.keys(st.cells[i]).length ? " •" : ""}</button>`).join("")}</div>
-      ${st.edit ? `<p class="small muted dv-xnote">Excel пересчитает формулы при открытии файла; здесь у изменённых ячеек видно введённое значение. Двойной щелчок или ввод с клавиатуры — правка ячейки, Enter — записать, Esc — отменить.</p>` : ""}</div>`;
+      <div class="dv-fbar"><span class="dv-ref" id="dvRef">${st.sel || "A1"}</span><span class="dv-fx-l">fx</span><input class="input sm" id="dvFx" ${st.edit ? "" : "readonly"} placeholder="${st.edit ? uiText("значение или формула: =СУММ(B2:B10)", "value or formula: =SUM(B2:B10)") : !M.editable ? uiText("значение выбранной ячейки или формула", "value or formula of the selected cell") : uiText("включите «Править», чтобы менять ячейки", "turn on Edit to change cells")}"></div>
+      <div class="dv-grid-wrap"><table class="dv-grid"><thead>${head}</thead><tbody>${rows}</tbody></table>${limit < sh.rows ? `<div class="section-actions"><button class="btn sm" id="dvMore">${uiText("Показать ещё строки (", "Show more rows (")}${sh.rows - limit})</button></div>` : ""}${sh.truncated ? `<p class="small muted">${uiText("Лист очень большой — показана только часть. Целиком — «В программе».", "This sheet is very large. Only part is shown. Choose Open externally for the full sheet.")}</p>` : ""}</div>
+      <div class="dv-tabs">${M.sheets.map((x, i) => `<button class="dv-tab ${i === st.sheet ? "on" : ""}${x.hidden ? " muted" : ""}" data-sh="${i}">${esc(x.name)}${x.hidden ? uiText(" (скрыт)", " (hidden)") : ""}${st.cells[i] && Object.keys(st.cells[i]).length ? " •" : ""}</button>`).join("")}</div>
+      ${st.edit ? `<p class="small muted dv-xnote">${uiText("Excel пересчитает формулы при открытии файла; здесь у изменённых ячеек видно введённое значение. Двойной щелчок или ввод с клавиатуры — правка ячейки, Enter — записать, Esc — отменить.", "Excel recalculates formulas when you open the file. Edited cells here show the entered value. Double-click or type to edit; Enter saves, Esc cancels.")}</p>` : ""}</div>`;
       placeDrawings(sh, body, st.M.sheets || []);
       const inspect = M.kind === "xlsx" && !M.legacy && !M.sourceLabel && !criterion ? ExcelReview.attach(body, st, drawSheet) : null;
       $("#dvMore", body)?.addEventListener("click", () => { st.rowsShown = Math.min(sh.rows, limit + 1000); drawSheet(); });
@@ -525,7 +569,7 @@ export function createDocumentWorkspace({
         if (!td) {
           if (jump) {
             $("#dvRef",body).textContent = "—";
-            $("#dvSub",m).textContent = `${sh.name}!${ref} · Ячейка скрыта или объединена, точный переход невозможен.`;
+            $("#dvSub",m).textContent = `${sh.name}!${ref} ${uiText("· Ячейка скрыта или объединена, точный переход невозможен.", "· Cell is hidden or merged; cannot jump to the exact position.")}`;
           }
           return;
         }
@@ -534,7 +578,7 @@ export function createDocumentWorkspace({
         $("#dvRef", body).textContent = ref;
         fx.value = rawOf(ref);
         inspect?.(ref);
-        fx.title = sh.cells[ref]?.shared && ch[ref] == null ? "Формула протянута из первой ячейки диапазона (общая формула Excel)" : "";
+        fx.title = sh.cells[ref]?.shared && ch[ref] == null ? uiText("Формула протянута из первой ячейки диапазона (общая формула Excel)", "Formula extended from the first cell of the range (shared Excel formula)") : "";
         if (jump) showErrorCell(td);
         else td.scrollIntoView({ block: "nearest", inline: "nearest" });
       };
@@ -634,7 +678,7 @@ export function createDocumentWorkspace({
       const P = st.pdf;
       const drawId = P.drawId = (P.drawId || 0) + 1;
       const active = () => !st.disposed && m.isConnected && P.drawId === drawId;
-      body.innerHTML = `<div class="dv-pdf"><div class="thinking"><div class="spinner"></div><span>Рисую страницы…</span></div></div>`;
+      body.innerHTML = `<div class="dv-pdf"><div class="thinking"><div class="spinner"></div><span>${uiText("Рисую страницы…", "Rendering pages…")}</span></div></div>`;
       try {
         const pdfjs = await import("../../vendor/pdf.min.js");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdf.worker.min.js", import.meta.url).href;
@@ -657,21 +701,21 @@ export function createDocumentWorkspace({
           const wrap = document.createElement("div");
           wrap.className = `dv-pdfpage-w${P.del.has(i) ? " dv-pdel" : ""}`;
           wrap.style.width = `${W}px`;
-          wrap.innerHTML = `<div class="dv-pdfbar"><span>Страница ${i + 1} из ${doc.numPages}</span>${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="Повернуть на 90°">↻ повернуть</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? "вернуть страницу" : "удалить страницу"}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
+          wrap.innerHTML = `<div class="dv-pdfbar"><span>${uiText("Страница", "Page")} ${i + 1} ${uiText("из", "of")} ${doc.numPages}</span>${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="${uiText("Повернуть на 90°", "Rotate 90°")}">${uiText("↻ повернуть", "↻ rotate")}</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page")}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
           box.appendChild(wrap);
           const cv = $("canvas", wrap);
           cv.width = vp.width; cv.height = vp.height; cv.style.width = `${W}px`;
           await page.render({ canvasContext: cv.getContext("2d"), viewport: vp }).promise;
           if (!active()) return;
         }
-        if (doc.numPages > n) box.insertAdjacentHTML("beforeend", `<p class="small muted">Показаны первые ${n} страниц из ${doc.numPages}.</p>`);
+        if (doc.numPages > n) box.insertAdjacentHTML("beforeend", `<p class="small muted">${uiText("Показаны первые", "Showing the first")} ${n} ${uiText("страниц из", "pages of")} ${doc.numPages}.</p>`);
         bindPdf();
-      } catch (e) { if (active()) body.innerHTML = `<div class="ev"><span class="w bad"></span><div>PDF не открылся: ${esc(String(e))}</div></div>`; }
+      } catch (e) { if (active()) body.innerHTML = `<div class="ev"><span class="w bad"></span><div>${uiText("PDF не открылся:", "Could not open PDF:")} ${esc(String(e))}</div></div>`; }
     };
     const redrawSvg = (i) => { const old = $(`svg[data-pg="${i}"]`, body); if (old) { old.outerHTML = pdfSvg(i); bindSvg($(`svg[data-pg="${i}"]`, body)); } };
     const bindPdf = () => {
       $$("[data-prot]", body).forEach((b) => (b.onclick = () => { const i = +b.dataset.prot; st.pdf.rot[i] = ((st.pdf.rot[i] || 0) + 90) % 360; st.pdf.anns[i] = []; pdfDirty(); drawPdf(); }));
-      $$("[data-pdel]", body).forEach((b) => (b.onclick = () => { const i = +b.dataset.pdel; st.pdf.del.has(i) ? st.pdf.del.delete(i) : st.pdf.del.add(i); pdfDirty(); b.closest(".dv-pdfpage-w").classList.toggle("dv-pdel", st.pdf.del.has(i)); b.textContent = st.pdf.del.has(i) ? "вернуть страницу" : "удалить страницу"; }));
+      $$("[data-pdel]", body).forEach((b) => (b.onclick = () => { const i = +b.dataset.pdel; st.pdf.del.has(i) ? st.pdf.del.delete(i) : st.pdf.del.add(i); pdfDirty(); b.closest(".dv-pdfpage-w").classList.toggle("dv-pdel", st.pdf.del.has(i)); b.textContent = st.pdf.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page"); }));
       $$("svg.dv-pdfsvg", body).forEach(bindSvg);
     };
     const bindSvg = (svg) => {
@@ -742,7 +786,7 @@ export function createDocumentWorkspace({
       ta.style.left = `${x * scale}px`; ta.style.top = `${y * scale}px`;
       ta.style.fontSize = `${size * scale}px`; ta.style.color = edit ? edit.color : P.color;
       ta.value = edit ? edit.text : "";
-      ta.placeholder = "Текст…";
+      ta.placeholder = uiText("Текст…", "Text…");
       box.appendChild(ta);
       setTimeout(() => ta.focus(), 0);
       const done = () => {
@@ -776,7 +820,7 @@ export function createDocumentWorkspace({
 
     /** Готовый PDF с правками (pdf-lib): base64. */
     const pdfBuild = async () => {
-      if (!window.PDFLib) await new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "./vendor/pdf-lib.min.js"; sc.onload = ok; sc.onerror = () => bad(new Error("не загрузилась библиотека PDF")); document.head.appendChild(sc); });
+      if (!window.PDFLib) await new Promise((ok, bad) => { const sc = document.createElement("script"); sc.src = "./vendor/pdf-lib.min.js"; sc.onload = ok; sc.onerror = () => bad(new Error(uiText("не загрузилась библиотека PDF", "PDF library failed to load"))); document.head.appendChild(sc); });
       const { PDFDocument, rgb, degrees } = window.PDFLib;
       const P = st.pdf;
       const doc = await PDFDocument.load(b64ToBytes(st.M.b64), { ignoreEncryption: true, updateMetadata: false });
@@ -813,7 +857,7 @@ export function createDocumentWorkspace({
         }
       }
       [...P.del].sort((x, y) => y - x).forEach((i) => doc.removePage(i));
-      if (doc.getPageCount() === 0) throw new Error("Нельзя удалить все страницы");
+      if (doc.getPageCount() === 0) throw new Error(uiText("Нельзя удалить все страницы", "Cannot delete every page"));
       const bytes = await doc.save();
       let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
       return btoa(bin);
@@ -831,21 +875,21 @@ export function createDocumentWorkspace({
       }
       let b64 = "";
       if (M.kind === "pdf") {
-        if (!st.dirty) { toast("Изменений нет"); return; }
-        try { b64 = await pdfBuild(); } catch (e) { toast(`PDF не сохранён: ${e.message || e}`, "err"); return; }
+        if (!st.dirty) { toast(uiText("Изменений нет", "No changes")); return; }
+        try { b64 = await pdfBuild(); } catch (e) { toast(`${uiText("PDF не сохранён:", "Could not save PDF:")} ${e.message || e}`, "err"); return; }
         edits = [{ pdf: true }];
       }
-      if (!edits.length) { toast("Изменений нет"); st.dirty = false; drawTools(); return; }
+      if (!edits.length) { toast(uiText("Изменений нет", "No changes")); st.dirty = false; drawTools(); return; }
       let out = "";
       if (as) {
         const ext = path.split(".").pop();
         out = await pickSave(path.split(/[\\/]/).pop().replace(/(\.[^.]+)$/, "_испр$1"), ext);
         if (!out) return;
-      } else if (M.work && !(await askConfirm("Это файл работы студента. Сохранить изменения в оригинал? Прежняя оценка останется только в истории. Сам файл можно будет вернуть из резервной копии. Чтобы не трогать работу, нажмите «Сохранить как…».", { ok: "Сохранить в файл" }))) return;
+      } else if (M.work && !(await askConfirm(uiText("Это файл работы студента. Сохранить изменения в оригинал? Прежняя оценка останется только в истории. Сам файл можно будет вернуть из резервной копии. Чтобы не трогать работу, нажмите «Сохранить как…».", "This is a student’s submission. Save changes to the original? The previous grade will remain only in the history. You can restore the file from a backup. Choose Save as… to keep the submission unchanged."), { ok: uiText("Сохранить в файл", "Save to file") }))) return;
       try {
         const r = await api("doc_save", { path, out, edits, b64 });
         SND.play("done");
-        if (out) showSavedResult("Сохранить как", r.path || out);
+        if (out) showSavedResult(uiText("Сохранить как", "Save as"), r.path || out);
         else {
           const reloadWork = async () => {
             await refresh();
@@ -853,11 +897,11 @@ export function createDocumentWorkspace({
             if (M.work && $("#drawer.on")) closeDrawer();
             if (["works", "report", "check", "journal"].includes(S.view)) rerender();
           };
-          toast(r.refreshed && M.work ? "Файл обновлён. Проверьте изменённую работу заново." : "Сохранено", "ok", r.backup ? {
-            label: "Отменить", run: async () => {
+          toast(r.refreshed && M.work ? uiText("Файл обновлён. Проверьте изменённую работу заново.", "File updated. Grade the changed submission again.") : uiText("Сохранено", "Saved"), "ok", r.backup ? {
+            label: uiText("Отменить", "Undo"), run: async () => {
               await api("doc_restore", { path, backup: r.backup });
               await reloadWork();
-              toast("Файл возвращён как был");
+              toast(uiText("Файл возвращён как был", "Original file restored"));
               if (m.isConnected) load();
             }
           } : null);
@@ -884,7 +928,53 @@ export function createDocumentWorkspace({
 
     const resize = () => { if (!criterion && m.isConnected && ["pptx","legacy-ppt"].includes(st.M?.kind)) { if (st.edit) collectSlide(); drawSlides(); } };
     window.addEventListener("resize", resize);
-    if (inline) inline.jump = target => {
+    if (inline) inline.jump = async target => {
+      if(target.quote){
+        if(st.M?.kind==="pdf"){
+          if(pdfDraw)await pdfDraw;
+          const doc=st.pdf?.doc;
+          if(!doc||st.disposed)return false;
+          const norm=s=>s.toLowerCase().replace(/ё/g,"е").replace(/\s+/g," ").trim();
+          const needle=norm(target.quote.quote||"");
+          if(needle.length<6)return false;
+          const found=[];
+          // For a location claim the search must cover the whole rendered file.
+          if(doc.numPages>300)return false;
+          for(let index=0;index<doc.numPages;index++){
+            const page=await doc.getPage(index+1);
+            if(st.disposed)return false;
+            const tc=await page.getTextContent();
+            const txt=norm(tc.items.map(x=>x.str||"").join(" "));
+            const start=txt.indexOf(needle);
+            if(start>=0){if(txt.indexOf(needle,start+1)>=0)return false;found.push(index);}
+            if(found.length>1)return false;
+          }
+          if(found.length!==1)return false;
+          const wrap=$$(".dv-pdfpage-w",body)[found[0]];
+          if(!wrap)return false;
+          $$(".dv-quote-page",body).forEach(n=>{n.classList.remove("dv-quote-page");n.style.outline="";n.querySelector("[data-quote-notice]")?.remove();});
+          wrap.classList.add("dv-quote-page");wrap.style.outline="3px solid var(--accent, #7d55d4)";
+          const hint=document.createElement("span");hint.dataset.quoteNotice="1";hint.textContent=uiText("Цитата найдена на этой странице","Quotation located on this page");hint.className="chip";
+          $(".dv-pdfbar",wrap)?.append(hint);wrap.scrollIntoView({block:"start"});return true;
+        }
+        // A text/code preview uses a readonly textarea, not text nodes. Select
+        // the exact original characters; never alter the source or enter edit mode.
+        const ta=$("textarea.dv-ta",body);
+        if(ta && target.quote.quote){
+          const q=String(target.quote.quote).trim();
+          const needle=q.split(/\s+/).map(s=>s.replace(/[.*+?^$\{\}()|[\]\\]/g,"\\$&").replace(/[её]/gi,"[её]")).join("\\s+");
+          const re=new RegExp(needle,"giu"), match=re.exec(ta.value);
+          if(!match||re.exec(ta.value))return false;
+          ta.focus({preventScroll:true});ta.setSelectionRange(match.index,match.index+match[0].length);
+          const line=ta.value.slice(0,match.index).split("\n").length-1;
+          ta.scrollTop=Math.max(0,line*(parseFloat(getComputedStyle(ta).lineHeight)||20)-ta.clientHeight/3);
+          return true;
+        }
+        // Scope to the original document's content only. Multiple matches are
+        // intentionally rejected; no approximate highlight is applied.
+        const root=st.M?.kind==="pptx" ? $(".dv-slides",body)||body : $(".dv-page, .dv-code, .dv-plain",body);
+        return markCriterion(root,target.quote,true);
+      }
       if (target.cell) openRemarkCell(st,body,target.cell,draw);
       else if (target.sheet != null) {
         st.sheet = target.sheet; st.rowsShown = 0; st.sel = null;
@@ -901,3 +991,7 @@ export function createDocumentWorkspace({
     dvParaEdits, dvDrawWord, dvSlide, dvAlign, xlCol, xlRef, xlPos, xlPreviewMerges,
   };
 }
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiText(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

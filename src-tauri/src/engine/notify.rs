@@ -35,6 +35,12 @@ fn only_background(settings: &Json) -> bool {
     settings.get("notify").get("only_background").bool_or(true)
 }
 
+pub fn english(core: &Core) -> bool { core.settings().get("ui_language").as_str()==Some("en") }
+pub fn bilingual(core: &Core, kind:&str, ru:(&str,&str), en:(&str,&str)) {
+    let (title,body)=if english(core){en}else{ru};
+    send(core,kind,title,body);
+}
+
 pub fn send(core: &Core, kind: &str, title: &str, body: &str) {
     (core.emit)("notify", Json::obj().with("kind", kind).with("title", title).with("body", body).to_string());
 }

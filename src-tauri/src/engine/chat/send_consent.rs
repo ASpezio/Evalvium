@@ -34,7 +34,7 @@ pub(super) fn remember(core: &Core, plan: &Plan) -> Result<(), String> {
         .with("scope", &plan.consent_scope)
         .with("history", plan.foreign_history.clone());
     let blob = crypto::protect_key(grant.to_string().as_bytes())
-        .ok_or("Windows не удалось сохранить разрешение для вашей учётной записи")?;
+        .ok_or("Системная связка ключей недоступна: подтверждайте отправку вручную или разблокируйте связку.")?;
     vault::write_import_file(&path(core), &blob, false)
         .map_err(|e| format!("Не удалось сохранить выбор: {e}"))
 }

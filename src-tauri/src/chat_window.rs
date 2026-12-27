@@ -8,7 +8,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering},
         Arc, Mutex,
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 use tauri::{webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, Manager, PhysicalPosition, State, Webview, WebviewUrl};
 use tauri_plugin_dialog::DialogExt;
@@ -31,7 +31,7 @@ fn mic_preference_path(window: &Webview) -> Result<std::path::PathBuf, String> {
 }
 fn mic_preference(window: &Webview) -> Preference {
     use std::io::Read;
-    if !cfg!(windows) {
+    if !cfg!(windows) || engine::enterprise::portable() {
         return Preference::Ask;
     }
     let Ok(path) = mic_preference_path(window) else {
@@ -51,7 +51,7 @@ fn mic_preference(window: &Webview) -> Preference {
     }
 }
 fn save_mic_preference(window: &Webview, pref: Preference) -> Result<(), String> {
-    if !cfg!(windows) {
+    if !cfg!(windows) || engine::enterprise::portable() {
         return Err("Сохранение разрешения доступно в приложении Windows".into());
     }
     let path = mic_preference_path(window)?;
@@ -124,9 +124,30 @@ pub struct Shell {
     mic_gate: Mutex<Arc<Mutex<Gate>>>,
     // One readiness token per WebView. A delayed callback from an old window cannot arm a new one.
     mic_ready: Mutex<Arc<AtomicU8>>,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    mic_consent: AtomicBool,
     stt_busy: Mutex<bool>,
     import_path: Mutex<Option<String>>,
+    review_voice: Mutex<Option<(String,bool)>>,
 }
+#[cfg(target_os = "linux")]
+static CHAT_CONTEXT: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
+#[cfg(target_os = "linux")]
+fn chat_context_dir() -> Result<std::path::PathBuf, String> {
+    let mut slot = CHAT_CONTEXT.lock().map_err(|e|e.to_string())?;
+    if slot.is_none() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::Builder::new().prefix("pv-chat-")
+            .permissions(std::fs::Permissions::from_mode(0o700)).tempdir().map_err(|e|e.to_string())?;
+        *slot = Some(temp);
+    }
+    Ok(slot.as_ref().unwrap().path().to_owned())
+}
+#[cfg(target_os = "linux")]
+pub(crate) fn clean_context() {
+    if let Ok(mut slot) = CHAT_CONTEXT.lock() { slot.take(); }
+}
+
 fn access(core: &Core) -> Result<(), String> {
     if !core.checking_enabled() {
         return Err("Чат недоступен в режиме журнала".into());
@@ -147,6 +168,16 @@ fn from(window: &Webview, label: &str) -> Result<(), String> {
     }
     Ok(())
 }
+// A review comment is a separate, one-use delivery and must use the
+// existing local speech service only. No Web Speech, external consent, redirects,
+// or key exposure are allowed for this route.
+fn review_voice_local(url:&str)->bool {
+    engine::llm::http_origin(url).is_some_and(|(scheme,host,_)|
+        scheme=="http" && matches!(host.as_str(),"localhost"|"127.0.0.1"|"::1"))
+        && ["http://localhost:","http://127.0.0.1:","http://[::1]:"].iter().any(|prefix|url.starts_with(*prefix))
+        && url.ends_with("/audio/transcriptions") && !url.contains(['@','?','#','\r','\n','\0'])
+}
+fn review_ticket(s:&str)->bool {s.len()==32 && s.bytes().all(|b|b.is_ascii_hexdigit())}
 fn local_page(url: &tauri::Url) -> bool {
     crate::local_app_origin(url) && url.path() == "/chat.html"
 }
@@ -165,13 +196,19 @@ pub async fn chat_open(
     let mode = c.get("mode").str_or("global");
     let section = c.get("section").str_or("");
     if !matches!(mode.as_str(), "global" | "prepare" | "review")
-        || !matches!(section.as_str(), "" | "history" | "stt")
+        || !matches!(section.as_str(), "" | "history" | "stt" | "review_voice")
         || context.len() > 16_384
     {
         return Err("Недопустимый контекст".into());
     }
+    if section=="review_voice" && (mode!="global" || !c.get("refs").as_arr().is_empty() || !review_ticket(&c.get("ticket").str_or(""))) {
+        return Err("Недопустимый запрос голосового комментария".into());
+    }
     let _placement=shell.placement.lock().unwrap();access(&core)?;
     if shell.closing.load(Ordering::Acquire){return Err("Приложение закрывается".into());}
+    if section=="review_voice" {
+        *shell.review_voice.lock().unwrap()=Some((c.get("ticket").str_or(""),false));
+    }
     {
         let mut q = shell.contexts.lock().unwrap();
         if q.len() >= 8 {
@@ -185,26 +222,55 @@ pub async fn chat_open(
         return present(&w,dock,&shell);
     }
     let builder=WindowBuilder::new(&app,FLOAT)
-        .title("Проверка заданий — Диалог с ИИ")
+        .title(crate::desktop_ui::chat_title(crate::english(&app)))
         .inner_size(900.,720.).min_inner_size(420.,440.).center().visible(false);
     #[cfg(windows)]
     let builder=builder.transparent(true);
     let host=builder.build().map_err(|e|e.to_string())?;
     let session=shell.generation.fetch_add(1,Ordering::AcqRel)+1;
+    let gate = Arc::new(Mutex::new(Gate::default()));
+    let ready = Arc::new(AtomicU8::new(0));
     let builder=WebviewBuilder::new(LABEL,WebviewUrl::App("chat.html".into()))
         .initialization_script(format!("Object.defineProperty(window,'__PV_CHAT_SESSION',{{value:{session}}});"))
         .on_navigation(local_page)
         .on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny);
     #[cfg(windows)]
     let builder=builder.transparent(true);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let builder = {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        let permit = gate.clone();
+        let core = core.inner().clone();
+        shell.mic_consent.store(false, Ordering::Release);
+        // No iframe or remote content in chat CSP; single local navigation,
+        // new windows denied. The callback belongs only to THIS WebView.
+        #[cfg(target_os = "macos")]
+        let builder = builder.incognito(true);
+        // Linux custom schemes belong to the shared GTK WebContext. Wry
+        // incognito() replaces that context after Tauri registers tauri://
+        // and ipc://, leaving later chat views blank. Isolate chat in its own
+        // private per-process context; reuse it for dock/undock/reopen.
+        #[cfg(target_os = "linux")]
+        let builder = builder.data_directory(chat_context_dir()?);
+        builder.on_permission_request(move |view, kind| {
+            if view.label() != LABEL || !matches!(kind, PermissionKind::Microphone) || access(&core).is_err() {
+                return PermissionResponse::Deny;
+            }
+            if permit.lock().is_ok_and(|mut g| g.request(Instant::now(), true, true) == mic_permission::Decision::AllowOnce) {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Deny
+            }
+        })
+    };
+    #[cfg(windows)]
+    let builder = if let Some(browser)=engine::enterprise::browser(){builder.data_directory(browser.join("chat"))}else{builder};
     let size=match host.inner_size(){Ok(s)=>s,Err(e)=>{let _=host.destroy();return Err(e.to_string());}};
     let w=match host.add_child(builder,PhysicalPosition::new(0,0),size){
         Ok(w)=>w,Err(e)=>{let _=host.destroy();return Err(e.to_string());}
     };
     if let Err(e)=access(&core){destroy_locked(&app,&shell);return Err(e);}
-    let ready = Arc::new(AtomicU8::new(0));
     // Bind the permit to this particular WebView, not just its reusable label.
-    let gate = Arc::new(Mutex::new(Gate::default()));
     *shell.mic_gate.lock().unwrap() = gate.clone();
     *shell.mic_ready.lock().unwrap() = ready.clone();
     #[cfg(windows)]
@@ -213,12 +279,23 @@ pub async fn chat_open(
         // A callback that never executes is also a registration failure.
         let watchdog = ready.clone();
         std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_secs(8));
+            std::thread::sleep(std::time::Duration::from_secs(8));
             let _ = watchdog.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
         });
     }
-    #[cfg(not(windows))]
-    ready.store(2, Ordering::Release);
+    #[cfg(target_os = "macos")]
+    ready.store(1, Ordering::Release);
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        let installed = ready.clone();
+        if w.with_webview(move |platform| {
+            if let Some(settings) = WebViewExt::settings(&platform.inner()) {
+                settings.set_enable_media_stream(true);
+                installed.store(1, Ordering::Release);
+            } else { installed.store(2, Ordering::Release); }
+        }).is_err() { ready.store(2, Ordering::Release); }
+    }
     let owner = app.clone();
     w.on_webview_event(move |event| {
         if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
@@ -309,6 +386,27 @@ fn mic_handler(
     }
 }
 
+// Main-window cancellation is ticket-specific: moving to another submission
+// does not cancel unrelated chat speech or keep recording into a stale grade.
+#[tauri::command]
+pub async fn chat_review_voice_cancel(window: Webview,shell: State<'_,Arc<Shell>>,ticket:String)->Result<(),String> {
+    from(&window,"main")?;
+    if !review_ticket(&ticket){return Err("Недопустимый код запроса".into());}
+    let canceled={
+        let mut pending=shell.review_voice.lock().unwrap();
+        if pending.as_ref().is_some_and(|(id,_)|id==&ticket){*pending=None;true}else{false}
+    };
+    if canceled {
+        shell.contexts.lock().unwrap().retain(|c|c.get("ticket").as_str()!=Some(ticket.as_str()));
+        shell.capture_epoch.fetch_add(1,Ordering::AcqRel);
+        let app=window.app_handle().clone();
+        let _=tauri::async_runtime::spawn_blocking(move||{
+            if let Some(chat)=app.get_webview(LABEL){let _=chat.eval(&format!("window.PvChatHost?.cancelReviewVoice('{}')",ticket));}
+        }).await;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn chat_theme(
     window: Webview,
@@ -356,6 +454,37 @@ pub async fn chat_bridge(
         return Err("Слишком большой запрос чата".into());
     }
     let p = json::parse(&payload)?;
+    if method=="review_voice_begin" || method=="review_voice_cancel" || method=="review_voice_return" {
+        let ticket=p.get("ticket").str_or("");
+        let _placement=shell.placement.lock().unwrap();current(&shell,session)?;access(&core)?;
+        let mut pending=shell.review_voice.lock().unwrap();
+        if pending.as_ref().map(|(x,_)|x.as_str())!=Some(ticket.as_str()) {
+            return Err("Запрос голосового комментария устарел".into());
+        }
+        if method=="review_voice_begin" {
+            let settings=core.settings();
+            let stt=settings.get("chat_stt");let url=stt.get("url").str_or("");let model=stt.get("model").str_or("");
+            if stt.get("mode").as_str()!=Some("api") || !review_voice_local(&url) || model.is_empty() || model.len()>256 {
+                return Ok(Json::obj().with("configured",false).to_string());
+            }
+            if let Some((_,active))=pending.as_mut(){*active=true;}
+            return Ok(Json::obj().with("configured",true).with("url",url).with("model",model).to_string());
+        }
+        if method=="review_voice_return" {
+            if !pending.as_ref().is_some_and(|(_,active)|*active){return Err("Распознавание не запущено".into());}
+            let text=p.get("text").str_or("");
+            if !p.get("confirmed").bool_or(false) || text.trim().is_empty() || text.len()>80_000 {return Err("Комментарий не подтверждён".into());}
+            let event=Json::obj().with("ticket",ticket).with("text",text);
+            window.app_handle().emit_to("main","review_voice_result",event.to_string()).map_err(|e|e.to_string())?;
+        }
+        *pending=None;drop(pending);
+        shell.capture_epoch.fetch_add(1,Ordering::AcqRel);
+        if !p.get("keep_chat").bool_or(false) {
+            if window.window().label()=="main" {resume_main(&window,&shell)?;}
+            else if let Some(main)=window.app_handle().get_window("main"){let _=main.set_focus();}
+        }
+        return Ok("{}".into());
+    }
     if method == "place" {
         let mode=p.get("layout").as_str().ok_or("Выберите расположение чата")?;
         if !matches!(mode,"docked"|"window"){return Err("Неизвестное расположение чата".into());}
@@ -385,6 +514,9 @@ pub async fn chat_bridge(
                 std::env::var("PV_QA_CHAT_PRINCIPAL").as_deref()==Ok("1") &&
                 std::env::var("GITHUB_ACTIONS").as_deref()==Ok("true") &&
                 std::env::var("RUNNER_ENVIRONMENT").as_deref()==Ok("github-hosted"))
+            .with("platform", std::env::consts::OS)
+            .with("mic_can_remember", cfg!(windows) && !engine::enterprise::portable())
+            .with("ui_language", if core.settings().get("ui_language").as_str()==Some("en") { "en" } else { "ru" })
             .with("theme", shell.theme.lock().unwrap().clone())
             .with("sound", chat_sound_settings(&core))
             .with("has_drop", !shell.drop_paths.lock().unwrap().is_empty())
@@ -469,6 +601,7 @@ pub async fn chat_bridge(
     if method == "mic_permission_get" {
         let pref = mic_preference(&window);
         return Ok(Json::obj()
+            .with("can_remember", cfg!(windows)&&!engine::enterprise::portable())
             .with("remember", pref != Preference::Ask)
             .with("granted", pref == Preference::Remembered)
             .to_string());
@@ -501,7 +634,7 @@ pub async fn chat_bridge(
     }
     if method == "mic_arm" {
         if shell.mic_ready.lock().unwrap().load(Ordering::Acquire) != 1 {
-            return Err("Микрофон недоступен: не удалось установить защиту WebView2".into());
+            return Err("Микрофон недоступен: не удалось установить защиту окна".into());
         }
         let owner = shell.mic_gate.lock().unwrap().clone();
         let epoch = owner.lock().unwrap().focus_epoch();
@@ -513,11 +646,37 @@ pub async fn chat_bridge(
         {
             return Err("Нажмите микрофон в активном окне диалога".into());
         }
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        let (epoch, choice) = {
+            if !shell.mic_consent.load(Ordering::Acquire) {
+                use tauri_plugin_dialog::MessageDialogButtons;
+                let en = crate::english(window.app_handle());
+                let prompt = window.dialog().message(crate::text(en,
+                    "Разрешить микрофон для диктовки и проверки устройства в этом диалоге? Запись начнётся только по вашему действию.",
+                    "Allow the microphone for dictation and device testing in this chat? Recording starts only when you request it."))
+                    .title(crate::text(en, "Микрофон", "Microphone")).parent(&window.window())
+                    .buttons(MessageDialogButtons::OkCancelCustom(crate::text(en,"Разрешить","Allow").into(),crate::text(en,"Отмена","Cancel").into()));
+                if !tauri::async_runtime::spawn_blocking(move || prompt.blocking_show()).await.map_err(|e|e.to_string())? {
+                    return Err(crate::text(en,"Доступ к микрофону не разрешён","Microphone access was not allowed").into());
+                }
+                current(&shell,session)?;
+                access(&core)?;
+                // GTK or AppKit may not have restored focus yet. Preserve consent
+                // for this chat, never the unconsumed request to start recording.
+                shell.mic_consent.store(true, Ordering::Release);
+                if !visible(&window,&shell) || !window.window().is_focused().unwrap_or(false) {
+                    return Err(crate::text(en,"Нажмите микрофон в активном диалоге","Click the microphone in the active chat").into());
+                }
+                (owner.lock().unwrap().focus_epoch(), Preference::Remembered)
+            } else { (epoch, Preference::Remembered) }
+        };
+        #[cfg(windows)]
+        let choice = mic_preference(&window);
         let mut gate = owner.lock().unwrap();
         if gate.focus_epoch() != epoch {
             return Err("Окно потеряло фокус: нажмите микрофон ещё раз".into());
         }
-        let id = gate.arm(mic_preference(&window), Instant::now());
+        let id = gate.arm(choice, Instant::now());
         return Ok(Json::obj().with("ticket", i64::from(id)).with("capture_epoch",shell.capture_epoch.load(Ordering::Acquire) as i64).to_string());
     }
     let core = core.inner().clone();
@@ -553,11 +712,12 @@ pub async fn chat_bridge(
             if !matches!(ext.as_str(), "json" | "md" | "docx") {
                 return Err("Неизвестный формат".into());
             }
+            let en = crate::english(window.app_handle());
             let picker = window
                 .dialog()
                 .file()
-                .set_title("Сохранить диалог")
-                .set_file_name(format!("Диалог.{ext}"))
+                .set_title(crate::text(en,"Сохранить диалог","Save chat"))
+                .set_file_name(format!("{}.{ext}",crate::text(en,"Диалог","Chat")))
                 .add_filter(&ext, &[ext.as_str()]);
             tauri::async_runtime::spawn_blocking(move || picker.blocking_save_file())
                 .await
@@ -567,13 +727,14 @@ pub async fn chat_bridge(
                 .map(|x| x.to_string_lossy().to_string())
                 .collect()
         } else {
+            let en = crate::english(window.app_handle());
             let picker = window
                 .dialog()
                 .file()
                 .set_title(if method == "pick_import" {
-                    "Выберите архив истории"
+                    crate::text(en,"Выберите архив истории","Choose a chat history archive")
                 } else {
-                    "Прикрепить файлы к диалогу"
+                    crate::text(en,"Прикрепить файлы к диалогу","Attach files to chat")
                 });
             let single = method == "pick_import";
             tauri::async_runtime::spawn_blocking(move || {
@@ -680,6 +841,15 @@ pub async fn chat_transcribe(
     {
         return Err("Настройки диктовки изменились: повторите запись".into());
     }
+    let review_id=get("x-review-ticket");
+    {
+        let review=shell.review_voice.lock().unwrap();
+        if !review_id.is_empty() || review.as_ref().is_some_and(|(_,active)|*active) {
+            if !review.as_ref().is_some_and(|(id,active)|*active && id==&review_id) || !review_voice_local(&endpoint) {
+                return Err("Для голосового комментария нужен подтверждённый локальный сервис распознавания".into());
+            }
+        }
+    }
     let mime = get("x-stt-mime");
     let consent = get("x-stt-consent") == "yes";
     if body.is_empty() || body.len() > 10 * 1024 * 1024 {
@@ -741,6 +911,9 @@ pub async fn chat_transcribe(
     access(&core)?;
     current(&shell,session)?;
     if shell.capture_epoch.load(Ordering::Acquire)!=epoch{return Err("Запись остановлена".into());}
+    if !review_id.is_empty() && !shell.review_voice.lock().unwrap().as_ref().is_some_and(|(id,active)|*active && id==&review_id){
+        return Err("Запрос голосового комментария устарел".into());
+    }
     result.map_err(|e| e.to_string())?
 }
 
@@ -789,4 +962,13 @@ pub async fn chat_paste_image(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+#[cfg(test)]
+mod review_voice_tests {
+    use super::*;
+    #[test] fn review_comments_require_explicit_loopback_http() {
+        for url in ["http://127.0.0.1:8000/v1/audio/transcriptions","http://localhost:9000/v1/audio/transcriptions","http://[::1]:8000/v1/audio/transcriptions"]{assert!(review_voice_local(url),"{url}");}
+        for url in ["https://service.example/v1/audio/transcriptions","http://192.168.1.1:8000/v1/audio/transcriptions","http://localhost.evil:8000/v1/audio/transcriptions","http://localhost/v1/audio/transcriptions","http://localhost:8000/v1/audio/transcriptions?x","http://127.0.0.1:8000/other"]{assert!(!review_voice_local(url),"{url}");}
+    }
 }

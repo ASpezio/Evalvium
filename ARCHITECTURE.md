@@ -1,6 +1,6 @@
-# Как проходит одна работа
+# Как проходит одна работа в Evalvium
 
-Это карта для первого изменения в коде. [Полная архитектура, схемы и указатель исходников](https://aspezio.github.io/Proverka-Zadaniy/architecture.html) и [пользовательский справочник](https://aspezio.github.io/Proverka-Zadaniy/handbook.html) доступны отдельно.
+Это карта для первого изменения в коде. Evalvium 3.0.0: пакет Rust `evalvium`, исполняемый файл `Evalvium`. Технический идентификатор `com.spezio.proverka` сохранён на переходе для совместимости обновления, запуска и старых профилей. Форматы и миграция описаны в документации. [Полная архитектура, схемы и указатель исходников](https://aspezio.github.io/Evalvium/architecture.html) и [пользовательский справочник](https://aspezio.github.io/Evalvium/handbook.html) доступны отдельно.
 
 ```text
 Файл студента  →  приём и привязка автора/группы/семестра  →  извлечение
@@ -10,7 +10,7 @@
 Excel / Word                                             условие и рубрика
 ```
 
-**Граница:** модель получает подготовленный материал, а не произвольный доступ к профилю преподавателя. Ответ и запись в журнал не одно и то же: результат может требовать ручной сверки. Подробности и исключения для разрешённого преподавателем автопереноса описаны [в главе проверки](https://aspezio.github.io/Proverka-Zadaniy/checking.html).
+**Граница:** модель получает подготовленный материал, а не произвольный доступ к профилю преподавателя. Ответ и запись в журнал не одно и то же: результат может требовать ручной сверки. Подробности и исключения для разрешённого преподавателем автопереноса описаны [в главе проверки](https://aspezio.github.io/Evalvium/checking.html).
 
 | Если меняете… | Начните здесь | Что проверить после изменения |
 |---|---|---|
@@ -54,4 +54,4 @@ Excel / Word                                             условие и ру�
 - [journal_sqlite.rs](src-tauri/src/engine/journal_sqlite.rs) — отдельная репетиция на копии; [journal_store.rs](src-tauri/src/engine/journal_store.rs) — рабочее хранилище с единственным выбранным источником, атомарным маркером и транзакциями; [структура записей](src-tauri/src/engine/journal_store/records.rs) разделяет данные журнала на таблицы и индексы. Встроенный формат переноса остаётся логическим JSON. SQLite доступен только на локальном диске и для незашифрованного профиля; защищённый JSON не переводится в открытую БД. [ADR](docs/decisions/0003-journal-storage.md).
 - [api_journal_sheets.rs](src-tauri/src/engine/api_journal_sheets.rs) — выгрузки журнала; [core_backups.rs](src-tauri/src/engine/core_backups.rs) — резервные копии и отмена.
 - [crypto.rs](src-tauri/src/engine/crypto.rs) — проверенные библиотечные примитивы; [diagnostics.rs](src-tauri/src/engine/diagnostics.rs) — локальный минимальный отчёт без автоматической передачи.
-- [Структура ответов и интервалы](https://aspezio.github.io/Proverka-Zadaniy/checking.html#checking-structured-confidence), [изоляция Python](https://aspezio.github.io/Proverka-Zadaniy/platform.html#python-sandbox), [канал диагностики](https://aspezio.github.io/Proverka-Zadaniy/platform.html#local-diagnostic).
+- [Структура ответов и интервалы](https://aspezio.github.io/Evalvium/checking.html#checking-structured-confidence), [изоляция Python](https://aspezio.github.io/Evalvium/platform.html#python-sandbox), [канал диагностики](https://aspezio.github.io/Evalvium/platform.html#local-diagnostic).

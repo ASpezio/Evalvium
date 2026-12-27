@@ -30,13 +30,13 @@ function guideReader(w,h,defaults,overrides,guides) {
     if (dim) return (dim[1]==="w"? w : dim[1]==="h"? h : Math.min(w,h)) / Number(dim[2]);
     const angle = /^(\d{0,3})cd([1-9]\d{0,3})$/.exec(token);
     if (angle) return (angle[1]?Number(angle[1]):1) * TURN / Number(angle[2]);
-    throw Error("Неизвестная координата");
+    throw Error(uiText("Неизвестная координата", "Unknown coordinate"));
   };
   /** @param {string} line */
   const apply = line => {
-    if (typeof line !== "string" || line.length>256) throw Error("Неверная направляющая");
+    if (typeof line !== "string" || line.length>256) throw Error(uiText("Неверная направляющая", "Invalid guide"));
     const [key,op,...args]=line.trim().split(/\s+/);
-    if (!id.test(key)) throw Error("Неверное имя направляющей");
+    if (!id.test(key)) throw Error(uiText("Неверное имя направляющей", "Invalid guide name"));
     const [x,y,z]=args.map(read);
     let v;
     switch(op) {
@@ -57,13 +57,13 @@ function guideReader(w,h,defaults,overrides,guides) {
       case "mod": v=Math.hypot(x,y,z); break;
       case "pin": v=Math.max(x,Math.min(y,z)); break;
       case "sqrt": v=Math.sqrt(Math.max(0,x)); break;
-      default: throw Error("Неизвестная формула");
+      default: throw Error(uiText("Неизвестная формула", "Unknown formula"));
     }
-    if (!Number.isFinite(v)) throw Error("Нет числового значения");
+    if (!Number.isFinite(v)) throw Error(uiText("Нет числового значения", "No numeric value"));
     vars.set(key,v);
   };
   for (const list of [defaults,overrides,guides]) {
-    if (!Array.isArray(list) || list.length>2048) throw Error("Слишком много направляющих");
+    if (!Array.isArray(list) || list.length>2048) throw Error(uiText("Слишком много направляющих", "Too many guides"));
     list.forEach(apply);
   }
   return read;
@@ -116,7 +116,7 @@ export function pptGeometry(sh,width,height) {
       /** @param {number} n @param {number} scale */
       const out=(n,scale)=>{
         const x=n*scale;
-        if (!Number.isFinite(x) || Math.abs(x)>1e8) throw Error("Координата вне диапазона");
+        if (!Number.isFinite(x) || Math.abs(x)>1e8) throw Error(uiText("Координата вне диапазона", "Coordinate out of range"));
         return r(x);
       };
       /** @param {number} a @param {number} b */
@@ -156,3 +156,7 @@ export function pptGeometry(sh,width,height) {
     return result.length ? result : null;
   } catch { return null; }
 }
+
+/** Translate authored UI text only. Standalone module consumers default to Russian.
+ * @param {string} ru @param {string} en */
+function uiText(ru,en){return typeof PVI18n === "undefined" ? ru : PVI18n.t(ru,en);}

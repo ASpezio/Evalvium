@@ -14,9 +14,16 @@ def main(exe):
         env = dict(os.environ, EVALVIUM_DATA=str(profile))
         proc = subprocess.run([exe, 'document-reader-self-test'], capture_output=True,
                               env=env, cwd=d, timeout=100, check=False)
-        assert proc.returncode == 0 and b'document-reader: OK' in proc.stdout, (proc.returncode, proc.stderr[:1000])
+        assert proc.returncode == 0 and b'document-reader: OK' in proc.stdout, (proc.returncode, proc.stderr.decode("utf-8", "replace")[:1000])
         assert not profile.exists(), 'reader initialized the profile'
         args = [exe,'--evalvium-document-worker-v1']
+        if sys.platform == "win32":
+            # A syntactically valid synthetic document MUST be refused by a
+            # process started directly (without the parent LPAC sandbox).
+            rtf = rb"{\rtf1 harmless fixture}"
+            message = struct.pack("<4sBBI", b"EVP1", 1, 3, len(rtf)) + b"rtf" + rtf
+            p = subprocess.run(args, input=message, capture_output=True, env=env, cwd=d, timeout=8)
+            assert p.returncode != 0 and not p.stdout, "unconfined reader accepted input"
         # One byte over the input contract, no payload allocation needed, then
         # a normal truncated envelope and an unknown operation. No test binaries
         # or student material enter the workspace.

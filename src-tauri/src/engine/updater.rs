@@ -139,14 +139,25 @@ pub fn due(settings: &Json) -> bool {
     }
 }
 
+fn headless_status() -> Json {
+    Json::obj()
+        .with("available", false)
+        .with("supported", false)
+        .with("current", current_version())
+}
+
 /// Последний релиз на GitHub.
 #[cfg(not(windows))]
 pub fn check(_: &Core) -> Result<Json, String> {
-    Ok(Json::obj().with("available", false).with("supported", false).with("current", current_version()))
+    Ok(headless_status())
 }
 
 #[cfg(windows)]
 pub fn check(core: &Core) -> Result<Json, String> {
+    // The test server is not a desktop installation, even on Windows.
+    if !crate::native_desktop_host() {
+        return Ok(headless_status());
+    }
     let url = latest_api();
     let h = github_headers();
     let r = core
@@ -484,18 +495,20 @@ pub fn download(
     size: u64,
     digest: &str,
 ) -> Result<String, String> {
+    if !crate::native_desktop_host() {
+        return Err(headless_only(core));
+    }
     #[cfg(windows)]
     {
         download_windows(core, url, version, size, digest)
     }
     #[cfg(not(windows))]
     {
-        let _ = (core, url, version, size, digest);
-        Err(manual_only(core))
+        let _ = (url, version, size, digest);
+        Err(headless_only(core))
     }
 }
-#[cfg(not(windows))]
-fn manual_only(core: &Core) -> String {
+fn headless_only(core: &Core) -> String {
     if core.settings().get("ui_language").as_str() == Some("en") {
         "The headless test server cannot install desktop updates.".into()
     } else {
@@ -624,10 +637,13 @@ fn verified_stage(core: &Core, script: &str) -> Result<Prepared, String> {
 /// Apply only a receipt generated during this process. Execute the verified
 /// script from memory (encoded UTF-16), not a mutable file, including for UAC.
 pub fn apply_and_exit(core: &Core, script: &str) -> Result<(), String> {
+    if !crate::native_desktop_host() {
+        return Err(headless_only(core));
+    }
     #[cfg(not(windows))]
     {
         let _ = script;
-        return Err(manual_only(core));
+        return Err(headless_only(core));
     }
     #[cfg(windows)]
     {
@@ -996,29 +1012,72 @@ mod tests {
         assert!(verified_stage(&core, &script).is_err());
     }
 
-    #[cfg(not(windows))]
     #[test]
-    fn unix_ipc_never_stages_or_executes_even_canonical_windows_asset() {
-        use super::super::{api, http::StdHttp};
+    fn headless_ipc_never_contacts_release_service_stages_or_executes_updates() {
+        use super::super::{
+            api,
+            http::{HttpClient, HttpResponse},
+        };
+        use std::{path::Path, sync::Arc};
+        struct NoNetwork;
+        impl HttpClient for NoNetwork {
+            fn request(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(String, String)],
+                _: Option<&str>,
+                _: u64,
+            ) -> Result<HttpResponse, String> {
+                panic!("headless update contacted the release service")
+            }
+            fn download(&self, _: &str, _: &Path, _: &dyn Fn(u64, u64)) -> Result<u64, String> {
+                panic!("headless update attempted a download")
+            }
+        }
         let d = tempfile::tempdir().unwrap();
         let c = Core::new(
             d.path().to_owned(),
-            std::sync::Arc::new(StdHttp),
-            std::sync::Arc::new(|_, _| {}),
+            Arc::new(NoNetwork),
+            Arc::new(|_, _| {}),
         );
+        assert!(!automatic_updates_available());
         let req = Json::obj()
             .with("url", asset_url(TAG, EXE_ASSET))
             .with("version", VER)
             .with("size", SIZE)
             .with("digest", digest());
-        assert!(api::dispatch(&c, "update_download", &req.to_string()).is_err());
-        assert!(api::dispatch(
-            &c,
-            "update_apply",
-            &Json::obj().with("script", "updates/apply.ps1").to_string()
-        )
-        .is_err());
-        assert!(!d.path().join("updates").exists());
+        for (language, message) in [
+            (
+                "ru",
+                "Стенд для тестирования не устанавливает обновления приложения.",
+            ),
+            (
+                "en",
+                "The headless test server cannot install desktop updates.",
+            ),
+        ] {
+            c.set_ui_language(language).unwrap();
+            let checked = api::dispatch(&c, "update_check", "{}").unwrap();
+            let info = json::parse(&checked).unwrap();
+            assert_eq!(info.get("available").as_bool(), Some(false));
+            assert_eq!(info.get("supported").as_bool(), Some(false));
+            assert_eq!(info.get("current").as_str(), Some(current_version()));
+            assert_eq!(
+                api::dispatch(&c, "update_download", &req.to_string()).unwrap_err(),
+                message
+            );
+            assert_eq!(
+                api::dispatch(
+                    &c,
+                    "update_apply",
+                    &Json::obj().with("script", "updates/apply.ps1").to_string()
+                )
+                .unwrap_err(),
+                message
+            );
+            assert!(!d.path().join("updates").exists());
+        }
     }
     #[test]
     fn rebrand_release_uses_exact_edition_assets_and_rejects_same_or_older_version() {

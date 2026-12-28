@@ -600,19 +600,40 @@ impl Drop for DocumentChild {
     }
 }
 impl DocumentChild {
+    fn exit_code(&self) -> std::io::Result<u32> {
+        let mut code = 0;
+        if unsafe { GetExitCodeProcess(self.0.process.0, &mut code) } == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(code)
+        }
+    }
     pub fn status(&mut self) -> std::io::Result<Option<bool>> {
-        let handle = self.0.process.0;
-        match unsafe { WaitForSingleObject(handle, 0) } {
+        match unsafe { WaitForSingleObject(self.0.process.0, 0) } {
             258 => Ok(None),
-            0 => {
-                let mut code = 0;
-                if unsafe { GetExitCodeProcess(handle, &mut code) } == 0 {
-                    Err(std::io::Error::last_os_error())
-                } else {
-                    Ok(Some(code == 0))
-                }
-            }
+            0 => self.exit_code().map(|code| Some(code == 0)),
             _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+    // Only fixed stage identifiers and the OS exit status; no file, path, or
+    // student input. This also distinguishes loader failure from our guards.
+    pub fn failure_reason(&self) -> String {
+        match self.exit_code() {
+            Ok(code) => {
+                let stage = match code {
+                    46 => "протокол или чтение",
+                    50 => "Job Object",
+                    51 => "токен процесса",
+                    52 => "профиль изоляции",
+                    53 => "SID AppContainer",
+                    54 => "возможности AppContainer",
+                    55 => "положительная проверка доступа LPAC",
+                    56 => "отрицательная проверка доступа LPAC",
+                    _ => "запуск или завершение процесса",
+                };
+                format!("({stage}, 0x{code:08X})")
+            }
+            Err(_) => "(код процесса недоступен)".into(),
         }
     }
     pub fn terminate(&mut self) {
@@ -648,9 +669,131 @@ pub(super) fn spawn_document(
     Ok((DocumentChild(child, image), send, receive))
 }
 
-// Check the token before accepting stdin. Passing the CLI flag to an ordinary
-// application instance does not turn it into an unrestricted parser.
-pub(super) fn verify_document() -> std::io::Result<()> {
+// Two in-memory access checks, no filesystem/network probes or user data.
+// Win32 GetTokenInformation(TokenIsLessPrivilegedAppContainer) is not reliable:
+// Windows 11 build 26200 returned ERROR_INVALID_PARAMETER (87) on both regular
+// AC and real LPAC tokens, inside their processes and from the parent.
+// The documented defining property of LPAC is opting out of ALL_APPLICATION_PACKAGES.
+// https://learn.microsoft.com/windows/win32/secauthz/implementing-an-appcontainer
+// AccessCheck requires an impersonation token and an owner/group in the descriptor.
+// https://learn.microsoft.com/windows/win32/api/securitybaseapi/nf-securitybaseapi-accesscheck
+#[repr(C)]
+struct AccessMapping {
+    read: u32,
+    write: u32,
+    execute: u32,
+    all: u32,
+}
+struct LocalMemory(Ptr);
+impl Drop for LocalMemory {
+    fn drop(&mut self) {
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+
+fn verify_lpac_access(token: Ptr, expected_sid: Ptr) -> Result<(), u32> {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn DuplicateToken(token: Ptr, level: i32, out: *mut Ptr) -> i32;
+        fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            text: *const u16,
+            revision: u32,
+            desc: *mut Ptr,
+            size: *mut u32,
+        ) -> i32;
+        fn AccessCheck(
+            desc: Ptr,
+            token: Ptr,
+            desired: u32,
+            mapping: *mut AccessMapping,
+            privileges: Ptr,
+            privilege_size: *mut u32,
+            granted: *mut u32,
+            allowed: *mut i32,
+        ) -> i32;
+    }
+    unsafe {
+        let mut string = null_mut();
+        if ConvertSidToStringSidW(expected_sid, &mut string) == 0 || string.is_null() {
+            return Err(55);
+        }
+        let _string = LocalMemory(string.cast());
+        let mut n = 0;
+        while *string.add(n) != 0 {
+            n += 1;
+        }
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(string, n));
+        let mut imp = null_mut();
+        // SecurityImpersonation. Never impersonate the token or execute on its behalf.
+        if DuplicateToken(token, 2, &mut imp) == 0 || imp.is_null() {
+            return Err(55);
+        }
+        let imp = Handle(imp);
+        let probe = |descriptor: &str| -> Result<bool, ()> {
+            let mut sd = null_mut();
+            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                wide(descriptor).as_ptr(),
+                1,
+                &mut sd,
+                null_mut(),
+            ) == 0
+                || sd.is_null()
+            {
+                return Err(());
+            }
+            let sd = LocalMemory(sd);
+            // This descriptor exists only in memory. Desired access is the
+            // object-specific bit 1, never a generic right or privilege.
+            let mut mapping = AccessMapping {
+                read: 1,
+                write: 2,
+                execute: 4,
+                all: 7,
+            };
+            let mut privileges = [0usize; 32];
+            let mut size = std::mem::size_of_val(&privileges) as u32;
+            let (mut granted, mut allowed) = (0, 0);
+            if AccessCheck(
+                sd.0,
+                imp.0,
+                1,
+                &mut mapping,
+                privileges.as_mut_ptr().cast(),
+                &mut size,
+                &mut granted,
+                &mut allowed,
+            ) == 0
+            {
+                return Err(());
+            }
+            // A failed API call is not a denied access. The positive control
+            // also rules out a broken verifier that denies every descriptor.
+            match (allowed, granted) {
+                (0, 0) => Ok(false),
+                (nonzero, 1) if nonzero != 0 => Ok(true),
+                _ => Err(()),
+            }
+        };
+        // Everyone admits the ordinary user; this exact package SID admits
+        // the restricting pass. The LPAC token MUST be able to read it.
+        if probe(&format!("O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;{sid})")) != Ok(true) {
+            return Err(55);
+        }
+        // The same descriptor, changing ONLY the package grant to
+        // ALL_APPLICATION_PACKAGES (S-1-15-2-1), MUST deny a real LPAC.
+        if probe("O:SYG:SYD:(A;;0x1;;;WD)(A;;0x1;;;S-1-15-2-1)") != Ok(false) {
+            return Err(56);
+        }
+    }
+    Ok(())
+}
+
+// Check before accepting stdin (and again after loading the pinned PDF engine).
+// The parent still opts out of all application packages at process creation,
+// attaches the one-process job before resume and grants only private code RX.
+pub(super) fn verify_document() -> Result<(), u32> {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetCurrentProcess() -> Ptr;
@@ -662,31 +805,38 @@ pub(super) fn verify_document() -> std::io::Result<()> {
         fn GetTokenInformation(token: Ptr, kind: i32, buf: Ptr, len: u32, used: *mut u32) -> i32;
         fn EqualSid(a: Ptr, b: Ptr) -> i32;
     }
-    let err = || std::io::Error::other("Document reader is not confined");
     unsafe {
         let process = GetCurrentProcess();
         let mut in_job = 0;
         if IsProcessInJob(process, null_mut(), &mut in_job) == 0 || in_job == 0 {
-            return Err(err());
+            return Err(50);
         }
         let mut token = null_mut();
-        if OpenProcessToken(process, 0x8, &mut token) == 0 {
-            return Err(err());
+        // TOKEN_QUERY | TOKEN_DUPLICATE (the latter is needed for AccessCheck).
+        if OpenProcessToken(process, 0xA, &mut token) == 0 || token.is_null() {
+            return Err(51);
         }
         let token = Handle(token);
-        let mut lpac = 0u32;
+        let mut app_container = 0u32;
         let mut size = 0;
-        if GetTokenInformation(token.0, 46, (&mut lpac as *mut u32).cast(), 4, &mut size) == 0
-            || lpac != 1
+        if GetTokenInformation(
+            token.0,
+            29,
+            (&mut app_container as *mut u32).cast(),
+            4,
+            &mut size,
+        ) == 0
+            || size != 4
+            || app_container != 1
         {
-            return Err(err());
+            return Err(52);
         }
         let mut expected = null_mut();
         let name = wide(PARSER);
         if DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut expected) != 0
             || expected.is_null()
         {
-            return Err(err());
+            return Err(53);
         }
         let expected = Sid(expected);
         let mut used = 0;
@@ -704,7 +854,7 @@ pub(super) fn verify_document() -> std::io::Result<()> {
             || info[0] == 0
             || EqualSid(info[0] as Ptr, expected.0) == 0
         {
-            return Err(err());
+            return Err(53);
         }
         info.fill(0);
         if GetTokenInformation(
@@ -717,8 +867,9 @@ pub(super) fn verify_document() -> std::io::Result<()> {
             || used < 4
             || *(info.as_ptr().cast::<u32>()) != 0
         {
-            return Err(err());
+            return Err(54);
         }
+        verify_lpac_access(token.0, expected.0)?;
     }
     Ok(())
 }

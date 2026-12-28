@@ -111,7 +111,10 @@ fn serve(native_pdf: bool) -> Result<(), ()> {
     // Only the pinned library is loaded before sealing the Linux test worker.
     // No bytes from stdin have been read. LPAC exists before process start on Windows.
     #[cfg(windows)]
-    windows::verify().map_err(|_| ())?;
+    if let Err(code) = windows::verify() {
+        // Fixed fail-closed stage, surfaced by the parent even when stderr is NUL.
+        std::process::exit(code as i32);
+    }
     let pdf = if native_pdf {
         Some(pdfium::Pdfium::load().map_err(|_| ())?)
     } else {
@@ -121,7 +124,10 @@ fn serve(native_pdf: bool) -> Result<(), ()> {
     #[cfg(unix)]
     unix::restrict().map_err(|_| ())?;
     #[cfg(windows)]
-    windows::verify().map_err(|_| ())?;
+    if let Err(code) = windows::verify() {
+        // Fixed fail-closed stage, surfaced by the parent even when stderr is NUL.
+        std::process::exit(code as i32);
+    }
     #[cfg(not(any(unix, windows)))]
     return Err(());
     let mut r = std::io::stdin().lock();
@@ -405,7 +411,15 @@ fn wait(child: &mut Child, started: Instant) -> Result<(), String> {
             return if ok {
                 Ok(())
             } else {
-                Err("Защищённое чтение остановлено: изоляция недоступна, превышен лимит или файл не читается. Остальные работы не изменены.".into())
+                let message = "Защищённое чтение остановлено: изоляция недоступна, превышен лимит или файл не читается. Остальные работы не изменены.";
+                #[cfg(windows)]
+                {
+                    Err(format!("{message} {}", child.failure_reason()))
+                }
+                #[cfg(not(windows))]
+                {
+                    Err(message.into())
+                }
             };
         };
         if started.elapsed() >= TIME {
@@ -500,7 +514,8 @@ pub fn synthetic_self_test() -> Result<(), String> {
     z.add("word/document.xml",format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>{marker}</w:t></w:r><w:r><w:rPr><w:color w:val="FFFFFF"/></w:rPr><w:t>{hidden}</w:t></w:r></w:p></w:body></w:document>"#).as_bytes());
     z.add("word/comments.xml",format!(r#"<w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:comment w:id="0"><w:p><w:r><w:t>{comment}</w:t></w:r></w:p></w:comment></w:comments>"#).as_bytes());
     let bytes = z.finish();
-    let document = extract("fixture.docx", &bytes)?;
+    let document =
+        extract("fixture.docx", &bytes).map_err(|e| format!("DOCX extraction fixture: {e}"))?;
     if !document.visible().contains(marker)
         || document.visible().contains(hidden)
         || document.visible().contains(comment)
@@ -521,7 +536,7 @@ pub fn synthetic_self_test() -> Result<(), String> {
     }
     word_facts(&bytes)?;
     const TIFF: &[u8] = include_bytes!("../../../../tools/fixtures/raster/two-pages.tiff");
-    let pages = tiff_pages(TIFF)?;
+    let pages = tiff_pages(TIFF).map_err(|e| format!("TIFF fixture: {e}"))?;
     let tiff_preview = preview("fixture.tiff", TIFF)?;
     if tiff_preview.get("frames").as_arr().len() != 2
         || pages.len() != 2

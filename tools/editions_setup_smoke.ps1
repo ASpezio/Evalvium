@@ -22,8 +22,9 @@ foreach ($link in $links) {
 }
 
 # WScript.Shell.CreateShortcut может вернуть новый пустой объект вместо чтения
-# существующего .lnk. Открываем именно файл в Unicode, только для чтения.
-# Не вызываем Resolve (поиск перемещённого EXE) или Save (изменение ярлыка).
+# существующего .lnk. Используем IShellLinkW и IPersistFile для Unicode.
+# Check открывает существующий файл только для чтения, без Resolve или Save;
+# Create используется только для новых синтетических ярлыков старой версии.
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -47,6 +48,27 @@ public static class EditionShortcut {
         void GetShowCmd(out int show); void SetShowCmd(int show);
         [PreserveSig] int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder path,
             int capacity, out int index);
+        [PreserveSig] int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string path, int index);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string path, uint reserved);
+        void Resolve(IntPtr hwnd, uint flags);
+        [PreserveSig] int SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
+    }
+
+    public static void Create(string file, string target, string icon) {
+        if (System.IO.File.Exists(file) || !System.IO.File.Exists(target) || !System.IO.File.Exists(icon)) {
+            throw new InvalidOperationException("Cannot create new legacy fixture: " + file);
+        }
+        var link = new ShellLink();
+        try {
+            var writer = (IShellLinkW)link;
+            int pathResult = writer.SetPath(target);
+            int iconResult = writer.SetIconLocation(icon, 0);
+            if (pathResult != 0 || iconResult != 0) {
+                throw new InvalidOperationException(string.Format(
+                    "{0}: SetPath 0x{1:X8}, SetIconLocation 0x{2:X8}", file, pathResult, iconResult));
+            }
+            ((IPersistFile)link).Save(file, true);
+        } finally { Marshal.ReleaseComObject(link); }
     }
 
     public static void Check(string file, string expectedTarget, string expectedIcon) {
@@ -214,8 +236,12 @@ Reject-Bridge @('/S','/EVALVIUMBRIDGE',"/DATA=$data","/D=$legacy")
 $held = [IO.File]::Open($legacyExe,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
 try { Reject-Bridge @('/S','/EVALVIUMBRIDGE',"/D=$legacy") } finally { $held.Dispose() }
 $linksOld = @('DesktopDirectory','Programs') | ForEach-Object {Join-Path ([Environment]::GetFolderPath($_)) 'Проверка заданий.lnk'}
-$sh = New-Object -ComObject WScript.Shell
-foreach ($lnk in $linksOld) { $s = $sh.CreateShortcut($lnk); $s.TargetPath=$legacyExe; $s.Save() }
+foreach ($lnk in $linksOld) {
+    if (Test-Path -LiteralPath $lnk) { throw "Нужен чистый профиль: найден прежний ярлык $lnk" }
+    [EditionShortcut]::Create($lnk, $legacyExe, $legacyExe)
+    if (-not (Test-Path -LiteralPath $lnk -PathType Leaf)) { throw "Не создан прежний ярлык $lnk" }
+    [EditionShortcut]::Check($lnk, $legacyExe, $legacyExe)
+}
 Install-Edition full $legacy checking @('/S','/EVALVIUMBRIDGE',"/D=$legacy")
 if ((Test-Path $legacyExe) -or (Test-Path "$legacy\Удалить.exe")) { throw 'Прежний exe/удалитель остался после перехода' }
 if ((Get-FileHash "$legacy\data_location.txt").Hash -ne $pointerBefore.Hash) { throw 'Указатель данных изменился' }

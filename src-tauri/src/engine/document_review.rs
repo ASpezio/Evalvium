@@ -71,6 +71,16 @@ fn visible_text(p: &El) -> String {
 }
 
 fn docx_facts(bytes: &[u8]) -> Result<Json, String> {
+    #[cfg(not(test))]
+    {
+        super::parser_worker::word_facts(bytes)
+    }
+    #[cfg(test)]
+    {
+        docx_facts_inner(bytes)
+    }
+}
+pub(super) fn docx_facts_inner(bytes: &[u8]) -> Result<Json, String> {
     let zip = ZipArchive::open(bytes)?;
     let xml = zip
         .read_string("word/document.xml")

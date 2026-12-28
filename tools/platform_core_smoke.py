@@ -1,4 +1,4 @@
-"""Private, synthetic-only smoke of the real desktop engine IPC on Unix.
+"""Private, synthetic-only smoke of the real headless engine IPC on Unix (not a desktop release).
 Run: python3 tools/platform_core_smoke.py /path/to/devserver
 No external HTTP or desktop keyring is required. The executable is restarted.
 """
@@ -73,9 +73,14 @@ def run(exe):
             assert st["ui_language"] == "ru"
             caps = st["platform_capabilities"]
             assert caps["os"] in ("linux", "macos") and not caps["automatic_updates"]
+            assert caps["desktop_supported"] is False
             assert not caps["native_powerpoint"] and not caps["python_execution"]
             assert server.call("set_settings", settings={"ui_language":"en"})["ui_language"] == "en"
             server.reject("set_settings", settings={"ui_language": "broken"})
+            assert server.call("update_check", auto=False)["supported"] is False
+            assert server.call("autostart", action="set", enabled=True)["supported"] is False
+            for backend in ("microsoft", "libreoffice"):
+                server.reject("office_reference_view", backend=backend, path="/test/report.doc", confirmed=True, source_revision="0"*64)
             server.reject("update_download", url="https://github.com/x/not-a-native-package.exe",
                           size=600000, version="99.0.0", digest="")
             server.reject("update_download", url="https://github.com/ASpezio/Evalvium/releases/download/v99.0.0/Evalvium.exe", size=600000, version="99.0.0", digest="sha256:"+"a"*64)
@@ -118,7 +123,7 @@ def run(exe):
             assert not server.call("vault_status")["locked"]
         finally:
             server.stop()
-    print("PASS: real Linux/macOS engine IPC; locale restart/lock; JSON > SQLite edit > restart > JSON; encrypted password-only restart/recovery; foreign updater and execution denied.")
+    print("PASS: real headless engine IPC; locale restart/lock; JSON > SQLite edit > restart > JSON; encrypted password-only restart/recovery; foreign updater and execution denied.")
 
 if __name__ == "__main__":
     run(Path(sys.argv[1]).absolute())

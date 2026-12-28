@@ -5,7 +5,7 @@
 use super::{apply_files, digest, file_kind, Core, Json, STALE};
 use crate::engine::{core, moodle, operations, vault, zip};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 const MAX_FILES: usize = 1500;
@@ -150,6 +150,127 @@ impl Scan {
         Ok(())
     }
 }
+
+// Neither the confined reader nor stdin gets a destination path. The parent
+// checks all file names/types and the cumulative plaintext budget again before
+// the existing confirmation+revision checks and any writes are allowed.
+const NAMES_LIMIT: usize = 4 << 20;
+pub(in crate::engine) fn write_stream(
+    b: &[u8],
+    project: bool,
+    w: &mut impl Write,
+) -> Result<(), String> {
+    let z = match zip::ZipArchive::open(b) {
+        Ok(z) => z,
+        Err(_) => return w.write_all(b"EVAB").map_err(|_| BAD.to_owned()),
+    };
+    if z.entries.len() > MAX_FILES || z.unpacked_size > MAX_SIZE {
+        return w.write_all(b"EVL1").map_err(|_| BAD.to_owned());
+    }
+    w.write_all(b"EVA1").map_err(|_| BAD)?;
+    let mut total = 0;
+    let mut labels = 0;
+    for e in &z.entries {
+        let n = &e.name;
+        if n.ends_with('/') {
+            continue;
+        }
+        labels += n.len();
+        if labels > NAMES_LIMIT || n.len() > u16::MAX as usize {
+            return w.write_all(&[3]).map_err(|_| BAD.to_owned());
+        }
+        let ext = core::ext_of(n);
+        let allowed = !e.special
+            && !hidden(n)
+            && zip::relative_path(n).is_some()
+            && core::SUPPORTED.contains(&ext.as_str())
+            && (!project || CODE.contains(&ext.as_str()));
+        if allowed && (e.usize_ > MAX_FILE || e.usize_ > MAX_SIZE - total) {
+            return w.write_all(&[3]).map_err(|_| BAD.to_owned());
+        }
+        let content = if allowed {
+            z.read_exact_bounded(n, MAX_FILE.min(MAX_SIZE - total))
+        } else {
+            None
+        };
+        let size = content.as_ref().map_or(0, Vec::len);
+        total += size;
+        w.write_all(&[if content.is_some() { 1 } else { 2 }])
+            .and_then(|_| w.write_all(&(n.len() as u16).to_le_bytes()))
+            .and_then(|_| w.write_all(n.as_bytes()))
+            .and_then(|_| w.write_all(&e.mtime.to_le_bytes()))
+            .and_then(|_| w.write_all(&(size as u32).to_le_bytes()))
+            .map_err(|_| BAD)?;
+        if let Some(data) = content {
+            w.write_all(&data).map_err(|_| BAD)?
+        }
+    }
+    w.write_all(&[0])
+        .and_then(|_| w.flush())
+        .map_err(|_| BAD.to_owned())
+}
+impl Scan {
+    fn read_stream(&mut self, r: &mut dyn Read) -> Result<(), String> {
+        fn num<const N: usize>(r: &mut dyn Read) -> Result<[u8; N], String> {
+            let mut a = [0; N];
+            r.read_exact(&mut a).map_err(|_| BAD)?;
+            Ok(a)
+        }
+        match &num::<4>(r)? {
+            b"EVA1" => {}
+            b"EVL1" => return Err(LIMIT.into()),
+            _ => return Err(BAD.into()),
+        }
+        let mut labels = 0;
+        let mut seen = HashSet::new();
+        loop {
+            let k = num::<1>(r)?[0];
+            if k == 0 {
+                break;
+            }
+            if k == 3 {
+                return Err(LIMIT.into());
+            }
+            if k != 1 && k != 2 {
+                return Err(BAD.into());
+            }
+            self.count()?;
+            let n = u16::from_le_bytes(num(r)?) as usize;
+            labels += n;
+            if labels > NAMES_LIMIT {
+                return Err(LIMIT.into());
+            }
+            let mut label = vec![0; n];
+            r.read_exact(&mut label).map_err(|_| BAD)?;
+            let name = String::from_utf8(label).map_err(|_| BAD)?;
+            let mtime = u64::from_le_bytes(num(r)?);
+            let len = u32::from_le_bytes(num(r)?) as usize;
+            if k == 2 {
+                if len != 0 {
+                    return Err(BAD.into());
+                }
+                self.skipped.push(name);
+                continue;
+            }
+            if !self.accept(&name, true) || !seen.insert(name.to_lowercase()) {
+                return Err(BAD.into());
+            }
+            self.budget(len as u64)?;
+            let mut bytes = Vec::new();
+            r.take(len as u64)
+                .read_to_end(&mut bytes)
+                .map_err(|_| BAD)?;
+            if bytes.len() != len {
+                return Err(BAD.into());
+            }
+            self.insert(name, mtime, bytes)?;
+        }
+        if r.read(&mut [0]).map_err(|_| BAD)? != 0 {
+            return Err(BAD.into());
+        }
+        Ok(())
+    }
+}
 fn load(p: &Json) -> Result<Snapshot, String> {
     let paths = p.get("paths").str_list();
     let mode = p.get("lms_mode").str_or("");
@@ -176,24 +297,13 @@ fn load(p: &Json) -> Result<Snapshot, String> {
             return Err(LIMIT.into());
         }
         let b = zip::read_file(path)?;
-        let z = zip::ZipArchive::open(&b)?;
-        if z.entries.len() > MAX_FILES || z.unpacked_size > MAX_SIZE {
-            return Err(LIMIT.into());
-        }
-        for e in &z.entries {
-            let n = &e.name;
-            if n.ends_with('/') {
-                continue;
-            }
-            if !s.accept(n, !e.special) {
-                continue;
-            }
-            s.budget(e.usize_ as u64)?;
-            let Some(bytes) = z.read_exact_bounded(n, MAX_FILE.min(MAX_SIZE - s.total)) else {
-                s.skipped.push(n.clone());
-                continue;
-            };
-            s.insert(n.clone(), e.mtime, bytes)?;
+        #[cfg(not(test))]
+        crate::engine::parser_worker::archive(&b, s.project, |r| s.read_stream(r))?;
+        #[cfg(test)]
+        {
+            let mut out = Vec::new();
+            write_stream(&b, s.project, &mut out)?;
+            s.read_stream(&mut out.as_slice())?;
         }
     } else {
         return Err(BAD.into());

@@ -16,6 +16,7 @@ const UNSUPPORTED: &str =
 const PROTECTED: &str = "Документ Word защищён паролем. Предоставьте незашифрованную копию.";
 const LARGE: &str =
     "Документ Word превышает лимит безопасного разбора. Разделите его или сохраните в DOCX.";
+const VIEW_NOTE: &str = "Встроенный макет: строки и ячейки таблиц показаны по разметке DOC. Разбивка на страницы, шрифты и сложное оформление могут отличаться от оригинала.";
 const NOTE: &str = "Показан текст основной части DOC и ячеек в порядке документа. Вёрстка, рисунки, колонтитулы, надписи и сноски не воспроизводятся. Скрытое форматирование и исправления Word не интерпретируются.";
 const MAX_CP: usize = 2_000_000;
 const MAX_PIECES: usize = 100_000;
@@ -65,11 +66,11 @@ fn compressed(b: u8) -> u16 {
 // Only count explicitly marked table-row ends; consecutive empty cells are
 // NOT a reliable row delimiter. Unknown or extended formatting is optional:
 // the text survives, but its cells stay linear rather than inventing a layout.
-fn row_property(mut ops: &[u8]) -> bool {
+fn para_flag(mut ops: &[u8], target: u16) -> bool {
     loop {
         let Some(op) = w(ops, 0) else { return false };
         ops = &ops[2..];
-        if op == 0x2417 {
+        if op == target {
             return ops.first() == Some(&1);
         } // sprmPFTtp
         let len = match op >> 13 {
@@ -87,22 +88,28 @@ fn row_property(mut ops: &[u8]) -> bool {
     }
 }
 
-fn table_row_ends(word: &[u8], table: &[u8]) -> BTreeSet<usize> {
+fn table_markers(
+    word: &[u8],
+    table: &[u8],
+    data: &[u8],
+) -> (BTreeSet<usize>, std::collections::BTreeMap<usize, usize>) {
+    let mut extra_budget = 8usize << 20;
     let mut ends = BTreeSet::new();
+    let mut inside = std::collections::BTreeMap::new();
     let mut seen = BTreeSet::new();
     let pair = 154 + 8 * 13; // fcPlcfBtePapx / lcbPlcfBtePapx
     let Some(plc) = d(word, pair)
         .zip(d(word, pair + 4))
         .and_then(|(a, n)| part(table, a, n))
     else {
-        return ends;
+        return (ends, inside);
     };
     if plc.len() < 4 || (plc.len() - 4) % 8 != 0 {
-        return ends;
+        return (ends, inside);
     }
     let count = (plc.len() - 4) / 8;
     if count > 16_384 {
-        return ends;
+        return (ends, inside);
     }
     for i in 0..count {
         let Some(pn) = d(plc, 4 * (count + 1 + i)) else {
@@ -132,17 +139,47 @@ fn table_row_ends(word: &[u8], table: &[u8]) -> BTreeSet<usize> {
             let Some(ops) = part(&page[..511], start, len).and_then(|s| s.get(2..)) else {
                 continue;
             };
-            if row_property(ops) {
+            // Word moves large row properties (commonly 8+ cells with borders
+            // and fills) into the Data stream: sprmPHugePapx / sprmPHugePapx2.
+            // One bounded indirection, never scan Data and never follow a chain.
+            let ops = if ops.len() == 6 && matches!(w(ops, 0), Some(0x6645 | 0x6646)) {
+                let Some(offset) = d(ops, 2) else { continue };
+                let Some(length) = w(data, offset).map(usize::from) else {
+                    continue;
+                };
+                let Some(left) = extra_budget.checked_sub(length) else {
+                    continue;
+                };
+                let Some(v) = offset
+                    .checked_add(2)
+                    .and_then(|off| part(data, off, length))
+                else {
+                    continue;
+                };
+                extra_budget = left;
+                v
+            } else {
+                ops
+            };
+            if para_flag(ops, 0x2416) {
+                // sprmPFInTable: paragraphs may span multiple lines within one cell.
+                if let Some((lo, hi)) = d(page, 4 * j).zip(d(page, 4 * (j + 1))) {
+                    if lo < hi {
+                        inside.insert(hi, lo);
+                    }
+                }
+            }
+            if para_flag(ops, 0x2417) {
                 if let Some(end) = d(page, 4 * (j + 1)) {
                     ends.insert(end);
                 }
             }
         }
     }
-    ends
+    (ends, inside)
 }
 
-fn read_main(word: &[u8], table: &[u8]) -> R<String> {
+fn main_units(word: &[u8], table: &[u8], data: &[u8]) -> R<Vec<u16>> {
     table_name(word)?;
     if w(word, 32) != Some(14) || w(word, 62) != Some(22) {
         return Err(UNSUPPORTED.into());
@@ -200,7 +237,7 @@ fn read_main(word: &[u8], table: &[u8]) -> R<String> {
     if d(plc, 0) != Some(0) || d(plc, 4 * n).ok_or(INVALID)? < ccp {
         return Err(INVALID.into());
     }
-    let rows = table_row_ends(word, table);
+    let (rows, inside) = table_markers(word, table, data);
     let mut units = Vec::with_capacity(ccp);
     for i in 0..n {
         let start = d(plc, 4 * i).ok_or(INVALID)?;
@@ -232,7 +269,16 @@ fn read_main(word: &[u8], table: &[u8]) -> R<String> {
             };
             // For a known row marker use an ordinary paragraph break instead of a cell separator.
             units.push(if ch == 7 && rows.contains(&(at + (c + 1) * width)) {
-                13
+                0x1d // internal row delimiter; never accepted from literal source text
+            } else if (ch == 13 || ch == 11)
+                && inside
+                    .range((at + (c + 1) * width)..)
+                    .next()
+                    .is_some_and(|(_, lo)| *lo <= at + c * width)
+            {
+                0x1c // an actual paragraph/line break inside a table cell
+            } else if ch == 0x1c || ch == 0x1d {
+                0
             } else {
                 ch
             });
@@ -241,10 +287,20 @@ fn read_main(word: &[u8], table: &[u8]) -> R<String> {
     if units.len() != ccp {
         return Err(INVALID.into());
     }
-    display_text(&units)
+    Ok(units)
+}
+
+#[cfg(test)]
+fn read_main(word: &[u8], table: &[u8]) -> R<String> {
+    display_text(&main_units(word, table, &[])?)
 }
 
 fn display_text(units: &[u16]) -> R<String> {
+    display(units, false)
+}
+
+// The layout stream keeps real cell/row boundaries. A literal pipe remains literal.
+fn display(units: &[u16], layout: bool) -> R<String> {
     let mut out = String::new();
     let mut fields = Vec::new();
     let mut instructions = 0usize;
@@ -278,7 +334,18 @@ fn display_text(units: &[u16]) -> R<String> {
                 continue;
             }
             _ if instructions != 0 => continue,
-            '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{e}' => {
+            '\u{7}' if layout => {
+                out.push('\u{7}');
+                continue;
+            }
+            '\u{1c}' if layout => {
+                out.push('\u{1c}');
+                continue;
+            }
+            '\u{1c}' | '\u{1d}' | '\r' | '\n' | '\u{b}' | '\u{c}' | '\u{e}' => {
+                if layout && ch == '\u{1d}' {
+                    out.push('\u{1d}');
+                }
                 out.push('\n');
                 cell_end = false;
                 lines += 1;
@@ -323,17 +390,69 @@ fn read(bytes: &[u8]) -> R<String> {
     let file = Cfb::open(bytes)?;
     let word = file.stream("WordDocument")?;
     let table = file.stream(table_name(&word)?)?;
-    read_main(&word, &table)
+    display_text(&main_units(
+        &word,
+        &table,
+        &file.small_stream("Data", 8 << 20).unwrap_or_default(),
+    )?)
+}
+
+/// Promote only PAPX-confirmed rows. Horizontal bars in prose never create columns.
+fn blocks(layout: &str) -> R<Vec<Json>> {
+    let mut result = Vec::new();
+    let mut rows: Vec<Json> = Vec::new();
+    let mut total_cells = 0usize;
+    for line in layout.lines() {
+        if let Some(row) = line
+            .strip_suffix('\u{1d}')
+            .and_then(|v| v.strip_suffix('\u{7}'))
+        {
+            let count = row.split('\u{7}').count();
+            if count <= 63 && total_cells.saturating_add(count) <= 100_000 {
+                total_cells += count;
+                rows.push(Json::from(
+                    row.split('\u{7}')
+                        .map(|cell| cell.replace('\u{1c}', "\n"))
+                        .collect::<Vec<_>>(),
+                ));
+                continue;
+            }
+        }
+        if !rows.is_empty() {
+            result.push(Json::obj().with("rows", std::mem::take(&mut rows)));
+        }
+        result.push(
+            Json::obj().with(
+                "paragraph",
+                line.trim_end_matches(['\u{7}', '\u{1d}'])
+                    .replace('\u{7}', " | ")
+                    .replace('\u{1c}', "\n"),
+            ),
+        );
+    }
+    if !rows.is_empty() {
+        result.push(Json::obj().with("rows", rows));
+    }
+    Ok(result)
 }
 
 pub(super) fn model(bytes: &[u8]) -> R<Json> {
-    let text = read(bytes)?;
+    let file = Cfb::open(bytes)?;
+    let word = file.stream("WordDocument")?;
+    let units = main_units(
+        &word,
+        &file.stream(table_name(&word)?)?,
+        &file.small_stream("Data", 8 << 20).unwrap_or_default(),
+    )?;
+    let text = display_text(&units)?;
+    let layout = blocks(&display(&units, true)?)?;
     let paras: Vec<String> = text.lines().map(str::to_owned).collect();
     Ok(Json::obj()
         .with("kind", "legacy-doc")
+        .with("blocks", layout)
         .with("paragraphs", paras)
         .with("text", text)
-        .with("note", NOTE))
+        .with("note", VIEW_NOTE))
 }
 pub(super) fn extract(bytes: &[u8]) -> R<Extracted> {
     let marked = read(bytes)?;
@@ -355,6 +474,36 @@ mod tests {
     // The test runner and application do not require LibreOffice.
     const DOC: &[u8] = include_bytes!("fixtures/discount-table.doc");
 
+    #[test]
+    fn layout_keeps_empty_cells_multiline_text_and_literal_pipes() {
+        let v = blocks("слово | слово\nА | Б\u{7}\u{7}две\u{1c}строки\u{7}\u{1d}\nпосле").unwrap();
+        assert_eq!(v[0].get("paragraph").as_str(), Some("слово | слово"));
+        let row = v[1].get("rows").as_arr()[0].as_arr();
+        assert_eq!(row.len(), 3);
+        assert_eq!(row[0].as_str(), Some("А | Б"));
+        assert_eq!(row[1].as_str(), Some(""));
+        assert_eq!(row[2].as_str(), Some("две\nстроки"));
+        assert_eq!(v[2].get("paragraph").as_str(), Some("после"));
+    }
+
+    #[test]
+    fn word97_real_wide_table_with_shading_and_multiline_cell() {
+        let doc = include_bytes!("../../../../tools/fixtures/legacy-office/layout-grid.doc");
+        let m = model(doc).unwrap();
+        let bs = m.get("blocks").as_arr();
+        assert_eq!(bs.len(), 3);
+        let rows = bs[1].get("rows").as_arr();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|r| r.as_arr().len() == 8));
+        assert_eq!(rows[0].as_arr()[7].as_str(), Some("Графа 8"));
+        assert_eq!(
+            rows[1].as_arr()[0].as_str(),
+            Some("Ячейка 1:1\nВторой абзац")
+        );
+        assert_eq!(rows[1].as_arr()[1].as_str(), Some("A | B"));
+        assert_eq!(rows[1].as_arr()[3].as_str(), Some(""));
+        assert_eq!(bs[2].get("paragraph").as_str(), Some("Конец таблицы."));
+    }
     fn streams() -> (Vec<u8>, Vec<u8>) {
         let c = Cfb::open(DOC).unwrap();
         let wd = c.stream("WordDocument").unwrap();
@@ -374,6 +523,12 @@ mod tests {
         let m = model(DOC).unwrap();
         assert_eq!(m.get("text").as_str(), Some(expected));
         assert_eq!(m.get("paragraphs").as_arr().len(), 5);
+        let b = m.get("blocks").as_arr();
+        assert_eq!(b.len(), 4);
+        let rows = b[2].get("rows").as_arr();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].as_arr()[0].as_str(), Some("Скидка"));
+        assert_eq!(rows[1].as_arr()[1].as_str(), Some("1 500 рублей"));
     }
 
     // Synthesize the logical piece index atop a genuine Word FIB to test things

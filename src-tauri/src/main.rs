@@ -6,14 +6,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod engine;
+use evalvium_engine::engine;
 mod desktop_ui;
 use desktop_ui::{english, text};
-fn journal_storage_fault(_: &std::path::Path, _: &str) {}
 mod model_transport;
-/// Only the native desktop host may opt into running student programs.
-fn journal_storage_full_fixture(_: &std::path::Path) -> bool { false }
-const NATIVE_DESKTOP_HOST: bool = true;
 #[cfg(not(feature = "journal-only"))]
 mod chat_window;
 
@@ -116,10 +112,17 @@ impl HttpClient for UreqClient {
     }
 
     fn download(&self, url: &str, dest: &std::path::Path, progress: &dyn Fn(u64, u64)) -> Result<u64, String> {
+        download_to_file(url, dest, u64::MAX, progress)
+    }
+
+}
+
+fn download_to_file(url: &str, dest: &std::path::Path, limit: u64, progress: &dyn Fn(u64,u64)) -> Result<u64,String> {
         use std::io::{Read, Write};
         let agent = ureq::Agent::new_with_config(ureq::Agent::config_builder().proxy(None).timeout_connect(Some(Duration::from_secs(20))).timeout_per_read(Some(Duration::from_secs(120))).max_redirects(8).build());
         let r = agent.get(url).header("User-Agent", "evalvium").call().map_err(|e| format!("не удалось скачать: {}", e))?;
         let len: u64 = r.headers().get("Content-Length").and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or(0);
+        if len > limit { return Err("Размер загрузки превышает лимит".into()); }
         let tmp = dest.with_extension("part");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
         let mut rd = r.into_body().into_reader();
@@ -131,6 +134,7 @@ impl HttpClient for UreqClient {
             if n == 0 {
                 break;
             }
+            if n as u64 > limit.saturating_sub(got) { return Err("Размер загрузки превышает лимит".into()); }
             f.write_all(&buf[..n]).map_err(|e| e.to_string())?;
             got += n as u64;
             if last.elapsed() > Duration::from_millis(400) {
@@ -145,7 +149,6 @@ impl HttpClient for UreqClient {
         std::fs::rename(&tmp, dest).map_err(|e| e.to_string())?;
         progress(got, len);
         Ok(got)
-    }
 }
 
 fn friendly(e: &str) -> String {
@@ -197,32 +200,10 @@ async fn api(window:tauri::Webview, state: tauri::State<'_, Arc<Core>>, method: 
         payload
     };
     let core = state.inner().clone();
-    #[cfg(not(windows))]
-    let is_info = method == "app_info";
-    #[cfg(not(windows))]
-    let is_restart = method == "app_restart";
     let result=tauri::async_runtime::spawn_blocking(move || engine::api::dispatch(&core, &method, &payload))
         .await.map_err(|e| e.to_string())?;
     #[cfg(not(feature = "journal-only"))]
     { use tauri::Manager; chat_window::invalidate(window.app_handle(),&state); }
-    #[cfg(not(windows))]
-    if is_restart && result.as_ref().is_ok_and(|s| engine::json::parse(s)
-        .is_ok_and(|r| r.get("restarting").as_bool() == Some(true))) {
-        // Engine has completed its save operations. Tauri handles the native
-        // launcher (including AppImage), window teardown and singleton release.
-        use tauri::Manager;
-        window.app_handle().request_restart();
-    }
-    #[cfg(not(windows))]
-    if is_info {
-        use tauri::Manager;
-        let mut info = engine::json::parse(&result?)?;
-        let name = text(english(window.app_handle()),"guide-ru.md","guide-en.md");
-        if let Ok(path) = window.path().resolve(name, tauri::path::BaseDirectory::Resource) {
-            if path.is_file() { info.set("guide_path",engine::json::Json::from(path.to_string_lossy().to_string())); }
-        }
-        return Ok(info.to_string());
-    }
     result
 }
 
@@ -248,6 +229,10 @@ fn startup_error(message:&str,interactive:bool) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new(engine::parser_worker::PDF_SELF_TEST_ARG)){engine::parser_worker::pdf_self_test_entry();}
+    if std::env::args_os().nth(1).as_deref()==Some(std::ffi::OsStr::new(engine::parser_worker::PDF_ARG)){engine::parser_worker::pdf_entry();}
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(engine::parser_worker::ARG)) { engine::parser_worker::entry(); }
+    evalvium_engine::initialize_desktop(option_env!("PROVERKA_BUILD").unwrap_or(""));
     let args: Vec<String> = std::env::args().collect();
     if let Err(e)=initialize_deployment(&args) {
         // No profile has been opened; fail closed, not into APPDATA.
@@ -300,16 +285,6 @@ fn main() {
         for w in &mut context.config_mut().app.windows { w.create=false; }
     }
     let builder = tauri::Builder::default();
-    // Only the isolated chat overrides this policy. The main WebView and
-    // embedded documents cannot record, request a camera, or share the screen.
-    #[cfg(any(target_os = "macos", target_os = "linux"))]
-    let builder = builder.on_permission_request(|_, kind| {
-        use tauri::webview::{PermissionKind, PermissionResponse};
-        match kind {
-            PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => PermissionResponse::Deny,
-            _ => PermissionResponse::Default,
-        }
-    });
     builder
         // второй запуск не открывает второе окно (иначе две копии спорят за сессию),
         // а просто выводит уже открытое на передний план (в том числе из трея)
@@ -435,13 +410,9 @@ fn main() {
         .expect("не удалось запустить приложение")
         .run(|_app, ev| {
             // серверы llama.cpp, запущенные приложением, не должны остаться висеть
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = ev { show_main(_app); }
             if let tauri::RunEvent::Exit = ev {
                 use tauri::Manager;
                 if let Some(core)=_app.try_state::<Arc<Core>>() { engine::enterprise::record(&core.data_dir,"lifecycle","stopped",true); }
-                #[cfg(all(target_os = "linux", not(feature = "journal-only")))]
-                chat_window::clean_context();
                 #[cfg(not(feature = "journal-only"))]
                 engine::llamacpp::stop_all();
                 // расшифрованные копии файлов, открытые в Word, не должны оставаться на диске
@@ -530,9 +501,6 @@ fn register_toast_id(data_dir: &std::path::Path, id: &str, en: bool) {
         set("IconBackgroundColor", "FF1B2140");
     });
 }
-
-#[cfg(not(windows))]
-fn register_toast_id(_data_dir: &std::path::Path, _id: &str, _en: bool) {}
 
 /// Пользователь выбрал «Выход» в меню трея — окно закрывается по-настоящему.
 static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

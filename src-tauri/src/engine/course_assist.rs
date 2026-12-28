@@ -7,6 +7,8 @@ use super::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
+#[path = "course_pack.rs"]
+mod course_pack;
 const FILE: &str = "course-assist.json";
 const MAX_TEXT: usize = 160_000;
 const MAX_DOCS: usize = 32;
@@ -236,16 +238,19 @@ pub(super) fn portable_export(core: &Core, include_docs: bool) -> Result<Json, S
     } else {
         Vec::new()
     };
-    let package = Json::obj()
+    let mut package = Json::obj()
         .with("schema", 1)
         .with("materials", Json::Arr(docs))
         .with("library", d.get("library").clone());
+    if !d.get("rule_presets").as_arr().is_empty() {
+        package.set("rule_presets", d.get("rule_presets").clone());
+    }
     validate_portable(&package)?;
     Ok(package)
 }
 pub(super) fn validate_portable(j: &Json) -> Result<(), String> {
     let invalid = || "Invalid course-assistance section".to_owned();
-    if !exact_keys(j, &["schema", "materials", "library"])
+    if !exact_keys(j, &["schema", "materials", "library", "rule_presets"])
         || j.get("schema").as_f64() != Some(1.0)
         || !matches!(j.get("materials"), Json::Arr(_))
         || !matches!(j.get("library"), Json::Arr(_))
@@ -255,7 +260,24 @@ pub(super) fn validate_portable(j: &Json) -> Result<(), String> {
     {
         return Err(invalid());
     }
+    if !j.get("rule_presets").is_null()
+        && (!matches!(j.get("rule_presets"), Json::Arr(_))
+            || j.get("rule_presets").as_arr().len() > MAX_LIBRARY)
+    {
+        return Err(invalid());
+    }
     let mut ids = BTreeSet::new();
+    for r in j.get("rule_presets").as_arr() {
+        if !exact_keys(r, &["id", "title", "rules"])
+            || r.get("id").str_or("") != identity(r.clone())
+            || !ids.insert(r.get("id").str_or(""))
+            || text(r.get("title"), 100).is_err()
+        {
+            return Err(invalid());
+        }
+        course_pack::checked_rules(r.get("rules"))?;
+    }
+    ids.clear();
     for d in j.get("materials").as_arr() {
         let id = d.get("id").str_or("");
         let binding = d.get("binding").str_or("");
@@ -408,6 +430,21 @@ pub(super) fn portable_import(
                 docs.push(t.clone());
             }
         }
+    }
+    let mut presets = d.get("rule_presets").as_arr().to_vec();
+    for r in j.get("rule_presets").as_arr() {
+        if !presets.iter().any(|v| v.get("id") == r.get("id")) {
+            let cost = r.to_string().len() + 2;
+            if presets.len() >= MAX_LIBRARY || cost > budget {
+                skipped += 1;
+                continue;
+            }
+            budget -= cost;
+            presets.push(r.clone());
+        }
+    }
+    if !presets.is_empty() {
+        d.set("rule_presets", Json::Arr(presets));
     }
     let mut scopes = d.get("scopes").clone();
     for t in j.get("materials").as_arr() {
@@ -630,6 +667,7 @@ fn handle_inner(core: &Core, method: &str, p: &Json) -> Result<Json, String> {
     }
     let mut d = read(core)?;
     match method {
+        m if m.starts_with("course_assist_pack_") => course_pack::handle(core, &mut d, m, p),
         "course_assist_state" => {
             let docs = d
                 .get("materials")
@@ -646,6 +684,7 @@ fn handle_inner(core: &Core, method: &str, p: &Json) -> Result<Json, String> {
             Ok(Json::obj()
                 .with("materials", Json::Arr(docs))
                 .with("library", d.get("library").clone())
+                .with("rule_presets", d.get("rule_presets").as_arr().to_vec())
                 .with("scopes", d.get("scopes").clone()))
         }
         "course_assist_add" => {

@@ -71,19 +71,19 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-language-")),original=process
         assert.equal(await page.locator("html").getAttribute("lang"),"ru");
         await page.unroute("**/api/set_settings");
         await page.selectOption("#sLanguage","en");await page.waitForFunction(()=>document.querySelector("#drawerBody h2")?.textContent==="Settings");
-        // A release can exist before a matching Linux/macOS package does.
-        // Never attempt the Windows installer; test the actual settings button without opening a website.
+        // A headless profile cannot install Windows updates. Exercise the real
+        // Settings button and actual unsupported response, without navigation.
         if(edition==="full"){
           const requests=[];let opened="";
-          const release="https://github.com/ASpezio/Evalvium/releases/tag/3.1.0";
           const track=r=>{if(/\/api\/(update_download|update_apply)$/.test(new URL(r.url()).pathname))requests.push(r.url());};
           page.on("request",track);
-          await page.route("**/api/update_check",r=>r.fulfill({json:{manual:true,available:false,current:"3.0.0",version:"3.1.0",page:release,setup_url:""}}));
           await page.route("**/api/open_url",r=>{opened=r.request().postDataJSON().url;return r.fulfill({json:{}});});
+          const current=(await server.api("app_info")).version;
+          assert.match(current,/^\d+\.\d+\.\d+$/);
+          await page.route("**/api/update_check",r=>r.fulfill({json:{supported:false,available:false,current}}));
           await page.click("#sUpdNow");
-          await page.getByText("There is no package for this platform and edition yet.",{exact:false}).waitFor();
-          await Promise.all([page.waitForRequest("**/api/open_url"),page.click("#updGo")]);
-          await page.keyboard.press("Escape");assert.equal(opened,release);assert.deepEqual(requests,[]);
+          await page.getByText("Updates are available in the Windows desktop application.",{exact:true}).waitFor();
+          assert.equal(await page.locator("#updGo").count(),0);assert.equal(opened,"");assert.deepEqual(requests,[]);
           await page.unroute("**/api/update_check");await page.unroute("**/api/open_url");page.off("request",track);
         }
         const last=(await snapshot()).settings;

@@ -65,10 +65,7 @@ pub fn lms_cli() -> Option<PathBuf> {
 }
 
 pub fn lms_app() -> Option<PathBuf> {
-    if cfg!(target_os="macos") {
-        return first_file(vec![Some(PathBuf::from("/Applications/LM Studio.app/Contents/MacOS/LM Studio")),env_path("HOME").map(|h|h.join("Applications/LM Studio.app/Contents/MacOS/LM Studio"))]);
-    }
-    if !cfg!(windows) {return which("lm-studio");}
+    if !cfg!(windows) {return None;} // Headless tests may use the CLI, never launch a graphical desktop app.
     let la = env_path("LOCALAPPDATA");
     let pf = env_path("ProgramFiles");
     first_file(vec![
@@ -80,7 +77,7 @@ pub fn lms_app() -> Option<PathBuf> {
 
 pub fn ollama_bin() -> Option<PathBuf> {
     if !cfg!(windows) {
-        return first_file(vec![which("ollama"), cfg!(target_os="macos").then(||PathBuf::from("/Applications/Ollama.app/Contents/Resources/ollama"))]);
+        return which("ollama");
     }
     let la = env_path("LOCALAPPDATA");
     first_file(vec![la.as_ref().map(|d| d.join("Programs").join("Ollama").join("ollama.exe")), which("ollama")])

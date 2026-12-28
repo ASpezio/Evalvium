@@ -12,6 +12,7 @@ pub struct Checkpoint {
     pub completed: HashSet<String>,
     pub batch: HashMap<String, Json>,
     pub reason: String,
+    pub meter:Json,
     missing: usize,
 }
 
@@ -106,7 +107,7 @@ impl Checkpoint {
             return Json::Null;
         }
         Json::obj().with("reason", self.reason.as_str()).with("completed", self.completed.len())
-            .with("missing", self.missing)
+            .with("missing", self.missing).with("meter",self.meter.clone())
     }
 
     pub fn save(&self, doc: &mut Json) {
@@ -121,7 +122,7 @@ impl Checkpoint {
         if saved.is_null() {
             return Self::default(); // ручная пауза старой версии
         }
-        let mut ck = Self { route: saved.get("route").str_or(""), reason: saved.get("reason").str_or("active"), ..Self::default() };
+        let mut ck = Self { meter:saved.get("meter").clone(),route: saved.get("route").str_or(""), reason: saved.get("reason").str_or("active"), ..Self::default() };
         for item in doc.get("works").as_arr() {
             let Some(key) = item.get("run_key").as_str() else { continue };
             let Some(&id) = ids.get(&item.get("path").str_or("")) else { continue };

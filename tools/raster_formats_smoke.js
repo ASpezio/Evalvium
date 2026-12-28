@@ -29,6 +29,8 @@ const {once}=require("node:events"),{chromium}=require("playwright"),testServers
     assert.equal(broken.added_ids.length,0);assert.ok(broken.errors.length);
     const t=await api("doc_view",{path:tif}),a=await api("doc_view",{path:av});
     assert.equal(t.frames.length,2);assert.ok(t.frames.every(src=>src.startsWith("data:image/png;base64,")));
+    const assignment=await api("read_path_b64",{path:tif});
+    assert.deepEqual(assignment.pages.map(p=>`data:${p.mime};base64,${p.b64}`),t.frames,"both prepared assignment TIFF pages match isolated preview");
     assert.ok(a.src.startsWith("data:image/avif;base64,"));
     const first=await api("add_paths",{kind:"works",paths:[tif],free_check:true}),second=await api("add_paths",{kind:"works",paths:[av],free_check:true});
     const [tid,aid]=[first,second].map(s=>{assert.equal(s.added_ids.length,1,JSON.stringify(s.errors)); return s.added_ids[0];});

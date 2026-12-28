@@ -183,7 +183,12 @@ pub fn preview(core: &Core, action: &str, ids: &[String]) -> Result<Json, String
     // Не разрешаем использовать показанный локальный план для иной облачной
     // модели, повторной проверки, другой группы или иного режима отправки.
     let proof = digest(&Json::obj().with("route", route_key).with("selection", versions).with("course",super::course_assist::revision(core)?).with("plan", plan.clone()));
-    Ok(plan.with("proof", proof))
+    // Estimate elapsed time only from observed successful reviews with this
+    // primary model. Never bake volatile time samples into a consent fingerprint.
+    let mut samples=ws.outcomes.values().filter(|o|o.status=="done"&&o.from_cache==0&&o.duration_ms>0&&o.model==primary.model)
+        .map(|o|o.duration_ms).collect::<Vec<_>>();samples.sort_unstable();
+    let estimated=(samples.len()>=3).then(|| (samples[samples.len()/2] as f64/1000.*ids.len() as f64).round());
+    Ok(plan.with("proof", proof).with("baseline_seconds_serial",estimated).with("timing_samples",samples.len()))
 }
 
 pub fn verify(core: &Core, action: &str, p: &Json) -> Result<Vec<String>, String> {

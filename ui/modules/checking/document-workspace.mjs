@@ -1,3 +1,4 @@
+import {officeView} from "../desktop-commands.mjs";
 import { createPptReference } from "./ppt-reference-controls.mjs";
 import { createPictureGallery } from "./picture-gallery.mjs";
 import { createPhotoAnnotation } from "./photo-annotation.mjs";
@@ -180,7 +181,7 @@ export function createDocumentWorkspace({
         M.editable = false; st.edit = false;
         const badge = document.createElement("b");
         badge.textContent = uiText("Только чтение", "Read only");
-        notice.replaceChildren(badge, String(M.note || uiText("Упрощённое представление. Исходный файл не изменяется.", "Simplified view. The source file is not changed.")));
+        notice.replaceChildren(badge, String(M.kind==="legacy-doc" && Array.isArray(M.blocks)?uiText("Встроенный макет: таблицы восстановлены по границам строк и ячеек DOC. Шрифты, сложная вёрстка и разбивка на страницы могут отличаться.","Built-in layout: tables use the DOC row and cell boundaries. Fonts, complex layout and pagination may differ."):M.note || uiText("Упрощённое представление. Исходный файл не изменяется.", "Simplified view. The source file is not changed.")));
       }
       if (M.kind === "pdf") releasePdf(); // После сохранения или отката читаем новую версию файла.
       if (inline && M.kind === "docx" && M.page?.w > 0) st.zoom = Math.max(.4,Math.min(1,(body.clientWidth - 32) / M.page.w));
@@ -211,6 +212,38 @@ export function createDocumentWorkspace({
       ${M.kind === "docx" || M.kind === "pptx" ? `<label class="idea dv-chk" title="${uiText("Белый, крошечный или «скрытый» текст — так прячут ловушки для нейросетей", "White, tiny or hidden text can conceal traps for AI models")}"><input type="checkbox" class="cbx" id="dvHid" ${st.hid ? "checked" : ""}><span>${uiText("скрытый текст", "hidden text")}</span></label>` : ""}
       ${M.kind !== "drawio" && M.kind !== "access" && M.kind !== "xlsx" && M.kind !== "csv" ? `<span class="dv-zoom"><button class="btn sm ghost" id="dvZm" title="${uiText("Мельче", "Smaller")}">−</button><span class="small">${Math.round(st.zoom * 100)}%</span><button class="btn sm ghost" id="dvZp" title="${uiText("Крупнее", "Larger")}">+</button></span>` : ""}
       ${M.editable ? `<button class="btn sm primary" id="dvSave" ${st.dirty ? "" : "disabled"}>${uiText("Сохранить", "Save")}</button><button class="btn sm ghost" id="dvSaveAs" ${st.dirty ? "" : "disabled"} title="${uiText("Сохранить исправленную копию, исходный файл не трогать", "Save an edited copy and leave the original unchanged")}">${uiText("Сохранить как…", "Save as…")}</button>` : ""}`;
+      const caps=settings()?.platform_capabilities || {};
+      const referenceButton=(label,action)=>{
+        const btn=document.createElement("button");btn.type="button";btn.className="btn sm";btn.textContent=label;
+        btn.disabled=!!st.officePending;btn.onclick=action;tools.prepend(btn);
+      };
+      const legacyFormat=LegacyOfficeView.active(M) && /\.(doc|xls|ppt)$/i.test(path);
+      if(st.officeOriginal){
+        referenceButton(uiText("К встроенному просмотру","Back to built-in view"),()=>{
+          releasePdf();st.M=st.officeOriginal;st.officeOriginal=null;
+          $(".lo-notice",m).hidden=!(LegacyOfficeView.active(st.M)||st.M.sourceLabel);
+          $("#dvSub",m).textContent=st.officeSubtitle;draw();
+        });
+      }else if(!st.edit && !st.dirty && M.source_revision && (legacyFormat || ["docx","xlsx","pptx"].includes(M.kind)) && (M.work || M.task)){
+        const openReference=async ()=>{
+          if(st.officePending || st.dirty || st.disposed)return;
+          const capture=legacyFormat;
+          const explanation=capture ? uiText("Будет сделан снимок одного уже открытого сохранённого окна Office, включая видимые панели. В модель он не отправляется. Остальные окна не снимаются.","Capture the one already-open, saved Office window, including its visible toolbars. Other windows are not captured and nothing is sent to a model.")
+            : uiText("Word или Excel экспортирует в PDF уже открытый сохранённый документ. Приложение не открывает файл за вас и не изменяет его.","Word or Excel will export the already-open saved document to PDF. Evalvium will not open the original for you or change it.");
+          if(!await askConfirm(explanation,{title:uiText("Локальный просмотр","Local reference view"),ok:uiText("Показать","Show")}) || st.disposed || M!==st.M || st.dirty)return;
+          st.officePending=true;drawTools();
+          const msg=document.createElement("span");msg.className="small";msg.setAttribute("role","status");msg.textContent=uiText("Готовлю предпросмотр…","Preparing preview…");tools.append(msg);
+          try{
+            const r=await officeView(api,{confirmed:true,backend:"microsoft",path,source_revision:M.source_revision});
+            if(st.disposed || M!==st.M || st.edit || st.dirty || !m.isConnected)return;
+            if(!r?.b64 || !["pdf","image"].includes(r.kind))throw Error(uiText("Нет данных для просмотра","No reference data"));
+            releasePdf();st.officeOriginal=M;$(".lo-notice",m).hidden=true;st.officeSubtitle=$("#dvSub",m).textContent;
+            st.M={kind:r.kind,editable:false,b64:r.b64,reference:true};st.edit=false;
+            $("#dvSub",m).textContent=r.app+" · "+uiText("локальный просмотр, только чтение","local read-only view");
+          }catch(e){if(!st.disposed)toast(String(e),"err");}finally{st.officePending=false;if(!st.disposed)draw();}
+        };
+        if(caps.microsoft_pdf_reference && (legacyFormat || M.kind!=="pptx"))referenceButton(legacyFormat?uiText("Окно Office","Office window"):"Microsoft Office · PDF",openReference);
+      }
       $("#dvEdit", tools)?.addEventListener("click", () => {
         if (st.saving) return;
         pptRef.reset();
@@ -253,6 +286,10 @@ export function createDocumentWorkspace({
       if (M.kind === "access") st.access = accessViewer(body,M);
       else if (M.kind === "rtf" || M.kind === "odp") drawOpenContent();
       else if (M.kind === "drawio") { st.drawio?.stop(); st.drawio = DrawioPreview.mount(body,M); }
+      else if (M.reference && M.kind === "image") {
+        const image=document.createElement("img");image.className="wk-image";image.alt=uiText("Снимок выбранного окна Office","Snapshot of the selected Office window");
+        image.style.width=Math.round(st.zoom*100)+"%";image.src="data:image/png;base64,"+M.b64;body.replaceChildren(image);
+      }
       else if (M.kind === "image") {
         const frames = M.frames || [M.src], i = st.rasterPage || 0;
         const nav = `<div class="section-actions">${frames.length > 1 ? `<button class="btn sm" data-frame-prev ${i ? "" : "disabled"}>${uiText("Назад", "Back")}</button><span>${uiText("Страница", "Page")} ${i+1} ${uiText("из", "of")} ${frames.length}</span><button class="btn sm" data-frame-next ${i+1 === frames.length ? "disabled" : ""}>${uiText("Далее", "Next")}</button>` : ""}<button class="btn sm" data-raster-annotate disabled>✎ ${uiText("Разметить PNG", "Annotate PNG")}</button></div>`;
@@ -688,11 +725,12 @@ export function createDocumentWorkspace({
         const pdfjs = await import("../../vendor/pdf.min.js");
         pdfjs.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdf.worker.min.js", import.meta.url).href;
         if (!active()) return;
-        P.loading ||= pdfjs.getDocument({ data: b64ToBytes(st.M.b64) });
+        P.loading ||= pdfjs.getDocument({ data: b64ToBytes(st.M.b64), enableXfa: false, useWorkerFetch: false, disableAutoFetch: true });
         const doc = await P.loading.promise;
         if (!active()) return;
         P.doc = doc;
         const box = $(".dv-pdf", body); box.innerHTML = "";
+        const info=document.createElement("p");info.className="small muted";info.textContent=uiText("Обычный визуальный просмотр PDF.js. Текст и изображения для оценки обрабатываются отдельно в изолированном ридере.","Standard PDF.js visual preview. Grading text and images are processed separately by the confined reader.");box.append(info);
         const W = Math.min(body.clientWidth - 60, 1000) * st.zoom;
         const n = Math.min(doc.numPages, 300);
         for (let i = 0; i < n; i++) {
@@ -706,7 +744,7 @@ export function createDocumentWorkspace({
           const wrap = document.createElement("div");
           wrap.className = `dv-pdfpage-w${P.del.has(i) ? " dv-pdel" : ""}`;
           wrap.style.width = `${W}px`;
-          wrap.innerHTML = `<div class="dv-pdfbar"><span>${uiText("Страница", "Page")} ${i + 1} ${uiText("из", "of")} ${doc.numPages}</span>${!st.edit ? `<button class="btn sm ghost" data-pdf-annotate disabled>✎ ${uiText("Разметить PNG страницы", "Annotate page PNG")}</button>` : ""}${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="${uiText("Повернуть на 90°", "Rotate 90°")}">${uiText("↻ повернуть", "↻ rotate")}</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page")}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
+          wrap.innerHTML = `<div class="dv-pdfbar"><span>${uiText("Страница", "Page")} ${i + 1} ${uiText("из", "of")} ${doc.numPages}</span>${!st.edit && !st.M.reference ? `<button class="btn sm ghost" data-pdf-annotate disabled>✎ ${uiText("Разметить PNG страницы", "Annotate page PNG")}</button>` : ""}${st.edit ? `<button class="btn ghost sm" data-prot="${i}" title="${uiText("Повернуть на 90°", "Rotate 90°")}">${uiText("↻ повернуть", "↻ rotate")}</button><button class="btn ghost sm" data-pdel="${i}">${P.del.has(i) ? uiText("вернуть страницу", "restore page") : uiText("удалить страницу", "delete page")}</button>` : ""}</div><div class="dv-pdfbox" style="height:${(v1.height * k).toFixed(0)}px"><canvas class="dv-pdfpage"></canvas>${pdfSvg(i)}</div>`;
           box.appendChild(wrap);
           const cv = $("canvas", wrap);
           cv.width = vp.width; cv.height = vp.height; cv.style.width = `${W}px`;

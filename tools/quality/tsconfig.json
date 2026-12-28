@@ -18,6 +18,8 @@
   ],
   "include": [
     "../../ui/modules/first-run.mjs",
+    "./ipc-contract.test.mts",
+    "../../ui/modules/desktop-commands.mjs",
     "../../ui/modules/checking/workbook-grid.mjs",
     "../../ui/modules/passive-markdown.mjs",
     "../../ui/modules/checking/office-charts.mjs",

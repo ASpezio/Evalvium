@@ -80,7 +80,7 @@ const {once}=require("node:events"), {chromium}=require("playwright"), testServe
     const markers=[...samples.keys()].map(ext=>ext.toUpperCase()+"_MARK");
     function check(s){for(const x of [...markers,"NB_TITLE","NB_OUT","NB_WARNING","NB_RESULT","NB_ERROR","NB_TRACE","TASK_SOURCE_MARK","Сохранённый результат","    async def average","[stdout]","[stderr]","[error]","[execute_result]","[display_data]", "<item>XML_MARK</item>","SELECT\n    'SQL_MARK'"])assert.ok(s.includes(x),"Missing "+x);assert.ok(!s.includes("PRIVATE_RICH_DATA")&&!s.includes("PRIVATE_JS_DATA"));assert.ok(s.includes("Читай исходники как текст"));}
     check((await api("prompt_preview",{id})).user);
-    // Import a real PDF through the visible file picker, and wait for PDF.js to deliver text to the engine.
+    // Import a real PDF through the visible file picker, and wait for the real confined PDF reader to prepare source evidence.
     const pdf=path.join(tmp,"Выборка PDF.pdf");
     // Generate the real selectable-text fixture locally; no ignored PDF or user file is required.
     const {PDFDocument,StandardFonts}=require("../ui/vendor/pdf-lib.min.js");
@@ -90,17 +90,17 @@ const {once}=require("node:events"), {chromium}=require("playwright"), testServe
     const pdfBytes=fs.readFileSync(pdf);
     await page.reload();await page.click('[data-view="works"]');await page.selectOption("#addGroup",group);await page.selectOption("#addAssignment",code);
     page.once("dialog",d=>d.accept(pdf));
-    const [extraction]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/set_pdf_text")&&r.request().postDataJSON().text?.includes("PDF_VISIBLE_MARK")),
+    const [extraction]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/pdf_native_prepare")&&r.request().postDataJSON().source==null),
       page.click('[data-pick="works"][data-dir="0"]')]);
-    assert.ok(extraction.ok()); const pdfID=extraction.request().postDataJSON().id;
+    assert.ok(extraction.ok()); assert.equal((await extraction.json()).backend,"pdfium-8216-confined"); const pdfID=extraction.request().postDataJSON().id;
     const pdfPreview=await api("prompt_preview",{id:pdfID});assert.ok(pdfPreview.user.includes("PDF_VISIBLE_MARK"));
 
-    await page.reload();await page.click('[data-view="check"]');await page.click("#runBtn");await page.waitForFunction(()=>!S.run.running&&works().length===2&&works().every(w=>w.outcome?.status==="done"));
+    await page.reload();await page.click('[data-view="check"]');await page.click("#runBtn");try{await page.waitForFunction(()=>!S.run.running&&works().length===2&&works().every(w=>w.outcome?.status==="done"));}catch(e){const st=await api("state");const rows=[];for(const w of st.works){const d=await api("work",{id:w.id});rows.push({id:w.id,needs_pdf:w.needs_pdf,status:w.outcome?.status,outcome:d.outcome,notes:d.notes});}console.error("Synthetic source check state:",JSON.stringify({rows,calls:calls.map(c=>({model:c.model,roles:c.messages?.map(m=>m.role),vision:c.messages?.some(m=>Array.isArray(m.content))})),dialogs:await page.locator('[role=dialog],.ask-veil.on,.modal-veil.on').allTextContents()}).slice(0,3200));throw e;}
     const bodies=calls.filter(c=>c.model==="source-smoke"&&Array.isArray(c.messages)).map(c=>c.messages.filter(m=>m.role==="user").map(m=>m.content).join("\n"));
     check(bodies.find(s=>s.includes("IPYNB_MARK"))||"");
     assert.ok(bodies.some(s=>s.includes("PDF_VISIBLE_MARK")&&s.includes("real selectable text")));
     assert.deepEqual(fs.readFileSync(pdf),pdfBytes);
     for(const [f,b]of originals)assert.deepEqual(fs.readFileSync(f),b);assert.deepEqual(errors,[]);assert.deepEqual(requests,[]);
-    console.log("OK: 25 исходных форматов и настоящий текстовый PDF: штатный импорт файлов и пакета, исходное задание, навигация Python/C++/JS по строкам, LaTeX/BibTeX по исходным строкам, IPYNB по ячейкам и типам вывода, PDF.js → ядро → запрос; только локальный тестовый HTTP-запрос, исходники не изменены.");
+    console.log("OK: 25 исходных форматов и настоящий текстовый PDF: штатный импорт файлов и пакета, исходное задание, навигация Python/C++/JS по строкам, LaTeX/BibTeX по исходным строкам, IPYNB по ячейкам и типам вывода, изолированный PDFium → ядро → запрос; только локальный тестовый HTTP-запрос, исходники не изменены.");
   }finally{await browser?.close();await servers.close();if(server.listening)await new Promise(r=>server.close(r));fs.rmSync(tmp,{force:true,recursive:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

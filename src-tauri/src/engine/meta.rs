@@ -29,6 +29,7 @@ pub struct FileMeta {
     pub template: String,
     /// минут правки (Word пишет TotalTime)
     pub total_time: Option<i64>,
+    pub revision_ids:std::collections::BTreeSet<String>,
     /// примечания: (автор, текст)
     pub comments: Vec<(String, String)>,
     /// свои свойства документа (docProps/custom.xml): имя = значение
@@ -278,6 +279,15 @@ pub fn parse(bytes: &[u8], file: &str) -> Option<FileMeta> {
         return None;
     }
     let mut m = FileMeta { file: file.to_string(), ..Default::default() };
+    if let Some(part)=zip.read_exact_bounded("word/settings.xml",512*1024) {
+        if let Ok(xml)=std::str::from_utf8(&part) {
+            for tok in xml_iter(xml){if let Tok::Tag(t)=tok{
+                if !t.closing && ln(t.name)=="rsid" {if let Some(v)=t.attr("w:val").filter(|v|v.len()==8 && v.bytes().all(|c|c.is_ascii_hexdigit()) && v!="00000000"){
+                    m.revision_ids.insert(v.to_ascii_uppercase());if m.revision_ids.len()>=256{break;}
+                }}
+            }}
+        }
+    }
     if !core.is_empty() {
         m.creator = tag_text(&core, "creator");
         m.last_by = tag_text(&core, "lastModifiedBy");
@@ -348,33 +358,44 @@ pub fn parse(bytes: &[u8], file: &str) -> Option<FileMeta> {
 
 static CACHE: Mutex<Option<HashMap<String, (u64, u64, Option<FileMeta>)>>> = Mutex::new(None);
 
-/// Свойства файла на диске (с кэшем по времени и размеру файла).
-pub fn read(path: &str) -> Option<FileMeta> {
-    let l = path.to_lowercase();
-    if ![".docx", ".docm", ".dotx", ".xlsx", ".xlsm", ".pptx", ".ppsx", ".pptm"].iter().any(|e| l.ends_with(e)) {
-        return None;
+fn stamp(path:&str)->Option<(u64,u64)>{
+    let l=path.to_lowercase();
+    if ![".docx",".docm",".dotx",".xlsx",".xlsm",".pptx",".ppsx",".pptm"].iter().any(|e|l.ends_with(e)){return None}
+    let md=std::fs::metadata(path).ok()?;
+    let time=md.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    let stamp=u64::try_from(time.as_nanos()).ok()?;
+    Some((stamp,md.len()))
+}
+fn lookup(path:&str,key:(u64,u64))->Option<Option<FileMeta>>{
+    let cache=CACHE.lock().unwrap_or_else(|e|e.into_inner());
+    cache.as_ref()?.get(path).filter(|(t,n,_)|(*t,*n)==key).map(|(_,_,m)|m.clone())
+}
+/// Can be called while the workspace is locked: never starts or waits for a
+/// parser. A stale snapshot means unknown metadata, not clean/invalid work.
+pub(super) fn cached(path:&str)->Option<FileMeta>{lookup(path,stamp(path)?).flatten()}
+/// Called as part of ingestion/restore on the same bytes used for extraction.
+pub(super) fn prime(path:&str,bytes:&[u8])->Option<FileMeta>{
+    let key=stamp(path)?;
+    if let Some(value)=lookup(path,key){return value}
+    let name=path.rsplit(['/','\\']).next().unwrap_or(path);
+    let value=super::parser_worker::file_meta(name,bytes);
+    if stamp(path)!=Some(key){return None}
+    let mut g=CACHE.lock().unwrap_or_else(|e|e.into_inner());
+    let cache=g.get_or_insert_with(HashMap::new);
+    if cache.len()>=2000 && !cache.contains_key(path){
+        if let Some(key)=cache.keys().next().cloned(){cache.remove(&key);}
     }
-    let md = std::fs::metadata(path).ok()?;
-    let mt = md.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
-    let size = md.len();
-    {
-        let g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((a, b, v)) = g.as_ref().and_then(|m| m.get(path)) {
-            if *a == mt && *b == size {
-                return v.clone();
-            }
-        }
-    }
-    let bytes = super::vault::read(path).ok()?;
-    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
-    let v = parse(&bytes, &name);
-    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    let m = g.get_or_insert_with(HashMap::new);
-    if m.len() > 2000 {
-        m.clear();
-    }
-    m.insert(path.to_string(), (mt, size, v.clone()));
-    v
+    cache.insert(path.to_owned(),(key.0,key.1,value.clone()));
+    value
+}
+/// Explicit single-file lookups, outside workspace locks.
+#[allow(dead_code,reason="Also used by isolated metadata comparison in the review domain")]
+pub fn read(path:&str)->Option<FileMeta>{
+    let key=stamp(path)?;
+    if let Some(v)=lookup(path,key){return v}
+    let bytes=super::vault::read_document(path).ok()?;
+    if stamp(path)!=Some(key){return None}
+    prime(path,&bytes)
 }
 
 #[cfg(test)]

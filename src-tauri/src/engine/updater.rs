@@ -1,8 +1,11 @@
 //! Stable Evalvium update channel. Windows stages only the exact current
-//! edition's verified official release executable. macOS/Linux use manual packages.
+//! edition's verified official release executable. No desktop updates are offered by the headless engine.
 use super::core::{now_s, Core};
-use super::json::{self, Json};
+use super::json::Json;
+#[cfg(any(windows, test))]
+use super::json;
 
+#[cfg(any(windows, test))]
 pub const REPO: &str = "ASpezio/Evalvium";
 #[cfg(any(windows, test))]
 pub const EXE_ASSET: &str = if cfg!(feature = "journal-only") {
@@ -20,7 +23,9 @@ const SETUP_ASSET: &str = if cfg!(feature = "journal-only") {
 } else {
     "Evalvium-Setup.exe"
 };
+#[cfg(any(windows, test))]
 const MIN_EXECUTABLE: u64 = 500_000;
+#[cfg(any(windows, test))]
 const MAX_ASSET: u64 = 512 * 1024 * 1024;
 /// Keep the entire version stamp in native binaries, independent of OS
 /// resources; black_box prevents the optimizer from retaining only its suffix.
@@ -32,6 +37,7 @@ fn current_version() -> &'static str {
         .and_then(|s| s.strip_suffix(';'))
         .unwrap_or("")
 }
+#[cfg(any(windows, test))]
 fn version_tuple(v: &str) -> Option<[u32; 3]> {
     let mut parts = [0; 3];
     let mut fields = v.split('.');
@@ -48,26 +54,32 @@ fn version_tuple(v: &str) -> Option<[u32; 3]> {
     }
     fields.next().is_none().then_some(parts)
 }
+#[cfg(any(windows, test))]
 pub fn newer(remote: &str, local: &str) -> bool {
     version_tuple(remote.strip_prefix('v').unwrap_or(remote))
         .zip(version_tuple(local.strip_prefix('v').unwrap_or(local)))
         .is_some_and(|(r, l)| r > l)
 }
+#[cfg(any(windows, test))]
 fn page_url(tag: &str) -> String {
     format!("https://github.com/{REPO}/releases/tag/{tag}")
 }
+#[cfg(any(windows, test))]
 fn asset_url(tag: &str, name: &str) -> String {
     format!("https://github.com/{REPO}/releases/download/{tag}/{name}")
 }
+#[cfg(any(windows, test))]
 fn latest_api() -> String {
     format!("https://api.github.com/repos/{REPO}/releases/latest")
 }
+#[cfg(any(windows, test))]
 fn github_headers() -> Vec<(String, String)> {
     vec![
         ("User-Agent".into(), "Evalvium".into()),
         ("Accept".into(), "application/vnd.github+json".into()),
     ]
 }
+#[cfg(any(windows, test))]
 fn release_tag(j: &Json) -> Result<(String, String), String> {
     let tag = j.get("tag_name").str_or("");
     let ver = tag
@@ -83,10 +95,12 @@ fn release_tag(j: &Json) -> Result<(String, String), String> {
     }
     Ok((tag, ver))
 }
+#[cfg(any(windows, test))]
 fn digest_hex(d: &str) -> Option<&str> {
     let s = d.strip_prefix("sha256:")?;
     (s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit())).then_some(s)
 }
+#[cfg(any(windows, test))]
 fn asset_size(a: &Json, min: u64) -> Option<u64> {
     let n = a.get("size").as_f64()?;
     (n.is_finite() && n.fract() == 0. && n >= min as f64 && n <= MAX_ASSET as f64)
@@ -94,6 +108,7 @@ fn asset_size(a: &Json, min: u64) -> Option<u64> {
 }
 /// Exact canonical URL, one non-ambiguous uploaded asset, integral bounded size
 /// and the release API's SHA-256. Never trust a browser-supplied alternate URL.
+#[cfg(any(windows, test))]
 fn verified_asset<'a>(j: &'a Json, tag: &str, name: &str, min: u64) -> Option<&'a Json> {
     let mut items = j
         .get("assets")
@@ -111,6 +126,9 @@ fn verified_asset<'a>(j: &'a Json, tag: &str, name: &str, min: u64) -> Option<&'
     }
     Some(a)
 }
+pub fn automatic_updates_available()->bool{
+    cfg!(windows) && crate::native_desktop_host() && super::enterprise::status().get("allow_updates").bool_or(true)
+}
 /// Нужно ли проверять при запуске: режим start — всегда, weekly — раз в 7 дней.
 pub fn due(settings: &Json) -> bool {
     let u = settings.get("updates");
@@ -121,8 +139,25 @@ pub fn due(settings: &Json) -> bool {
     }
 }
 
+fn headless_status() -> Json {
+    Json::obj()
+        .with("available", false)
+        .with("supported", false)
+        .with("current", current_version())
+}
+
 /// Последний релиз на GitHub.
+#[cfg(not(windows))]
+pub fn check(_: &Core) -> Result<Json, String> {
+    Ok(headless_status())
+}
+
+#[cfg(windows)]
 pub fn check(core: &Core) -> Result<Json, String> {
+    // The test server is not a desktop installation, even on Windows.
+    if !crate::native_desktop_host() {
+        return Ok(headless_status());
+    }
     let url = latest_api();
     let h = github_headers();
     let r = core
@@ -158,16 +193,7 @@ pub fn check(core: &Core) -> Result<Json, String> {
         return Err(format!("GitHub ответил ошибкой {}", r.status));
     }
     let j = json::parse(&r.body).map_err(|_| "Непонятный ответ GitHub".to_string())?;
-    #[cfg(windows)]
     let result = release_info(&j, current_version())?;
-    #[cfg(not(windows))]
-    let result = unix_release(
-        &j,
-        current_version(),
-        std::env::consts::OS,
-        std::env::consts::ARCH,
-        core.settings().get("ui_language").as_str() == Some("en"),
-    )?;
     // Публикация метаданных и загрузка EXE не атомарны. В этот момент
     // не сообщаем «уже последняя» и не откладываем следующую проверку на неделю.
     if result.get("pending").bool_or(false) {
@@ -185,55 +211,6 @@ pub fn check(core: &Core) -> Result<Json, String> {
     }
     core.save_settings();
     Ok(result.with("last_check", checked))
-}
-
-// A package manager or the user updates Unix app bundles. Never use Windows
-// download/apply, and never trust URLs or filenames supplied by release notes.
-#[cfg(any(not(windows), test))]
-fn unix_release(j: &Json, current: &str, os: &str, arch: &str, en: bool) -> Result<Json, String> {
-    let (tag, ver) = release_tag(j)?;
-    let upgrade = newer(&ver, current);
-    let mut out = Json::obj()
-        .with("available", false)
-        .with("manual", upgrade)
-        .with("pending", false)
-        .with("current", current)
-        .with("version", &ver)
-        .with("page", page_url(&tag));
-    if !upgrade {
-        return Ok(out);
-    }
-    let edition = if cfg!(feature = "checking-only") {
-        "Checking"
-    } else if cfg!(feature = "journal-only") {
-        "Journal"
-    } else {
-        "Full"
-    };
-    let extensions: &[(&str, &str)] = match (os, arch) {
-        ("macos", "aarch64" | "x86_64") => &[(arch, "dmg"), ("universal", "dmg")],
-        ("linux", "aarch64" | "x86_64") => &[(arch, "AppImage"), (arch, "deb")],
-        _ => &[],
-    };
-    let matching = extensions.iter().find_map(|(a, ext)| {
-        let name = format!("Evalvium-{edition}-{os}-{a}.{ext}");
-        verified_asset(j, &tag, &name, MIN_EXECUTABLE).map(|a| (asset_url(&tag, &name), a))
-    });
-    let text=match(en,matching.is_some()){
-        (true,true)=>format!("Version {ver} is available. Install the package for your system manually."),
-        (true,false)=>format!("Version {ver} is published, but no verified package for this system and edition is available yet."),
-        (false,true)=>format!("Вышла версия {ver}. Установите пакет для вашей системы вручную."),
-        (false,false)=>format!("Вышла версия {ver}, но проверенный пакет для вашей системы и редакции пока недоступен."),
-    };
-    if let Some((url, a)) = matching {
-        out.set("setup_url", url);
-        out.set("setup_digest", a.get("digest").clone());
-    } else {
-        out.set("setup_url", "");
-        out.set("pending", true);
-    }
-    out.set("message", text);
-    Ok(out)
 }
 
 #[cfg(any(windows, test))]
@@ -518,22 +495,24 @@ pub fn download(
     size: u64,
     digest: &str,
 ) -> Result<String, String> {
+    if !crate::native_desktop_host() {
+        return Err(headless_only(core));
+    }
     #[cfg(windows)]
     {
         download_windows(core, url, version, size, digest)
     }
     #[cfg(not(windows))]
     {
-        let _ = (core, url, version, size, digest);
-        Err(manual_only(core))
+        let _ = (url, version, size, digest);
+        Err(headless_only(core))
     }
 }
-#[cfg(not(windows))]
-fn manual_only(core: &Core) -> String {
+fn headless_only(core: &Core) -> String {
     if core.settings().get("ui_language").as_str() == Some("en") {
-        "Install your platform package manually.".into()
+        "The headless test server cannot install desktop updates.".into()
     } else {
-        "Установите пакет для своей системы вручную.".into()
+        "Стенд для тестирования не устанавливает обновления приложения.".into()
     }
 }
 
@@ -658,10 +637,13 @@ fn verified_stage(core: &Core, script: &str) -> Result<Prepared, String> {
 /// Apply only a receipt generated during this process. Execute the verified
 /// script from memory (encoded UTF-16), not a mutable file, including for UAC.
 pub fn apply_and_exit(core: &Core, script: &str) -> Result<(), String> {
+    if !crate::native_desktop_host() {
+        return Err(headless_only(core));
+    }
     #[cfg(not(windows))]
     {
         let _ = script;
-        return Err(manual_only(core));
+        return Err(headless_only(core));
     }
     #[cfg(windows)]
     {
@@ -1031,80 +1013,95 @@ mod tests {
     }
 
     #[test]
-    fn unix_only_verified_native_packages() {
-        let edition = if cfg!(feature = "checking-only") {
-            "Checking"
-        } else if cfg!(feature = "journal-only") {
-            "Journal"
-        } else {
-            "Full"
+    fn headless_ipc_never_contacts_release_service_stages_or_executes_updates() {
+        use super::super::{
+            api,
+            http::{HttpClient, HttpResponse},
         };
-        let name = |suffix: &str| format!("Evalvium-{edition}-{suffix}");
-        let mut assets = both();
-        assets.extend([
-            asset(&name("macos-universal.dmg"), TAG),
-            asset(&name("linux-x86_64.deb"), TAG),
-            asset(&name("linux-aarch64.AppImage"), TAG),
-        ]);
-        let j = release(TAG, assets);
-        for (os, arch, ext) in [
-            ("linux", "x86_64", ".deb"),
-            ("macos", "aarch64", ".dmg"),
-            ("macos", "x86_64", ".dmg"),
-            ("linux", "aarch64", ".AppImage"),
-            ("linux", "x86", ""),
-            ("windows", "x86_64", ""),
-        ] {
-            let r = unix_release(&j, "3.0.0", os, arch, true).unwrap();
-            assert!(r.get("manual").bool_or(false));
-            assert!(!r.get("available").bool_or(true));
-            assert!(r.get("url").is_null());
-            let url = r.get("setup_url").str_or("");
-            if ext.is_empty() {
-                assert!(url.is_empty());
-                assert!(r.get("pending").bool_or(false));
-            } else {
-                assert!(url.ends_with(ext));
-                assert_eq!(r.get("setup_digest").as_str(), Some(digest().as_str()));
-                assert!(!r.get("pending").bool_or(true));
+        use std::{path::Path, sync::Arc};
+        struct NoNetwork;
+        impl HttpClient for NoNetwork {
+            fn request(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[(String, String)],
+                _: Option<&str>,
+                _: u64,
+            ) -> Result<HttpResponse, String> {
+                panic!("headless update contacted the release service")
+            }
+            fn download(&self, _: &str, _: &Path, _: &dyn Fn(u64, u64)) -> Result<u64, String> {
+                panic!("headless update attempted a download")
             }
         }
-        let own = name("linux-x86_64.AppImage");
-        for bad in [
-            asset(&own, TAG).with("browser_download_url", "https://example.invalid/file"),
-            asset(&own, TAG).with("digest", "bad"),
-            asset(&own, TAG).with("state", "starter"),
-        ] {
-            let r =
-                unix_release(&release(TAG, vec![bad]), "3.0.0", "linux", "x86_64", false).unwrap();
-            assert!(r.get("setup_url").str_or("").is_empty());
-            assert!(r.get("pending").bool_or(false));
-        }
-    }
-    #[cfg(not(windows))]
-    #[test]
-    fn unix_ipc_never_stages_or_executes_even_canonical_windows_asset() {
-        use super::super::{api, http::StdHttp};
         let d = tempfile::tempdir().unwrap();
         let c = Core::new(
             d.path().to_owned(),
-            std::sync::Arc::new(StdHttp),
-            std::sync::Arc::new(|_, _| {}),
+            Arc::new(NoNetwork),
+            Arc::new(|_, _| {}),
         );
+        assert!(!automatic_updates_available());
         let req = Json::obj()
             .with("url", asset_url(TAG, EXE_ASSET))
             .with("version", VER)
             .with("size", SIZE)
             .with("digest", digest());
-        assert!(api::dispatch(&c, "update_download", &req.to_string()).is_err());
-        assert!(api::dispatch(
-            &c,
-            "update_apply",
-            &Json::obj().with("script", "updates/apply.ps1").to_string()
-        )
-        .is_err());
-        assert!(!d.path().join("updates").exists());
+        for (language, message) in [
+            (
+                "ru",
+                "Стенд для тестирования не устанавливает обновления приложения.",
+            ),
+            (
+                "en",
+                "The headless test server cannot install desktop updates.",
+            ),
+        ] {
+            c.set_ui_language(language).unwrap();
+            let checked = api::dispatch(&c, "update_check", "{}").unwrap();
+            let info = json::parse(&checked).unwrap();
+            assert_eq!(info.get("available").as_bool(), Some(false));
+            assert_eq!(info.get("supported").as_bool(), Some(false));
+            assert_eq!(info.get("current").as_str(), Some(current_version()));
+            assert_eq!(
+                api::dispatch(&c, "update_download", &req.to_string()).unwrap_err(),
+                message
+            );
+            assert_eq!(
+                api::dispatch(
+                    &c,
+                    "update_apply",
+                    &Json::obj().with("script", "updates/apply.ps1").to_string()
+                )
+                .unwrap_err(),
+                message
+            );
+            assert!(!d.path().join("updates").exists());
+        }
     }
+    #[test]
+    fn rebrand_release_uses_exact_edition_assets_and_rejects_same_or_older_version() {
+        // Historical migration contract: the published 2.6.4 bridge installs the
+        // corresponding setup for v3.0.0. A locally installed candidate with the
+        // same or higher version is not silently replaced or downgraded.
+        const TAG: &str = "v3.0.0";
+        let package = release(TAG, vec![asset(EXE_ASSET, TAG), asset(SETUP_ASSET, TAG)]);
+        assert_eq!(current_version(), env!("CARGO_PKG_VERSION"));
+        let update = release_info(&package, "2.6.4").unwrap();
+        assert!(update.get("available").bool_or(false));
+        assert_eq!(update.get("version").as_str(), Some("3.0.0"));
+        assert_eq!(
+            update.get("setup_url").as_str(),
+            Some(asset_url(TAG, SETUP_ASSET).as_str())
+        );
+        for installed in ["3.0.0", "3.1.0"] {
+            let info = release_info(&package, installed).unwrap();
+            assert!(!info.get("available").bool_or(true));
+            assert!(info.get("url").is_null());
+        }
+        assert!(compatible(&fixture("3.0.0"), "3.0.0"));
+    }
+
     #[test]
     fn versions_and_schedule() {
         assert!(newer("v3.10.0", "3.9.9"));

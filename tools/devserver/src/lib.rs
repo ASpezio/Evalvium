@@ -1,15 +1,7 @@
 //! Test-only adapter for the passive document parsers. No HTTP, storage or runtime.
 #![cfg(feature = "parser-fuzz")]
 
-#[allow(dead_code)]
-#[path = "../../../src-tauri/src/engine/mod.rs"]
-mod engine;
-fn journal_storage_fault(_: &std::path::Path, _: &str) {}
-
-fn journal_storage_full_fixture(_: &std::path::Path) -> bool {
-    false
-}
-const NATIVE_DESKTOP_HOST: bool = false;
+use evalvium_engine::engine;
 
 /// Select one known format and exercise its in-memory preview and text extraction.
 /// The target cannot choose file paths or call raster import/execution APIs.

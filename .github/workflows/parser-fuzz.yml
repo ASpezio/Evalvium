@@ -2,12 +2,8 @@ name: Passive parser fuzz
 on:
   pull_request:
     branches: [main]
-  push:
-    branches: [main]
-    paths:
-      - 'src-tauri/src/engine/**'
-      - 'tools/devserver/**'
-      - '.github/workflows/parser-fuzz.yml'
+  # main Release calls this existing qualification once and waits for it.
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '39 5 * * 2'

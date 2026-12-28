@@ -451,6 +451,7 @@ var PVBackendMessages = (() => {
     ["Неверный идентификатор вложения", "Invalid attachment identifier."],
     ["Неверный идентификатор объекта", "Incorrect object identifier"],
     ["Неверный ключ службы", "Wrong service key"],
+    ["IPC: ожидался объект", "IPC: expected an object"],
     ["Неверный номер изображения", "Incorrect image number"],
     ["Неверный номер или количество слайдов (предел: 512).", "Incorrect number or number of slides (limit: 512)."],
     ["Неверный размер шрифта", "Incorrect font size"],
@@ -1021,6 +1022,7 @@ var PVBackendMessages = (() => {
   // Only prefix fixed, authored detail-bearing errors. Preserve the suffix exactly.
   /** @type {Array<[string,string]>} */
   const prefixes = [
+    ["IPC: неверное поле ", "IPC: invalid field "],
     ["Не удалось сохранить: ", "Could not save: "],
     ["не удалось сохранить: ", "Could not save: "],
     ["Не удалось сохранить журнал: ", "Could not save the gradebook: "],

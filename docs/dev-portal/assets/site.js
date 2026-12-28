@@ -63,11 +63,13 @@
  }
  const d=$('#find'),inp=$('#find-input'),results=$('#find-results'),trigger=$('.search-trigger');
  function openSearch(){const topic=$('#topic-q');if(topic){setMenu(false);topic.focus();topic.select();return}if(!d||!d.showModal){location.href='search.html';return}setMenu(false);if(!d.open)d.showModal();render(results,inp.value);inp.focus();inp.select()}
+ const shortcut=trigger?.querySelector('kbd');
+ if(shortcut && /Mac|iPhone|iPad/.test(navigator.platform))shortcut.textContent='⌘ K';
  trigger?.addEventListener('click',e=>{if(d?.showModal&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey&&e.button===0){e.preventDefault();openSearch()}});
  inp?.addEventListener('input',()=>render(results,inp.value));
  inp?.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();d?.close();trigger?.focus();return}if(e.key==='ArrowDown'){const a=results.querySelector('a');if(a){e.preventDefault();a.focus()}}if(e.key==='Enter'){const a=results.querySelector('a');if(a){e.preventDefault();a.click()}}});
  d?.addEventListener('click',e=>{if(e.target===d){const r=d.getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)d.close()}});
- document.addEventListener('keydown',e=>{const edit=e.target.closest?.('input,textarea,select,[contenteditable=true]');if(!edit&&(e.key==='/'&&!e.ctrlKey&&!e.altKey||e.key.toLowerCase()==='k'&&(e.ctrlKey||e.metaKey))){e.preventDefault();openSearch()}});
+ document.addEventListener('keydown',e=>{const edit=e.target.closest?.('input,textarea,select,[contenteditable=true]');if(!edit&&!e.defaultPrevented&&!e.isComposing&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='k'&&(e.ctrlKey||e.metaKey)){e.preventDefault();openSearch()}});
  const full=$('#full-q'),fullResults=$('#full-results'),index=$('.topic-index');
  if(full){full.value=(new URLSearchParams(location.search).get('q')||'').slice(0,250);const change=()=>{const hasQ=!!full.value.trim();if(index)index.hidden=hasQ&&entries.length>0;render(fullResults,full.value,true)};full.addEventListener('input',change);change()}
  $$('.prose pre').forEach(pre=>{

@@ -68,6 +68,39 @@ window.TeacherAnalytics = (() => {
     const schemes=[...rubrics.values()];
     return {people,topics,schemes,samples,hist,graded,debts,dated,undated,dates:[...dates].sort(([a],[b])=>a.localeCompare(b)),columns:schemes.filter(r=>rubricId==null||rubricId===r.id).flatMap(r=>r.criteria.map((criterion,i)=>({r,criterion,i})))};
   }
+  // Compare only like-for-like: assignment, discipline, academic year, term,
+  // full ordered criterion structure, competency and criterion ordinal.
+  // Never infer an unmapped competency or count duplicate mapping rows.
+  function competency(group,topics){
+    const map=new Map(),people=group.students||[];
+    const selected=topics.filter(x=>x.kind!=="custom");
+    const identity=t=>[t.subject||"",year(t),t.semester||"",t.code_label||t.code||"",t.title||""];
+    const counts=new Map();
+    for(const t of selected){const k=JSON.stringify(identity(t));counts.set(k,(counts.get(k)||0)+1);}
+    for(const t of selected){
+      const task=identity(t);if(counts.get(JSON.stringify(task))!==1)continue;
+      for(const person of people){
+        const c=cell(person,t),snap=snapshot(c);if(!snap||snap.legacy)continue;
+        const seen=new Set(),matches=new Map();
+        for(const [i,r] of snap.rows.entries()){const key=JSON.stringify([r.name,r.max]);if(matches.has(key))matches.set(key,null);else matches.set(key,i);}
+        for(const row of c.learning?.scores||[]){
+          const j=matches.get(JSON.stringify([row.criterion,row.max])),code=row.code?.trim?.();if(!code||j==null)continue;
+          const item=snap.rows[j];if(item.points===null || item.points!==row.points)continue;
+          const key=JSON.stringify([task,snap.rows.map(x=>[x.name,x.max]),code,j]);if(seen.has(key))continue;seen.add(key);
+          const rec=map.get(key)||{criterion:item.name,code,task:titleOf(t),canCompare:task.every(Boolean),n:0,total:people.length,sum:0};
+          rec.sum+=100*item.points/item.max;rec.n++;map.set(key,rec);
+        }
+      }
+    }
+    function titleOf(t){return t.title||t.code_label||t.code||"";}
+    return map;
+  }
+  function competencePanel(a,b){
+    const rows=[...a].filter(([key,x])=>!b||(x.canCompare&&b.get(key)?.canCompare));
+    if(!rows.length)return '<p>'+T("Нет сопоставимых наблюдений с привязанными компетенциями.","No comparable observations with mapped competencies.")+'</p>';
+    const metric=x=>x?'<meter min="0" max="100" value="'+(x.sum/x.n)+'"></meter> '+fmt(x.sum/x.n)+'% · '+x.n+'/'+x.total:'—';
+    return '<p class="small muted">'+T("Процент от максимума критерия; n/N — есть балл / всего студентов. Отсутствие результата не равно нулю. Сравнение описательное, не рейтинг групп.","Percentage of criterion maximum; n/N = observed / enrolled. Missing is not zero. This is descriptive, not a group ranking.")+'</p><div class="ji-scroll" tabindex="0"><table class="tp-table"><thead><tr><th>'+T("Компетенция и критерий","Competency and criterion")+'</th><th>'+T("Выбранная группа","Selected group")+'</th>'+(b?'<th>'+T("Группа сравнения","Comparison group")+'</th>':'')+'</tr></thead><tbody>'+rows.slice(0,200).map(([k,x])=>'<tr><th scope="row">'+esc(x.code)+' · '+esc(x.criterion)+' · '+esc(x.task)+'</th><td>'+metric(x)+'</td>'+(b?'<td>'+metric(b.get(k))+'</td>':'')+'</tr>').join("")+'</tbody></table></div>'+(rows.length>200?'<p>'+T("Показаны первые 200 строк. Уточните фильтр.","Showing the first 200 rows. Narrow the filters.")+'</p>':'');
+  }
   function trendDate(c,t){
     // Use observed grade timestamps when present. Older journals sometimes have only an issue date.
     if(Number.isFinite(c?.date)&&c.date>0){
@@ -140,6 +173,7 @@ window.TeacherAnalytics = (() => {
       root.innerHTML='<p class="small muted">'+T("Текущая выборка журнала. Здесь можно менять фильтры, не затрагивая оценки.","Explore the current gradebook. Changing filters here never changes grades.")+'</p><div class="ta-fields">'+field("group",T("Группа","Group"))+field("year",T("Учебный год","Academic year"))+field("term",T("Семестр","Semester"))+field("subject",T("Предмет","Subject"))+
         field("assignment",T("Задание / тема","Assignment / topic"))+'</div><p class="small muted">'+T("Учебный год берётся из названия семестра или даты выдачи (сентябрь – август). При отсутствии этих данных год не указан.","Academic year comes from the semester name or the issue date (September to August). Otherwise it is unspecified.")+'</p>'+
         '<div class="ta-panels"><section><h3>'+T("Распределение оценок","Grade distribution")+'</h3><div data-ta-dist></div></section><section><h3>'+T("Динамика студента","Student trend")+'</h3>'+field("student",T("Студент","Student"))+'<div data-ta-trend></div></section></div>'+
+        '<section><h3>'+T("Компетенции и сравнение групп","Competencies and group comparison")+'</h3>'+field("compare",T("Сравнить с группой","Compare with group"))+'<div data-ta-skills></div></section>'+
         '<section><h3>'+T("Долги по журналу","Outstanding work")+'</h3>'+field("reason",T("Показать","Show"))+'<div data-ta-debts></div></section>'+
         '<section><h3>'+T("Карта критериев рубрики","Rubric criterion heatmap")+'</h3><p class="small muted">'+T("В каждой ячейке — процент от сохранённого максимума критерия. Итоговая оценка, в том числе ручная, не подставляется. Разные задания и составы рубрик не объединяются.","Each cell shows a percentage of the stored criterion maximum. Final grades, including manual grades, are never substituted. Distinct assignments and rubric layouts stay separate.")+'</p><div class="ta-actions">'+field("rubric",T("Рубрика","Rubric"))+'<button class="btn" type="button" data-ta-export></button></div><p class="small muted">'+T("В файле Excel будут имена студентов и баллы по критериям. Файл сохраняется только по выбранному вами пути.","The Excel file contains student names and criterion scores. It is saved only to the location you choose.")+'</p><div data-ta-matrix></div></section>';
       const node=k=>root.querySelector('[data-ta-'+k+']'),controls=Object.fromEntries([...root.querySelectorAll("[data-ta-field]")].map(el=>[el.dataset.taField,el])),buffer={};
@@ -165,6 +199,9 @@ window.TeacherAnalytics = (() => {
         const labels=["2–<3","3–<4","4–<5","5"];
         node("dist").innerHTML='<p class="small muted">'+T("Выставлено оценок: ","Recorded grades: ")+model.graded+'. '+T("Пустые, устаревшие, подставленные «2» и оценки, исключённые по правилам журнала, не учитываются.","Empty, stale and imputed grades, and grades excluded by gradebook rules, are not counted.")+'</p>'+model.hist.map((n,i)=>'<div class="ta-bar"><b>'+esc(labels[i])+'</b><span><i style="width:'+(model.graded?100*n/model.graded:0)+'%"></i></span><strong>'+n+'</strong></div>').join("");
         node("trend").innerHTML=trend(model,scope.term,scope.student);
+        choose("compare",view.groups.filter(x=>x.name!==g.name).map(x=>[x.name,x.name]),T("Без сравнения","No comparison"));
+        const other=view.groups.find(x=>x.name===scope.compare);
+        node("skills").innerHTML=competencePanel(competency(g,topics),other?competency(other,other.topics||[]):null);
         const debts=model.debts.filter(d=>!scope.reason||d.reason===scope.reason),per=20;
         scope.dp=Math.min(scope.dp,Math.max(0,Math.ceil(debts.length/per)-1));
         node("debts").innerHTML='<p class="small muted">'+T("Студент × задание: ","Student × topic: ")+debts.length+'. '+T("Основание берётся из правил журнала: пустая ячейка сама по себе не считается долгом.","Uses the gradebook’s outstanding-work rules. A blank cell alone does not count.")+'</p>'+
@@ -190,5 +227,5 @@ window.TeacherAnalytics = (() => {
     };
     api("journal",{learning:true,missing_two:false}).then(build).catch(e=>{if(active())root.textContent=String(e);});
   }
-  return {open,compute,workbook,year,observed};
+  return {open,compute,workbook,year,observed,competency};
 })();

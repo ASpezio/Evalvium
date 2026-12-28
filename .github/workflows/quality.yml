@@ -65,7 +65,7 @@ jobs:
           rustup component add llvm-tools-preview
           python3 ../quality/install_ci_tools.py "$RUNNER_TEMP/quality-tools" cargo-llvm-cov
           export PATH="$RUNNER_TEMP/quality-tools:$PATH"
-          cargo llvm-cov --locked --lcov --output-path coverage.lcov
+          cargo llvm-cov --workspace --locked --lcov --output-path coverage.lcov
           grep -q '^DA:' coverage.lcov
           grep -q '^SF:.*src-tauri/src/engine/' coverage.lcov
           cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"

@@ -232,6 +232,11 @@ fn rk(bits: u32) -> Res<f64> {
 }
 // RPN is rendered, never evaluated. Unknown, shared, array, named or external
 // expressions keep explicit provenance instead of presenting a made-up formula.
+#[cfg(not(feature = "journal-only"))]
+pub(super) fn passive_formula(tokens: &[u8]) -> bool {
+    expr(tokens).is_some()
+}
+
 fn expr(tokens: &[u8]) -> Option<String> {
     let mut i = 0;
     let mut stack: Vec<String> = Vec::new();

@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(super) struct El {
+pub(crate) struct El {
     pub name: String,
     attrs: BTreeMap<String, String>,
     pub kids: Vec<El>,
@@ -71,7 +71,7 @@ fn add(el: El, stack: &mut [El], root: &mut Option<El>) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn parse(s: &str) -> Result<El, String> {
+pub(crate) fn parse(s: &str) -> Result<El, String> {
     let mut s = s.trim_start_matches('\u{feff}');
     let mut stack: Vec<El> = Vec::new();
     let mut root = None;

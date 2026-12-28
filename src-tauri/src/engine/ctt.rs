@@ -56,16 +56,68 @@ fn indices(mut pairs: Vec<(f64, f64)>) -> Json {
         .with("weak", r.is_some_and(|x| x < 0.1))
 }
 
+/// Raw-score alpha, not item reliability and not proof of validity. Sample
+/// variance denominators cancel. Negative estimates are data, not zero.
+fn reliability(rows: &[Vec<f64>]) -> Json {
+    let n = rows.len();
+    let k = rows.first().map_or(0, Vec::len);
+    let result = Json::obj().with("n", n).with("k", k);
+    let unavailable = |reason: &str| {
+        result
+            .clone()
+            .with("alpha", Json::Null)
+            .with("reason", reason)
+    };
+    if n < 5 {
+        return unavailable("small_sample");
+    }
+    if k < 2 {
+        return unavailable("one_item");
+    }
+    if rows
+        .iter()
+        .any(|r| r.len() != k || r.iter().any(|v| !v.is_finite()))
+    {
+        return unavailable("incomplete");
+    }
+    let mut means = vec![0.; k];
+    let mut total_mean = 0.;
+    let mut total_ss = 0.;
+    let mut items_ss = 0.;
+    for (i, row) in rows.iter().enumerate() {
+        let count = (i + 1) as f64;
+        for (m, x) in means.iter_mut().zip(row) {
+            let d = x - *m;
+            *m += d / count;
+            items_ss += d * (x - *m);
+        }
+        let t = row.iter().sum::<f64>();
+        let d = t - total_mean;
+        total_mean += d / count;
+        total_ss += d * (t - total_mean);
+    }
+    if total_ss <= 0. {
+        return unavailable("constant_total");
+    }
+    let alpha = k as f64 / (k - 1) as f64 * (1. - items_ss / total_ss);
+    if !alpha.is_finite() {
+        return unavailable("non_finite");
+    }
+    result.with("alpha", alpha).with("reason", "")
+}
+
 pub fn analyze(core: &Core, p: &Json) -> Json {
     let group = p.get("group").str_or("");
     let subject = p.get("subject").str_or("");
     let st = core.settings();
     let ws = core.ws.lock().unwrap_or_else(|e| e.into_inner());
-    let mut sets = BTreeMap::<(String, String), Vec<Vec<f64>>>::new();
+    let mut sets = BTreeMap::<(String, String, String), Vec<Vec<f64>>>::new();
+    let mut last = BTreeMap::<(String, String, String), (u64, String, String, Vec<f64>)>::new();
     // Для межзаданных показателей нужен один и тот же комплект работ.
     // Повторные попытки учитываем по последней завершённой проверке.
-    let mut participants = BTreeMap::<String, BTreeMap<String, (u64, String, f64)>>::new();
-    let mut tasks = std::collections::BTreeSet::new();
+    let mut participants =
+        BTreeMap::<(String, String), BTreeMap<String, (u64, String, f64)>>::new();
+    let mut tasks = BTreeMap::<String, std::collections::BTreeSet<String>>::new();
     let mut excluded = 0;
     for w in &ws.works {
         if w.group != group {
@@ -114,27 +166,69 @@ pub fn analyze(core: &Core, p: &Json) -> Json {
             .iter()
             .map(|c| c.get("points").f64_or(0.))
             .sum::<f64>();
-        tasks.insert(set.id.clone());
+        tasks
+            .entry(w.semester.clone())
+            .or_default()
+            .insert(set.id.clone());
+        let authors = core.authors(&ws, w).0;
+        if authors.len() == 1 && !authors[0].trim().is_empty() {
+            let key = (w.semester.clone(), set.id.clone(), authors[0].clone());
+            let stamp = (o.checked_at, w.id.as_str());
+            if last
+                .get(&key)
+                .is_none_or(|old| (old.0, old.1.as_str()) < stamp)
+            {
+                last.insert(
+                    key,
+                    (
+                        o.checked_at,
+                        w.id.clone(),
+                        schema.clone(),
+                        criteria
+                            .iter()
+                            .map(|c| c.get("points").f64_or(0.))
+                            .collect(),
+                    ),
+                );
+            }
+        }
         for student in core
             .authors(&ws, w)
             .0
             .into_iter()
             .filter(|s| !s.trim().is_empty())
         {
-            let results = participants.entry(student).or_default();
+            let results = participants
+                .entry((w.semester.clone(), student))
+                .or_default();
             if results.get(&set.id).is_none_or(|old| old.0 <= o.checked_at) {
                 results.insert(set.id.clone(), (o.checked_at, schema.clone(), points));
             }
         }
-        sets.entry((set.id.clone(), schema)).or_default().push(
-            criteria
-                .iter()
-                .map(|c| c.get("points").f64_or(0.))
-                .collect(),
-        );
+        sets.entry((w.semester.clone(), set.id.clone(), schema))
+            .or_default()
+            .push(
+                criteria
+                    .iter()
+                    .map(|c| c.get("points").f64_or(0.))
+                    .collect(),
+            );
+    }
+    let mut schema_counts = BTreeMap::<(String, String), usize>::new();
+    for (term, set, _) in sets.keys() {
+        *schema_counts
+            .entry((term.clone(), set.clone()))
+            .or_default() += 1;
     }
     let mut rows = Json::arr();
-    for ((id, schema), cases) in sets {
+    for ((semester, id, schema), cases) in sets {
+        let individuals = last
+            .iter()
+            .filter(|((term, set, _), (_, _, sig, _))| {
+                *term == semester && *set == id && *sig == schema
+            })
+            .map(|(_, (_, _, _, row))| row.clone())
+            .collect::<Vec<_>>();
         let signature = schema;
         let schema = super::json::parse(&signature).unwrap_or_default();
         let max = schema
@@ -160,12 +254,24 @@ pub fn analyze(core: &Core, p: &Json) -> Json {
                     .with("max", m),
             )
         }
+        let task_count = tasks[&semester].len();
         let pairs = participants
-            .values()
-            .filter(|r| tasks.len() > 1 && r.len() == tasks.len())
+            .iter()
+            .filter(|((term, _), _)| *term == semester)
+            .map(|(_, r)| r)
+            .filter(|r| task_count > 1 && r.len() == task_count)
             .filter_map(|r| {
                 let (_, shape, score) = r.get(&id)?;
-                if *shape != signature {
+                if *shape != signature
+                    || r.keys().any(|other| {
+                        *other != id
+                            && schema_counts
+                                .get(&(semester.clone(), other.clone()))
+                                .copied()
+                                .unwrap_or(0)
+                                != 1
+                    })
+                {
                     return None;
                 }
                 let rest = r.values().map(|v| v.2).sum::<f64>() - score;
@@ -178,6 +284,8 @@ pub fn analyze(core: &Core, p: &Json) -> Json {
             Json::obj()
                 .with("other", other)
                 .with("extreme", p > 0.95 || p < 0.05)
+                .with("semester", semester)
+                .with("reliability", reliability(&individuals))
                 .with("set", id)
                 .with("max", max)
                 .with("n", cases.len())
@@ -197,4 +305,23 @@ fn discrimination_and_ties() {
     assert!(v.get("r").is_null() && v.get("d").is_null() && v.get("extreme").bool_or(false));
     let v = indices(vec![(0., 1.), (1., 1.), (1., 3.), (1., 4.)]);
     assert_eq!(v.get("d").as_f64(), Some(0.5));
+}
+
+#[test]
+fn raw_alpha_excludes_incomparable_and_undefined() {
+    let alpha = |rows: &[Vec<f64>]| reliability(rows).get("alpha").as_f64();
+    let rows = (1..=5)
+        .map(|i| vec![i as f64, i as f64])
+        .collect::<Vec<_>>();
+    assert_eq!(alpha(&rows), Some(1.));
+    assert_eq!(alpha(&rows[..4]), None);
+    assert_eq!(alpha(&vec![vec![2.]; 5]), None);
+    assert_eq!(alpha(&vec![vec![2., 1.]; 5]), None);
+    let inverse = (1..=5)
+        .map(|i| vec![i as f64, 10. - i as f64 * 0.5])
+        .collect::<Vec<_>>();
+    assert!((alpha(&inverse).unwrap() + 8.).abs() < 1e-10);
+    let mut broken = rows;
+    broken[2].clear();
+    assert_eq!(alpha(&broken), None);
 }

@@ -126,6 +126,11 @@ function Install-Edition([string]$Id, [string]$Dir, [string]$Seed, [string[]]$Pa
     if ([IO.File]::ReadAllText("$Dir\proverka-mode.txt") -cne $Seed) { throw "В $Dir ожидался маркер $Seed" }
     $app = Join-Path $Dir $spec.Exe
     if ((Get-FileHash -LiteralPath $app).Hash -ne (Get-FileHash (Join-Path $dist $spec.Exe)).Hash) { throw "Установлен не $($spec.Exe)" }
+    if ($env:EVALVIUM_REQUIRE_PACKAGED_PDF -eq '1') {
+        python (Join-Path $project 'tools/ci/pdfium_package.py') selftest-windows windows-x86_64 $env:EVALVIUM_PDFIUM_STAGE_DIR $app
+        if ($LASTEXITCODE) { throw "Нативный PDF в установленном $Id не прошёл проверку" }
+    }
+
     if ((Get-FileHash "$Dir\ИНСТРУКЦИЯ.md").Hash -ne (Get-FileHash (Join-Path $project $spec.Manual)).Hash) { throw "Чужая справка в $Dir" }
     $extra = Get-ChildItem -LiteralPath $Dir -Recurse -File -Filter '*.exe' | Where-Object { $_.FullName -notin $app,"$Dir\Evalvium-Uninstall.exe" }
     if ($extra) { throw "Лишние EXE: $extra" }

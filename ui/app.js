@@ -47,6 +47,11 @@ async function devHeaders() {
   return { "X-Proverka-Session": devSession, "Content-Type": "application/json" };
 }
 
+// Shared Rust wire records for migrated commands. The transport still owns
+// edition checks, errors, toasts and native-vs-HTTP selection.
+const desktopCommands = () => import("./modules/desktop-commands.mjs");
+const appInfoRequest = () => desktopCommands().then(commands => commands.appInfo(api));
+const saveTextRequest = options => desktopCommands().then(commands => commands.saveText(api, options));
 async function api(method, payload = {}) {
   // часовой пояс компьютера: даты в ведомости и время сдачи из архивов Moodle
   payload = { ...payload, tz: -new Date().getTimezoneOffset() };
@@ -343,48 +348,127 @@ function simpleModal(title, body, { width = 640, foot = "", canDismiss = () => t
   return { el: m, close };
 }
 
-// The archive contains exactly the JSON shown here. Opening Issues is a separate action.
+// Отчёт содержит ровно показанный JSON. Сетевой запрос не запускается при открытии окна.
 let diagnosticNotified = false;
 async function openDiagnostic() {
   const d = await api("diagnostic_status");
-  const m = simpleModal(checkingText("Локальный отчёт об ошибке", "Local error report"), `
-    <label><input id="diagOn" type="checkbox" ${d.enabled ? "checked" : ""}> ${checkingText("Запоминать категории ошибок на этом компьютере", "Record error categories on this computer")}</label>
-    <p class="small">${checkingText("Только сбой Rust или ошибка чтения документа. Без имён, путей, времени, журналов, файлов, текста исключения и ключей. При выключении отметки удаляются.", "Only Rust crashes and document-read errors are counted. No names, paths, timestamps, gradebooks, files, exception text or keys are recorded. Turning this off clears the records.")}</p>
-    <p id="diagNote"></p><pre id="diagPreview" class="small" style="white-space:pre-wrap"></pre>`,
-    {foot:checkingText('<button class="btn ghost" id="diagIssues">Открыть GitHub Issues ↗</button><button class="btn primary" id="diagSave">Сохранить ZIP…</button>', "<button class=\"btn ghost\" id=\"diagIssues\">Open GitHub Issues ↗</button><button class=\"btn primary\" id=\"diagSave\">Save ZIP…</button>")});
-  const get = id => m.el.querySelector("#"+id);
-  let reviewed = "";
-  async function render(on) {
-    reviewed = "";
-    get("diagSave").disabled = true;
-    get("diagPreview").textContent = "";
-    get("diagNote").textContent = on ? checkingText("В ZIP будет только diagnostics.json. Ничего не отправляется автоматически:", "The ZIP contains only diagnostics.json. Nothing is sent automatically:") : checkingText("Диагностика отключена. Ничего не записывается.", "Diagnostics are off. Nothing is being recorded.");
-    if (on) {
-      reviewed = (await api("diagnostic_preview")).text;
-      get("diagPreview").textContent = reviewed;
-      get("diagSave").disabled = false;
+  const t = checkingText;
+  const m = simpleModal(t("Состояние системы","System status"), `
+    <p class="small">${t("Локальная диагностика. Здесь показываются замеры системы и состояние модулей. Никакие работы или настройки подключения не отправляются.","Local diagnostics show measured system resources and module status. No submissions or connection settings are uploaded.")}</p>
+    <div class="row wrap"><button class="btn sm" type="button" id="diagRefresh">${t("Обновить состояние","Refresh status")}</button>
+    <button class="btn sm" type="button" id="diagProbe" hidden>${t("Проверить подключение к модели…","Test model connection…")}</button></div>
+    <p class="small" role="status" id="diagSystemStatus"></p><div id="diagSystem"></div>
+    <label><input id="diagOn" type="checkbox" ${d.enabled ? "checked" : ""}> ${t("Запоминать категории ошибок и разрешить локальный отчёт","Record error categories and enable the local report")}</label>
+    <p class="small">${t("В отчёте только категории и числа из этого снимка, версии программ и сведения о сбоях Rust/парсера. Без имён, названий моделей, путей, адресов API, ключей, журналов или документов. При отключении отметки ошибок удаляются.","The report contains only categories and figures from this snapshot, application versions, and Rust/parser error categories. No names, model names, paths, API URLs, keys, gradebooks or documents. Turning this off clears error markers.")}</p>
+    <p id="diagNote"></p><details id="diagDetails" open><summary>${t("Точный состав отчёта (JSON)","Exact report contents (JSON)")}</summary><pre id="diagPreview" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:18rem;overflow:auto" tabindex="0"></pre></details>`,
+    {foot:t('<button class="btn ghost" id="diagIssues">Открыть GitHub Issues ↗</button><button class="btn primary" id="diagSave">Сохранить ZIP…</button>', '<button class="btn ghost" id="diagIssues">Open GitHub Issues ↗</button><button class="btn primary" id="diagSave">Save ZIP…</button>')});
+  const get=id=>m.el.querySelector("#"+id);
+  const known={
+    not_detected:["не найдено в стандартном размещении","not detected in the standard location"],
+    detected:["обнаружено; не проверено в работе","detected; not functionally tested"],
+    unavailable:["недоступно","unavailable"],unknown:["не удалось определить","unknown"],
+    isolation_detected:["компоненты изоляции обнаружены, работа не проверена","isolation components detected, not functionally tested"],
+    office_window:["снимок окна Office (требуется разрешение ОС)","Office window capture (OS permission required)"],
+    office_pdf:["экспорт открытого документа в PDF","export an open document to PDF"],
+    slide_export:["вид PowerPoint","PowerPoint view"],
+    not_integrated:["не подключено как референс","not integrated as a reference renderer"],
+    not_tested:["подключение не проверялось","connection not tested"],
+    reachable:["API отвечает","API reachable"],
+    model_listed:["API отвечает, выбранная модель есть в списке","API reachable, selected model listed"],
+    model_not_listed:["API отвечает, выбранной модели нет в ответе","API reachable, selected model not listed"],
+    unreachable:["API недоступен или не ответил","API unreachable or timed out"],
+    authorization_failed:["отказ в доступе (401/403)","authorization failed (401/403)"],
+    address_rejected:["адрес не разрешён для передачи учётных данных","address not allowed for credentials"],
+    http_error:["ошибка или переадресация HTTP","HTTP error or redirect"],
+    bad_response:["не удалось прочитать список","invalid model list"],
+    not_configured:["не настроено","not configured"],
+    not_applicable:["не применяется в текущем модуле","not applicable in the current module"],
+    locked:["профиль закрыт","profile locked"],
+    unsupported:["платформа не поддерживается","unsupported platform"],
+    synthetic_passed:["тестовый RTF прочитан в ограниченном процессе","synthetic RTF read in the restricted worker"],
+    isolation_or_read_failed:["изоляция или чтение тестового файла не прошли","worker isolation or synthetic read failed"],
+    measured:["получены замеры","measured"],shared_ram:["общая память (без отдельной VRAM)","unified memory (no separate VRAM)"],
+    readable:["читается","readable"],read_failed:["ошибка чтения","read failed"],unsaved:["есть несохранённые изменения","unsaved changes"],
+    verified:["проверена","verified"],unreadable:["повреждена","unreadable"],none:["нет","none"],check_failed:["ошибка проверки","check failed"],
+    publication_pending:["публикация ещё не завершена","publication pending"],repository_unavailable:["репозиторий недоступен","repository unavailable"],
+    update_available:["обнаружено обновление","update available"],checked:["проверено","checked"],download_completed:["загрузка завершена","download completed"],
+    install_requested:["установка запрошена","installation requested"],download_failed:["ошибка загрузки","download failed"],install_failed:["ошибка установки","install failed"],
+    not_observed:["в этом запуске ещё не проверялось","not observed in this session"],
+    start:["при запуске","on launch"],weekly:["еженедельно","weekly"],manual:["вручную","manual"],
+  };
+  const label=code=>{const x=known[code];return Array.isArray(x)?t(x[0],x[1]):t("неизвестно","unknown");};
+  const mem=n=>typeof n==="number"&&Number.isFinite(n)&&n>=0?`${(n/1024).toFixed(1)} ${t("ГиБ","GiB")}`:t("неизвестно","unknown");
+  const detectedNames={word:"Microsoft Word",excel:"Microsoft Excel",powerpoint:"Microsoft PowerPoint",libreoffice:"LibreOffice"};
+  let reviewed="", busy=false;
+  get("diagSave").disabled=true;
+  /* @edition checking */
+  get("diagProbe").hidden=!AppModules.checking();
+  /* @end */
+  function showSystem(s) {
+    const el=get("diagSystem");el.replaceChildren();
+    function line(title,description){
+      const section=document.createElement("section"),head=document.createElement("strong"),body=document.createElement("p");
+      section.className="card";section.style.marginBlock=".45rem";head.textContent=title;body.textContent=description;body.className="small";body.style.marginBottom="0";section.append(head,body);el.append(section);
     }
+    const h=s.hardware||{},cards=h.gpu_memory||[];
+    line(t("Оперативная память и VRAM","RAM and VRAM"),`${mem(h.ram_mib)} · ${t("доступно","available")}: ${mem(h.ram_available_mib)}\nVRAM: ${cards.length?cards.map((v,i)=>`#${i+1}: ${mem(v.total_mib)} (${t("свободно","free")}: ${mem(v.available_mib)})`).join("; "):label(h.gpu_memory_status)}`);
+    /* @edition checking */
+    if(AppModules.checking()){
+      const providers={ollama:"Ollama",llamacpp:"llama.cpp",lmstudio:"LM Studio",anthropic:"Anthropic",compatible:t("Совместимый API","Compatible API")};
+      line(t("Модель","Model"),`${providers[s.model?.provider_type]?providers[s.model.provider_type]+" · ":""}${label(s.model?.status)}${s.model?.model_configured===false?" · "+t("модель не указана","model not selected"):""}\n${t("Проверка API не генерирует ответы и не доказывает способность модели оценивать работы.","The API check does not generate responses or prove grading capability.")}`);
+    }
+    /* @end */
+    line(t("Office и LibreOffice","Office and LibreOffice"),(s.office||[]).map(x=>`${detectedNames[x.name]||t("Пакет","Package")}${x.version?" "+x.version:""}: ${label(x.status)} · ${label(x.reference)}`).join("\n")||t("Не удалось определить","Unknown"));
+    /* @edition journal */
+    if(AppModules.journal()){
+      const j=s.journal||{};line(t("База и резервная копия","Database and snapshot"),j.status==="checked"?`${j.storage==="sqlite"?"SQLite":j.storage==="json"?"JSON":label("unknown")} · ${label(j.journal)} · ${t("Версия журнала","Snapshot")}: ${label(j.latest_snapshot)}`:label(j.status));
+    }
+    /* @end */
+    line(t("Изоляция документов","Document isolation"),label(s.parser?.status)+" · "+t("Проверяется только чтение вымышленного документа, не безопасность каждого возможного файла.","Checks only a synthetic document, not the safety of every possible input."));
+    const pdf=s.parser?.pdf_native||{};line(t("PDF: изолированный ридер","PDF: confined reader"),pdf.available?t("PDFium: реальный тест текста и растра пройден.","PDFium: actual text and raster self-test passed."):(pdf.reason||t("Недоступен. Обычный просмотр не означает защищённую подготовку к оценке.","Unavailable. Standard viewing does not imply confined grading preparation.")));
+    const license=document.createElement("details"),summary=document.createElement("summary"),notice=document.createElement("pre");summary.textContent=t("Лицензии PDFium","PDFium licenses");notice.className="small";notice.style.cssText="max-height:18rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text";license.append(summary,notice);el.append(license);let loaded=false;license.addEventListener("toggle",async()=>{if(!license.open||loaded)return;loaded=true;notice.textContent=t("Читаю уведомления о лицензиях…","Reading license notices…");try{notice.textContent=(await api("pdf_native_notices",{})).text||"";}catch(e){notice.textContent=String(e);loaded=false;}});
+
+    const u=s.updater||{};
+    line(t("Обновления","Updates"),`${u.allowed?(u.automatic_install?t("Автоустановка доступна для подходящих подписанных пакетов","Automatic installation available for eligible signed packages"):t("Ручная установка","Manual installation")):t("Отключено политикой","Disabled by policy")} · ${label(u.mode)} · ${label(u.this_session)} · ${u.checked_before?t("ранее выполнялась проверка","checked before"):t("нет сохранённой проверки","no saved check")}`);
+    for(const p of el.querySelectorAll("p"))p.style.whiteSpace="pre-line";
   }
-  await render(d.enabled);
-  get("diagOn").onchange = async e => {
-    const b = e.target; b.disabled = true;
-    try {
-      const current = await api("diagnostic_set", {enabled:b.checked});
-      await render(current.enabled);
-      if(!current.enabled) diagnosticNotified = false;
-    } catch (x) { b.checked = !b.checked; toast(String(x), "err"); }
-    finally { b.disabled = false; }
+  async function render(on){
+    reviewed="";get("diagSave").disabled=true;get("diagPreview").textContent="";
+    get("diagDetails").hidden=!on;
+    get("diagNote").textContent=on?t("В ZIP будет только показанный diagnostics.json. Ничего не отправляется автоматически.","The ZIP contains only the displayed diagnostics.json. Nothing is sent automatically."):t("Отчёт и запоминание ошибок отключены. Текущее состояние можно посмотреть без включения отчёта.","Report and recording are disabled. You can still view current status.");
+    if(on){reviewed=(await api("diagnostic_preview")).text;get("diagPreview").textContent=reviewed;get("diagSave").disabled=false;}
+  }
+  async function collect(probe=false){
+    if(busy||!m.el.isConnected)return;
+    busy=true;get("diagRefresh").disabled=true;get("diagProbe").disabled=true;get("diagOn").disabled=true;get("diagSave").disabled=true;
+    get("diagSystemStatus").textContent=t("Проверяю состояние…","Checking status…");
+    try{const s=await api("diagnostic_system",{probe_model:probe,confirmed:probe});if(m.el.isConnected){showSystem(s);get("diagSystemStatus").textContent=t("Замеры выполнены. Обновите их при необходимости.","Snapshot collected. Refresh it when needed.");await render(get("diagOn").checked);}}
+    catch{if(m.el.isConnected){get("diagSystemStatus").textContent=t("Не удалось собрать новый снимок состояния. Попробуйте ещё раз.","Could not collect a new snapshot. Please retry.");get("diagSystem").replaceChildren();reviewed="";get("diagSave").disabled=true;get("diagPreview").textContent="";}}
+    finally{busy=false;if(m.el.isConnected){get("diagRefresh").disabled=false;get("diagProbe").disabled=false;get("diagOn").disabled=false;}}
+  }
+  get("diagRefresh").onclick=()=>collect(false);
+  /* @edition checking */
+  get("diagProbe").onclick=async()=>{
+    if(!busy && await askConfirm(t("Отправить один запрос списка моделей на настроенный API с его учётными данными? Работы, промпты и тексты не передаются. Генерация не запускается. В отчёте остаётся только категория результата.","Send one model-list request to the configured API using its configured credentials? No submissions, prompts or texts are sent. No generation runs. Only the result category enters the report."),{title:t("Проверка подключения","Connection test"),ok:t("Проверить","Test")})) await collect(true);
   };
-  get("diagSave").onclick = async () => {
-    const path = await pickSave(checkingText("Evalvium — диагностика.zip", "Evalvium diagnostics.zip"), "zip");
-    if (!path) return;
-    try {
-      await api("diagnostic_save", {path, reviewed, confirmed:true});
-      showSavedResult(checkingText("Отчёт об ошибке", "Error report"), path, checkingText("ZIP сохранён локально. Если хотите поделиться им, прикрепите его к GitHub Issue самостоятельно.", "ZIP saved locally. To share it, attach it to a GitHub issue yourself."));
-    } catch(e) { toast(String(e), "err"); await render(get("diagOn").checked); }
+  /* @end */
+  get("diagOn").onchange=async e=>{
+    const b=e.target;b.disabled=true;get("diagSave").disabled=true;
+    try{const current=await api("diagnostic_set",{enabled:b.checked});if(!current.enabled)diagnosticNotified=false;await render(current.enabled);}
+    catch(x){b.checked=!b.checked;toast(String(x),"err");}finally{b.disabled=false;}
   };
-  get("diagIssues").onclick = () => api("open_url", {url:"https://github.com/ASpezio/Evalvium/issues/new/choose"}).catch(e=>toast(String(e),"err"));
+  get("diagSave").onclick=async()=>{
+    const expected=reviewed;
+    if(!expected||!await askConfirm(t("Сохранить показанный обезличенный JSON одним ZIP-файлом? Передача в интернет выполняется только вами.","Save the displayed redacted JSON in a ZIP file? Only you decide whether to share it online."),{ok:t("Сохранить","Save")}))return;
+    if(expected!==reviewed||busy)return;
+    const path=await pickSave(t("Evalvium — диагностика.zip","Evalvium diagnostics.zip"),"zip");if(!path||expected!==reviewed||busy)return;
+    try{await api("diagnostic_save",{path,reviewed:expected,confirmed:true});showSavedResult(t("Отчёт о состоянии","System report"),path,t("ZIP сохранён локально. При желании прикрепите его к GitHub Issue самостоятельно.","ZIP saved locally. If desired, attach it to a GitHub issue yourself."));}
+    catch(e){toast(String(e),"err");await render(get("diagOn").checked);}
+  };
+  get("diagIssues").onclick=()=>api("open_url",{url:"https://github.com/ASpezio/Evalvium/issues/new/choose"}).catch(e=>toast(String(e),"err"));
+  await collect(false);
 }
+
 async function checkDiagnosticNotice() {
   if (document.hidden || diagnosticNotified) return;
   try {
@@ -1168,72 +1252,6 @@ const b64ToBytes = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 /* @edition checking */
 const jpegB64 = (canvas) => canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
 
-async function renderPdfPage(doc, n) {
-  const page = await doc.getPage(n);
-  const vp1 = page.getViewport({ scale: 1 });
-  const scale = Math.min(2.5, 1600 / Math.max(vp1.width, vp1.height));
-  const vp = page.getViewport({ scale });
-  const c = document.createElement("canvas");
-  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-  const ctx = c.getContext("2d");
-  ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-  await page.render({ canvasContext: ctx, viewport: vp }).promise;
-  return jpegB64(c);
-}
-
-/** Рисунки из PDF с текстом: скриншоты, схемы, фото. Берём сами изображения со страниц
- *  (значки и линии пропускаем); не удалось достать картинку — отрисовываем страницу целиком. */
-async function pdfFigures(pdfjs, doc, limit = 20) {
-  const OPS = pdfjs.OPS, out = [], seen = new Set();
-  let total = 0;
-  const objOf = (page, id) => new Promise((res) => {
-    const store = id.startsWith("g_") ? page.commonObjs : page.objs;
-    const t = setTimeout(() => res(null), 4000);
-    try { store.get(id, (o) => { clearTimeout(t); res(o); }); } catch (e) { clearTimeout(t); res(null); }
-  });
-  const toJpeg = (img) => {
-    const w = img.width || img.bitmap?.width, h = img.height || img.bitmap?.height;
-    if (!w || !h) return null;
-    const k = Math.min(1, 2000 / Math.max(w, h));
-    const c = document.createElement("canvas");
-    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-    const ctx = c.getContext("2d");
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, c.width, c.height);
-    if (img.bitmap) ctx.drawImage(img.bitmap, 0, 0, c.width, c.height);
-    else if (img.data) {
-      const id = new ImageData(w, h), d = id.data, src = img.data;
-      if (src.length >= w * h * 4) d.set(src.subarray(0, w * h * 4));
-      else if (src.length >= w * h * 3) for (let i = 0, j = 0; i < w * h; i++, j += 3) { d[i * 4] = src[j]; d[i * 4 + 1] = src[j + 1]; d[i * 4 + 2] = src[j + 2]; d[i * 4 + 3] = 255; }
-      else { const row = (w + 7) >> 3; for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const v = src[y * row + (x >> 3)] & (128 >> (x & 7)) ? 255 : 0, o = (y * w + x) * 4; d[o] = d[o + 1] = d[o + 2] = v; d[o + 3] = 255; } }
-      const t = document.createElement("canvas"); t.width = w; t.height = h; t.getContext("2d").putImageData(id, 0, 0);
-      ctx.drawImage(t, 0, 0, c.width, c.height);
-    } else return null;
-    return jpegB64(c);
-  };
-  for (let i = 1; i <= doc.numPages; i++) {
-    let page, ops;
-    try { page = await doc.getPage(i); ops = await page.getOperatorList(); } catch (e) { continue; }
-    let pageNeedsRender = false;
-    for (let k = 0; k < ops.fnArray.length; k++) {
-      const fn = ops.fnArray[k], a = ops.argsArray[k];
-      let img = null, key = "";
-      if (fn === OPS.paintImageXObject || fn === OPS.paintImageXObjectRepeat) { key = String(a[0]); if (seen.has(key)) continue; seen.add(key); img = { id: key, w: a[1], h: a[2] }; }
-      else if (fn === OPS.paintInlineImageXObject) img = { inline: a[0], w: a[0]?.width, h: a[0]?.height };
-      else continue;
-      if (img.w && img.h && (img.w < 90 || img.h < 60 || img.w * img.h < 20000)) continue; // значки, маркеры, линии
-      total++;
-      if (out.length >= limit) continue;
-      const o = img.inline || (await objOf(page, img.id));
-      if (o && (o.width || o.bitmap) && ((o.width || o.bitmap.width) < 90 || (o.height || o.bitmap.height) < 60)) { total--; continue; }
-      let jpg = null;
-      try { jpg = o ? toJpeg(o) : null; } catch (e) { jpg = null; }
-      if (jpg) out.push(jpg); else pageNeedsRender = true;
-    }
-    if (pageNeedsRender && out.length < limit) { try { out.push(await renderPdfPage(doc, i)); } catch (e) { /* пропускаем страницу */ } }
-  }
-  return { images: out, total };
-}
-
 async function shrinkImage(bytes, name) {
   const ext = (name.split(".").pop() || "").toLowerCase();
   const type = { png: "image/png", webp: "image/webp", gif: "image/gif", bmp: "image/bmp", avif: "image/avif" }[ext] || "image/jpeg";
@@ -1265,68 +1283,12 @@ async function prepareFiles(onlyIds = null) {
 }
 
 async function prepareFileContents(pdfs, photos, extraPdfs) {
-  let pdfjs = null, scans = 0;
-  const failed = [];
-  for (const it of pdfs) {
-    try {
-      if (!pdfjs) {
-        pdfjs = await import("./vendor/pdf.min.js");
-        pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.js";
-      }
-      const { b64 } = await api("read_file_b64", { id: it.id });
-      const doc = await pdfjs.getDocument({ data: b64ToBytes(b64) }).promise;
-      let text = "", bad = 0;
-      for (let i = 1; i <= doc.numPages; i++) {
-        // одна испорченная страница не должна обрывать чтение всего файла
-        try { text += pdfPageText(await (await doc.getPage(i)).getTextContent()) + "\n\n"; } catch (e) { bad++; text += `${checkingText("[страница", "[page")} ${i} не прочитана]\n\n`; }
-      }
-      await api("set_pdf_text", { id: it.id, text });
-      if (bad) toast(`${it.name}${checkingText(": не удалось прочитать страниц —", ": unreadable pages:")} ${bad}`, "err");
-      // скан или фото, сохранённые в PDF: текста почти нет — отрисовываем страницы
-      if (it.work && text.replace(/\s+/g, "").length < 60 * doc.numPages) {
-        const images = [];
-        for (let i = 1; i <= Math.min(doc.numPages, 20); i++) images.push(await renderPdfPage(doc, i));
-        await api("set_pages", { id: it.id, images });
-        scans++;
-      } else if (it.work) {
-        // PDF с текстом: рисунки (скриншоты, схемы) — модели, как картинки внутри Word
-        try {
-          const fig = await pdfFigures(pdfjs, doc, Math.max(1, Math.min(60, settings().media?.max_images || 20)));
-          if (fig.total) await api("set_pdf_images", { id: it.id, images: fig.images, total: fig.total });
-        } catch (e) { /* без рисунков работа проверяется по тексту */ }
-      }
-    } catch (e) {
-      failed.push(it.name);
-      try { await api("set_pdf_text", { id: it.id, failed: String(e?.message || e).slice(0, 160) }); } catch (_) {}
-    }
-  }
-  // PDF, присоединённые к работе вторым файлом (например, из Moodle)
-  for (const w of extraPdfs) {
-    // индексы сдвигаются по мере обработки — всегда берём первый
-    for (let k = 0; k < w.pdf_sources.length; k++) {
-      const name = w.pdf_sources[k].name;
-      try {
-        if (!pdfjs) {
-          pdfjs = await import("./vendor/pdf.min.js");
-          pdfjs.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.js";
-        }
-        const { b64 } = await api("read_file_b64", { id: w.id, source: 0 });
-        const doc = await pdfjs.getDocument({ data: b64ToBytes(b64) }).promise;
-        let text = "";
-        for (let i = 1; i <= doc.numPages; i++) {
-          try { text += pdfPageText(await (await doc.getPage(i)).getTextContent()) + "\n\n"; } catch (e) { text += `${checkingText("[страница", "[page")} ${i} не прочитана]\n\n`; }
-        }
-        const images = [];
-        if (text.replace(/\s+/g, "").length < 60 * doc.numPages) {
-          for (let i = 1; i <= Math.min(doc.numPages, 20); i++) images.push(await renderPdfPage(doc, i));
-        }
-        await api("set_source_text", { id: w.id, i: 0, text, images });
-      } catch (e) {
-        failed.push(name);
-        try { await api("set_source_text", { id: w.id, i: 0, failed: String(e?.message || e).slice(0, 160) }); } catch (_) {}
-      }
-    }
-  }
+  let scans=0;const failed=[];
+  const max_visual_pages=Math.max(1,Math.min(20,settings().media?.max_images||20));
+  for(const it of pdfs){try{const r=await api("pdf_native_prepare",{id:it.id,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error(checkingText("Защищённое чтение PDF не подтверждено","Confined PDF reading not confirmed"));if(it.work&&r.scan)scans++;if(it.work&&r.visual_pages<r.visual_total)toast(checkingText("Визуально проверена часть PDF; остальные изображения не считаются отсутствующими.","Only part of the PDF has visual samples; remaining figures are not assumed absent."));}catch(e){failed.push(it.name);toast(String(e),"err");}}
+  for(const w of extraPdfs){for(let k=0;k<w.pdf_sources.length;k++){
+    try{const r=await api("pdf_native_prepare",{id:w.id,source:0,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error("Confined PDF reading unavailable");}catch(e){failed.push(w.pdf_sources[k].name);toast(String(e),"err");break;}
+  }}
   for (const w of photos) {
     for (const pg of w.prep) {
       try {
@@ -2167,19 +2129,9 @@ async function readSyllabus(path) {
   if(!/\.pdf$/i.test(path))return (await api("learning_text",{path})).text;
   const file=await api("doc_view",{path});
   if(file.kind==="pdf"){
-    const lib=await import("./vendor/pdf.min.js");
-    lib.GlobalWorkerOptions.workerSrc="./vendor/pdf.worker.min.js";
-    const task=lib.getDocument({data:b64ToBytes(file.b64)});
-    const doc=await task.promise;
-    try{
-      const pages=[];
-      for(let i=1;i<=Math.min(doc.numPages,20);i++){
-        const pg=await doc.getPage(i);
-        pages.push(pdfPageText(await pg.getTextContent()));
-        if(i>=4 && /(?:^|\n)\s*3\.1\.?\s*Структура/i.test(pages.at(-1))) break;
-      }
-      return pages.join("\n");
-    }finally{await task.destroy?.();}
+    const r=await api("pdf_native_text",{b64:file.b64});
+    if(r.backend!=="pdfium-8216-confined")throw Error(checkingText("Защищённое чтение PDF недоступно","Confined PDF reading unavailable"));
+    return r.pages.slice(0,20).map(p=>p.text).join("\n");
   }
   throw new Error(checkingText("Не удалось прочитать PDF", "Couldn’t read PDF"));
 }
@@ -2487,6 +2439,9 @@ VIEWS.works = (v, opts = {}) => {
   $("#wRoster")?.addEventListener("click", AppModules.roster);
   $("#moodleBtn").onclick = () => openMoodleImport();
   LMSArchive.addEntry($("#moodleBtn"));
+  /* @edition full */
+  CanvasSync.add($("#moodleBtn"));
+  /* @end */
   groupWorkflowActions(v, [
     [checkingText("Импорт", "Import"), "#photoBtn, #lmsArchiveBtn, #moodleBtn"],
     [checkingText("Организация", "Organisation"), "#grpBtn, #wRoster, #arcBtn"],
@@ -3229,6 +3184,11 @@ async function openCompare(a, b) {
         `<b>${checkingText("Сходство текста:", "Text similarity:")} ${r.score} %.</b> ${checkingText("Общих фрагментов:", "Shared fragments:")} ${r.common} ${checkingText("из", "of")} ${r.denominator} ${checkingText("в меньшем наборе.", "in the smaller set.")}`}
       <details><summary>${checkingText("Как считается сходство", "How similarity is calculated")}</summary>${checkingText("Фрагмент — шесть слов подряд. Повторы считаются один раз; текст заданий, образцов и частые фразы группы исключаются. Это не доказательство списывания.", "A fragment is six consecutive words. Count repeats once and exclude assignment text, examples and common phrases from the group. Similarity alone is not proof of copying.")}${r.sheet ? checkingText(" В Excel сравнивается текст внутри ячеек. Адреса, числа, формулы и их результаты не увеличивают процент. Знак ƒ обозначает общую формулу, для которой доступен результат, но не её собственная запись.", " Excel comparison uses cell text. Addresses, numbers, formulas and their results do not inflate similarity. ƒ indicates a shared formula.") : ""}</details>
     </div>
+    <details class="cmp-summary small"><summary>${checkingText("Локальные признаки для сверки","Local comparison signals")}</summary>
+      ${r.signals?.bottom_k?'<p>'+checkingText("Общая доля шинглов среди объединения: ","Shingle overlap within the union: ")+Math.round(r.signals.bottom_k.pct)+'% ('+r.signals.bottom_k.hits+' / '+r.signals.bottom_k.n+', bottom-k).</p>':''}
+      ${r.signals?.office?'<p>'+checkingText("Автор DOCX совпадает: ","Same DOCX author: ")+({true:checkingText("да","yes"),false:checkingText("нет","no")}[r.signals.office.author]||"—")+checkingText("; общие идентификаторы сеансов правки: ","; shared revision session IDs: ")+(r.signals.office.shared_edit_sessions??"—")+checkingText("; минуты правки: ","; editing minutes: ")+r.signals.office.edit_minutes.map(x=>x??"—").join(" / ")+'</p>':''}
+      ${r.signals?.style?.every(x=>x)?'<p>'+checkingText("Средняя длина слова слева / справа: ","Mean word length, left / right: ")+r.signals.style.map(x=>x.mean_word_length.toFixed(1)).join(" / ")+'</p>':''}
+      <p>${checkingText("Прочерк означает отсутствие данных. Общий шаблон или компьютер объясняют совпадения. Эти признаки не доказывают списывание и не меняют оценку.","Missing data is shown as a dash. Shared templates or computers can explain matches. These signals do not establish copying or change grades.")}</p></details>
     <div class="cmp-legend small"><mark class="m-same">${checkingText("Общий текст", "Shared text")}</mark> <span class="m-task">${checkingText("Условие или шаблон", "Assignment text or template")}</span>
       ${r.sheet ? checkingText('<span class="m-change">Значение по адресу отличается</span>', "<span class=\"m-change\">Values at the same address differ</span>") : ""}
       <label><input id="cmpSync" type="checkbox" checked> ${checkingText("Прокручивать вместе", "Scroll together")}</label></div>
@@ -3565,6 +3525,7 @@ async function openWork(id, order = works().map((w) => w.id), focusEvidence=fals
       <div class="seg" id="ovrViol" role="radiogroup" aria-label="${checkingText("Нарушение", "Violation")}">${[["", `${checkingText("как решила проверка", "Use grading result")}${o.auto_violation ? ` (${o.auto_violation === "ai" ? checkingText("ИИ", "AI") : checkingText("списывание", "copying")})` : checkingText(" (нет)", " (none)")}`], ["ai", checkingText("Использование ИИ", "AI use")], ["plagiarism", checkingText("Списывание", "Copying")], ["none", checkingText("Нарушения нет", "No violation")]].map(([k, t]) => `<button type="button" data-v="${k}" class="${(o.override_violation || "") === k ? "on" : ""}" role="radio" aria-checked="${(o.override_violation || "") === k}">${esc(t)}</button>`).join("")}</div>
       <small class="muted">${checkingText("Если отметить ИИ или списывание и не выбрать оценку выше, в ведомость пойдёт «2» и пометка «Да — ИИ» / «Да — списывание».", "Selecting AI or copying without setting a grade uses the applicable violation rule.")}</small></div>
     <div class="field" style="margin-top:10px"><span>${checkingText("Комментарий в ведомость", "Grade report comment")}</span><input class="input" id="ovrComment" value="${esc(o.override_comment || "")}" placeholder="${checkingText("Например: устно объяснил ответы — оценка подтверждена", "For example: Explained the answers orally; grade confirmed.")}"><div class="remarks" id="ovrRemarks"></div></div>
+    ${!BlindReview.active() && (o.feedback||o.llm?.summary) ? '<button class="btn sm" type="button" id="assistantComment">'+checkingText("Подставить черновик из разбора","Draft comment from review")+'</button>' : ""}
     <p class="small muted" style="margin:6px 0 0">${checkingText("Если ваша оценка отличается от оценки проверки, приложение запомнит это как пример и в следующих проверках этого задания покажет нейросети похожие случаи — она начнёт оценивать в вашей манере. Комментарий («почему») делает пример понятнее.", "If you change the model’s grade, the app can use the correction as an example in future runs.")}</p>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap">
       <button class="btn primary" id="ovrSave">${checkingText("Сохранить", "Save")}</button>
@@ -3572,11 +3533,12 @@ async function openWork(id, order = works().map((w) => w.id), focusEvidence=fals
       <button class="btn" id="recheck">${ICON.refresh}${S.run.running ? checkingText("Добавить в очередь", "Add to queue") : checkingText("Проверить заново", "Regrade")}</button>
       <button class="btn" id="viewFile" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}${checkingText("Открыть файл", "Open file")}</button>
       <button class="btn ghost" id="openFile" title="${checkingText("Открыть в Word, Excel или другой программе", "Open in Word, Excel or another application")}">${ICON.file}${checkingText("В программе", "Open externally")}</button>
-      <button class="btn ghost" id="showPrompt">${checkingText("Что получает нейросеть", "What the model receives")}</button>
+      <button class="btn ghost" id="showPrompt">${checkingText("Предпросмотр следующего запроса", "Preview next request")}</button>
     </div>
     <h3 class="sec">${checkingText("Вопросы для устной защиты", "Oral defense questions")}</h3>
     <div id="oralBox">${oralHtml(o.oral)}</div>
     <h3 class="sec">${checkingText("Отзыв студенту", "Feedback for student")}</h3>
+    ${!BlindReview.active()&&w.review_passport_count ? '<button class="btn" type="button" id="reviewPassport">'+checkingText("История проверок и отправленных запросов","Review and request history")+'</button>' : ""}
     <div id="fbBox"><div class="section-actions"><button class="btn" id="fbOpen">${checkingText("Показать отзыв", "Show feedback")}</button></div></div>
     </div></section>`);
   workspace.mount($("#drawerBody"));
@@ -3729,12 +3691,38 @@ async function openWork(id, order = works().map((w) => w.id), focusEvidence=fals
   $$("[data-url]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); api("open_url", { url: a.dataset.url }).catch((x) => toast(String(x), "err")); }));
   BlindReview.drawer(w);
   workThumbnails(w);
+  const draftFromReview=$("#assistantComment");
+  if(draftFromReview)draftFromReview.onclick=()=>{
+    if(BlindReview.active())return;const field=$("#ovrComment");const value=String(o.feedback||o.llm?.summary||"").trim();if(!value)return;
+    const start=field.selectionStart??field.value.length,end=field.selectionEnd??start;
+    field.setRangeText((start&&!/\s$/u.test(field.value.slice(0,start))?" ":"")+value+(end<field.value.length&&!/^\s/u.test(field.value.slice(end))?" ":""),start,end,"end");
+    field.dispatchEvent(new Event("input",{bubbles:true}));field.focus();toast(checkingText("Черновик вставлен. Отредактируйте и сохраните сами.","Draft inserted. Edit it and save when ready."));
+  };
+  const passport=$("#reviewPassport");
+  if(passport)passport.onclick=async()=>{
+    try {
+      const records=await api("review_passports",{id});if(BlindReview.active()||!passport.isConnected)return;
+      const T=checkingText,labels={work_sha256:T("файлы","files"),rubric_sha256:T("рубрика","rubric"),model_config_sha256:T("модель или параметры","model or settings"),evidence_sha256:T("подтверждения","evidence"),grade:T("оценка","grade"),source:T("способ получения","result source")};
+      const sources={model:T("проверка моделью","model review"),cache:T("из кэша","cache"),copy:T("повторное использование разбора идентичной работы","reused identical submission review")};
+      const parts=c=>(c.parts||[]).map(x=>'<li>'+esc(x.role)+' · '+esc(x.chars)+' '+T("симв.","chars")+(x.excerpt?'<pre class="work-text">'+esc(x.excerpt)+'</pre>':'')+'</li>').join("");
+      const cards=[...records].reverse().map(c=>'<section><h3>'+esc(fmtWhen(c.at))+' · '+esc(sources[c.source]||c.source)+' · '+esc(fmtG(c.grade))+'</h3>'+
+        (c.changes?'<p>'+T("Отличия от предыдущей записи: ","Differences from previous record: ")+esc(c.changes.map(k=>labels[k]).join(", ")||T("не обнаружены по сопоставимым полям","none among comparable fields"))+'</p>':'')+
+        '<p>'+T("Исходники (SHA-256): ","Sources (SHA-256): ")+'<code>'+esc(c.work_sha256)+'</code></p><p>'+T("Рубрика (SHA-256): ","Rubric (SHA-256): ")+'<code>'+esc(c.rubric_sha256)+'</code></p>'+
+        (c.rubric?.items?.length?'<details><summary>'+T("Правила и максимумы этой версии рубрики","Stored criterion rules and maxima")+'</summary><ol>'+c.rubric.items.map(r=>'<li>'+esc(r.name)+' ['+esc(r.max)+'] '+esc(r.desc)+'</li>').join("")+'</ol><p>'+T("Пороги 3 / 4 / 5: ","Grade thresholds 3 / 4 / 5: ")+c.rubric.thresholds.map(x=>esc(x)+'%').join(" / ")+'</p></details>':'')+
+        (c.files_sha256?.length?'<details><summary>'+T("Хеш каждого файла по порядку","File hashes in source order")+'</summary><ol>'+c.files_sha256.map(x=>'<li><code>'+esc(x)+'</code></li>').join("")+'</ol></details>':'')+
+        (c.anchors?.length?'<details><summary>'+T("Источники подтверждений в извлечённом тексте","Evidence anchors in extracted text")+'</summary><ul>'+c.anchors.map(a=>'<li>'+esc(a.section)+' #'+(a.index+1)+' · '+esc(a.match)+' · '+(a.locations||[]).map(l=>esc(l.start)+'…'+esc(l.end)).join(", ")+'</li>').join("")+'</ul></details>':'')+
+        '<p>'+T("Проверено цитат: ","Quotes assessed: ")+esc(c.checked_quotes)+T(", не найдено: ",", missing: ")+esc(c.missing_quotes)+'</p>'+
+        '<p>'+T("Попыток отправки: ","Send attempts: ")+esc(c.total_calls)+', '+T("сохранено: ","retained: ")+esc(c.calls.length)+'</p>'+
+        (c.calls||[]).map(req=>'<details><summary>'+esc(req.model)+' · '+(req.off_device?T("внешняя модель","external model"):T("локальный маршрут","local route"))+' · '+esc(req.http_status||T("нет подтверждения ответа","response not confirmed"))+'</summary><p>'+esc(req.bounded?T("Для большого запроса сохранён только отпечаток тела.","For this large request, only the body fingerprint was retained."):JSON.stringify(req.params))+'</p><p>SHA-256: <code>'+esc(req.sha256)+'</code></p><p>'+T("Токены вход/выход: ","Input/output tokens: ")+esc(req.tokens_in??"—")+' / '+esc(req.tokens_out??"—")+(req.tariff_estimate!=null?" · "+T("Расчёт по вашему тарифу: ","Estimate at your configured rate: ")+esc(req.tariff_estimate):"")+(req.reported_cost!=null?' · '+T("Стоимость по данным API: ","Cost reported by API: ")+esc(req.reported_cost)+' '+esc(req.currency||T("(валюта не указана)","(currency unspecified)")):'')+'</p><ul>'+parts(req)+'</ul></details>').join("")+'</section>').join("");
+      simpleModal(T("История проверки","Review history"),'<p class="small muted">'+T("Последние 5 оценок, до 12 запросов каждой. Отрывки ограничены, изображения и ключи не сохраняются. Различия не доказывают причину смены оценки.","Last 5 results, up to 12 requests each. Excerpts are bounded; images and API credentials are not stored. Differences do not establish why a grade changed.")+'</p>'+cards,{width:850});
+    }catch(err){toast(String(err),"err");}
+  };
   $("#showPrompt").onclick = async function () {
     const loading = startDrawerLoading(checkingText("Собираю предпросмотр запроса к модели…", "Preparing model request preview…"));
     try {
       const p = await api("prompt_preview", { id });
       if (!loading.current() || !this.isConnected || !$("#drawer").classList.contains("on") || BlindReview.active()) return;
-      openDrawer(`<h2>${checkingText("Запрос к нейросети", "Model request")}</h2><p class="muted small">${checkingText("Собран через MCP-инструменты get_student_work,", "Created using MCP tools get_student_work,")} ${w.free_check ? "" : "get_assignment, get_answer_key, get_ai_traps, "}scan_work, check_plagiarism, get_grading_criteria.</p>
+      openDrawer(`<h2>${checkingText("Предпросмотр запроса", "Request preview")}</h2><p class="small">${checkingText("Это предварительный текст по текущим настройкам, не запись прошлой отправки. Для фактически сформированных запросов откройте историю проверок.", "This preview uses the current settings. It is not a record of a previous send. Open review history for actual request records.")}</p><p class="muted small">${checkingText("Собран через MCP-инструменты get_student_work,", "Created using MCP tools get_student_work,")} ${w.free_check ? "" : "get_assignment, get_answer_key, get_ai_traps, "}scan_work, check_plagiarism, get_grading_criteria.</p>
         <h3 class="sec">${checkingText("Системная инструкция", "System instruction")}</h3><div class="work-text">${esc(p.system)}</div><h3 class="sec">${checkingText("Сообщение", "Message")}</h3><div class="work-text" style="max-height:none">${esc(p.user)}</div>`);
     } catch (e) { if (loading.current()) toast(String(e), "err"); }
     finally { loading.done(); }
@@ -4033,7 +4021,8 @@ function mountCtt(root,subject) {
     try{
       const data=await api("ctt",{group,subject});
       if(sel.value!==group || !sel.isConnected)return;
-      box.innerHTML=data.rows.map(r=>`<h3 class="sec">${esc(r.set)} · n = ${r.n} · p = ${number(r.p)}</h3>
+      box.innerHTML=data.rows.map(r=>`<h3 class="sec">${esc(r.set)} ${r.semester?"· "+esc(r.semester):""} · n = ${r.n} · p = ${number(r.p)}</h3>
+        <p class="small">${checkingText("Согласованность критериев: α Кронбаха", "Criterion consistency: Cronbach’s α")} = ${number(r.reliability?.alpha)} · n = ${r.reliability?.n||0}. ${checkingText("По последней индивидуальной попытке в семестре. Нужны ≥5 студентов, ≥2 критерия и разброс сумм. Это не оценка студента.", "Latest individual attempt in this semester; requires ≥5 students, ≥2 criteria and variation in totals. Not a student grade.")}</p>
         <p class="small ${r.extreme||r.other?.weak?"review":"muted"}">${checkingText("По другим заданиям (n =", "Other assignments (n =")} ${r.other?.n||0}) · D = ${number(r.other?.d)} · r = ${number(r.other?.r)}
         ${r.extreme?checkingText(" · Не различает студентов", " · Does not distinguish between students"):""}${r.other?.weak?checkingText(" · Проверьте формулировку или эталон", " · Check the wording or answer key"):""}</p>`+
         labTable([checkingText("Критерий", "Criterion"),checkingText("Макс.", "Max."),"p","D","r",checkingText("Что проверить", "What to check")],r.items.map(c=>
@@ -5512,7 +5501,7 @@ VIEWS.mcplog = (v) => {
   $("#mlSave").onclick = async () => {
     const path = await pickSave(`${checkingText("Журнал_MCP_", "MCP_log_")}${new Date().toISOString().slice(0, 10)}.txt`, "txt");
     if (!path) return;
-    try { await api("save_text", { path, text: plain(), bom: true }); showSavedResult(checkingText("Журнал MCP", "MCP log"), path); } catch (e) { toast(String(e), "err"); }
+    try { await saveTextRequest({ path, text: plain(), bom: true }); showSavedResult(checkingText("Журнал MCP", "MCP log"), path); } catch (e) { toast(String(e), "err"); }
   };
   $("#mlClear").onclick = () => { S.mcpLog = []; S.speed.list = []; renderConsole(); renderSpeed(); toast(checkingText("Журнал очищен", "Log cleared")); };
 };
@@ -6872,10 +6861,19 @@ async function moodlePush(out, course, g, fb0) {
     }
     const n = Object.values(only).reduce((a, x) => a + x.length, 0);
     if (!n) { toast(checkingText("Отправлять нечего", "Nothing to send"), "err"); return; }
-    if (!(await askConfirm(`${checkingText("Отправить", "Send")} ${n} ${n % 10 === 1 && n % 100 !== 11 ? checkingText("оценку", "grade") : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? checkingText("оценки", "grades") : checkingText("оценок", "grades")}${st.fb ? checkingText(" с отзывами", " with feedback") : ""} (${codes.join(", ")}${checkingText(") группы «", ") for group “")}${g}${checkingText("» в Moodle? Оценки этих студентов в заданиях заменятся.", "” to Moodle? The grades on these students’ assignments will be replaced.")}`))) return;
+    const payload={course,group:g,codes,map,only,comments:st.fb?st.comments:{},feedback:st.fb,feedback_add:st.fb?st.add:"",release:st.release,only_changed:false,save_comments:st.fb&&st.save};
+    let exact;
+    try{exact=await api("moodle_ws_push",{...payload,dry:true,final_preview:true});}catch(e){toast(checkDisplayError(String(e)),"err");return;}
+    if(!out.isConnected)return;
+    const selected=exact.plan.flatMap(p=>p.rows.filter(r=>only[p.code]?.includes(r.student)).map(r=>({p,r})));
+    if(selected.length!==n || selected.some(({p,r})=>!r.remote_id || r.value==null || p.assign_id!==map[p.code])){
+      toast(checkingText("Получатели или задания изменились. Обновите список.","Recipients or assignments changed. Refresh the list."),"err");return;
+    }
+    const recipients=selected.map(({p,r})=>`${p.assign} · ${r.recipient} (#${r.remote_id}): ${r.moodle_now??"—"} → ${r.value}${st.fb?" · "+[r.comment,payload.feedback_add].filter(Boolean).join(" "):""}`).join("\n");
+    if(!(await askConfirm(checkingText("Заменить оценки в Moodle для перечисленных получателей?","Replace the following recipients’ grades in Moodle?")+`\n\n${recipients}`))||!out.isConnected)return;
     $("#mjWsRes", out).innerHTML = `<div class="thinking"><div class="spinner"></div><span>${checkingText("Отправляю и проверяю…", "Sending and verifying…")}</span></div>`;
     try {
-      const r = await api("moodle_ws_push", { course, group: g, codes, map, only, comments: st.fb ? st.comments : {}, feedback: st.fb, feedback_add: st.fb ? st.add : "", release: st.release, only_changed: false, save_comments: st.fb && st.save });
+      const r=await api("moodle_ws_push",{...payload,dry:false,confirmed:true,ticket:exact.ticket});
       if (r.comments_saved) { await loadJournal(); if (S.view === "journal") renderJournal(); }
       const bad = r.failed.length || r.not_landed.length;
       $("#mjWsRes", out).innerHTML = `<div class="ev"><span class="w ${bad ? "medium" : "ok"}"></span><div>${checkingText("Отправлено:", "Sent:")} <b>${r.sent}</b>${r.checked ? `${checkingText(", в журнале оценок Moodle подтверждено:", ", confirmed in the Moodle gradebook:")} <b>${r.checked}</b>` : ""}.${r.comments_saved ? ` ${checkingText("Отзывов исправлено в журнале:", "Feedback entries updated in local gradebook:")} ${r.comments_saved}.` : ""}
@@ -7351,6 +7349,9 @@ VIEWS.journal = async (v) => {
   ]);
   /* @edition full */
   $("#jMoodle").onclick = () => openMoodleJournal();
+  /* @edition full */
+  CanvasSync.add($("#jMoodle"));
+  /* @end */
   /* @end */
   $("#jAttestation").onclick = () => Attestation.open();
   $("#jCal").onclick = () => openCalendar();
@@ -9471,7 +9472,7 @@ async function loadJournalStats() {
       const path = await pickSave(`${fileBase()}.html`, "html");
       if (!path) return;
       md.close();
-      await withProgress(JText("Собираю HTML-отчёт", "Building HTML report"), async () => api("save_text", { path, text: statsHtml(model, tables(), picked(), secs.has("insights") ? insights() : [], secs, scopeTitle(), o) }), path);
+      await withProgress(JText("Собираю HTML-отчёт", "Building HTML report"), async () => saveTextRequest({ path, text: statsHtml(model, tables(), picked(), secs.has("insights") ? insights() : [], secs, scopeTitle(), o) }), path);
     };
   };
   draw();
@@ -11438,7 +11439,7 @@ async function exportStyle(c) {
   const out = { type: "evalvium-look", version: 1, created: new Date().toISOString(), name: c.name, style: c.base, custom_style: c };
   const path = await pickSave(`${c.name.replace(/[\\/:*?"<>|]/g, "_")}.json`, "json");
   if (!path) return;
-  try { await api("save_text", { path, text: JSON.stringify(out, null, 1) }); showSavedResult(PVI18n.t("Стиль оформления","Interface style"), path); } catch (e) { toast(uiBackendText(e), "err"); }
+  try { await saveTextRequest({ path, text: JSON.stringify(out, null, 1) }); showSavedResult(PVI18n.t("Стиль оформления","Interface style"), path); } catch (e) { toast(uiBackendText(e), "err"); }
 }
 
 /** Редактор своего стиля: основа + настройки; всё приложение сразу показывает результат. */
@@ -11526,7 +11527,7 @@ async function exportLook(onlyTheme = null) {
   const safe = (out.name || PVI18n.t("Оформление","Appearance")).replace(/[\\/:*?"<>|]/g, "_");
   const path = await pickSave(`${safe}.json`, "json");
   if (!path) return;
-  try { await api("save_text", { path, text: JSON.stringify(out, null, 1) }); showSavedResult(PVI18n.t("Экспорт оформления","Export appearance"), path); } catch (e) { toast(uiBackendText(e), "err"); }
+  try { await saveTextRequest({ path, text: JSON.stringify(out, null, 1) }); showSavedResult(PVI18n.t("Экспорт оформления","Export appearance"), path); } catch (e) { toast(uiBackendText(e), "err"); }
 }
 /** Пример файла оформления: все поля, какие понимает импорт, с пояснениями. */
 const LOOK_SAMPLE = () => ({
@@ -11560,7 +11561,7 @@ function showLookSample() {
   $("#lsSave", md.el).onclick = async () => {
     const path = await pickSave(PVI18n.t("Пример_оформления.json","Appearance_example.json"), "json");
     if (!path) return;
-    try { await api("save_text", { path, text }); showSavedResult(PVI18n.t("Пример оформления","Appearance example"), path, PVI18n.t("Отредактируйте JSON в Блокноте и загрузите его кнопкой «Импорт оформления».","Edit the JSON in a text editor, then choose Import appearance.")); } catch (e) { toast(uiBackendText(e), "err"); }
+    try { await saveTextRequest({ path, text }); showSavedResult(PVI18n.t("Пример оформления","Appearance example"), path, PVI18n.t("Отредактируйте JSON в Блокноте и загрузите его кнопкой «Импорт оформления».","Edit the JSON in a text editor, then choose Import appearance.")); } catch (e) { toast(uiBackendText(e), "err"); }
   };
 }
 
@@ -11858,17 +11859,8 @@ function showUpdateResult(r,auto,check=null,fromCheck=false) {
     const status = $("#sUpdState");
     if (status) status.textContent = `${PVI18n.t("сейчас установлена","currently installed:")} ${r.current} ${PVI18n.t("• последняя проверка","• last checked")} ${new Date(r.last_check * 1000).toLocaleString(PVI18n.locale())}`;
   }
-  if(r.manual && r.page){
-    if(auto && (settings().updates||{}).skip===r.version)return;
-    const canonical="https://github.com/ASpezio/Evalvium/releases/";
-    const releaseTag=String(r.page).slice(canonical.length+"tag/".length);
-    if(!String(r.page).startsWith(canonical+"tag/") || !/^[vV]?[0-9][A-Za-z0-9.+-]{0,78}$/.test(releaseTag) || releaseTag.replace(/^[vV]/,"")!==String(r.version).replace(/^[vV]/,""))return;
-    const url=canonical+"tag/"+releaseTag;
-    const md=simpleModal(PVI18n.t("Доступна новая версия","A new version is available"),`<p>${PVI18n.t("Версия","Version")} ${esc(r.version)}. ${!r.setup_url?PVI18n.t("Пакет для этой системы и редакции пока не опубликован. Текущая установка не изменится.","There is no package for this platform and edition yet. Your installation will not change."):PVI18n.t("Для этой системы обновление устанавливается вручную. Откройте страницу релиза и выберите пакет для своей системы и редакции.","Updates on this platform are installed manually. Open the release page and choose the package for your operating system and edition.")}</p>`,
-      {width:520,foot:`<button class="btn ghost" id="updSkip">${PVI18n.t("Пропустить эту версию","Skip this version")}</button><button class="btn" id="updLater">${PVI18n.t("Позже","Later")}</button><button class="btn primary" id="updGo">${PVI18n.t("Страница релиза","Release page")}</button>`});
-    $("#updLater",md.el).onclick=md.close;
-    $("#updSkip",md.el).onclick=async()=>{if(await saveSettings({updates:{skip:r.version}}))md.close();};
-    $("#updGo",md.el).onclick=()=>api("open_url",{url}).catch(e=>toast(uiBackendText(e),"err"));
+  if(r.supported===false || r.manual){
+    if(!auto)toast(PVI18n.t("Обновления доступны в приложении для Windows.","Updates are available in the Windows desktop application."));
     return;
   }
   if (!r.available) {
@@ -11920,13 +11912,15 @@ function showUpdateResult(r,auto,check=null,fromCheck=false) {
     };
     releaseDownloadProgress({got:0, total:r.size});
     try {
-      const d = await api("update_download", { url: r.url, version: r.version, size: r.size, digest: r.digest });
+      const d = await api("update_download", { confirmed:true, url: r.url, version: r.version, size: r.size, digest: r.digest });
       releaseDownloadProgress = null;
       bar.value = 100;
-      label.textContent = PVI18n.t("Перезапуск…","Restarting…");
+      label.textContent = r.system_installer ? PVI18n.t("Установка…","Installing…") : PVI18n.t("Перезапуск…","Restarting…");
       line.setAttribute("role","status");
-      line.textContent = PVI18n.t("Файл проверен. Подготавливаю перезапуск…","File verified. Preparing to restart…");
-      await api("update_apply", { script: d.script });
+      line.textContent = r.system_installer
+        ? PVI18n.t("Подпись пакета проверена. Если система запросит разрешение, подтвердите установку. После установки Evalvium перезапустится.","Package signature verified. If your system asks, approve installation. Evalvium will restart after the update.")
+        : PVI18n.t("Файл проверен. Подготавливаю перезапуск…","File verified. Preparing to restart…");
+      await api("update_apply", { confirmed:true, script: d.script });
     } catch (e) {
       releaseDownloadProgress = null;
       out.innerHTML = `<div class="ev" role="alert"><span class="w bad"></span><div>${esc(uiBackendText(e))}${r.page ? ` <a href="#" id="updPage">${PVI18n.t("Открыть страницу версии","Open release page")}</a>` : ""}</div></div>`;
@@ -12885,7 +12879,7 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
   const desk = !!TAURI;
   let auto = { supported: false, enabled: false, minimized: true };
   let info = {};
-  try { [auto, info] = await Promise.all([api("autostart", { action: "get" }), api("app_info")]); } catch (e) { /* не страшно */ }
+  try { [auto, info] = await Promise.all([api("autostart", { action: "get" }), appInfoRequest()]); } catch (e) { /* не страшно */ }
   if(languageOpener && (!languageOpener.isConnected || !$("#drawer").classList.contains("on")))return;
   // Preserve settings search/input drafts rather than saving unfinished edits on locale change.
   const drafts=languageOpener?Array.from($("#drawerBody").querySelectorAll('input:not([type]),input[type=text],textarea')).filter(e=>e.id).map(e=>[e.id,e.value]):[];
@@ -13000,7 +12994,7 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
       ${info.data_dir ? `<div class="small muted" style="margin-top:4px">${PVI18n.t("Настройки, сессия и журнал:","Settings, session and gradebook:")} ${esc(info.data_dir)}</div>` : ""}
       <div class="section-actions" style="margin-top:10px">
         <button type="button" class="btn sm" id="friendlyErrorsOpen">${PVI18n.t("Журнал ошибок…","Troubleshooting log…")}</button>
-        <button type="button" class="btn sm" id="diagnosticOpen">${PVI18n.t("Локальный отчёт об ошибке…","Local error report…")}</button>
+        <button type="button" class="btn sm" id="diagnosticOpen">${PVI18n.t("Состояние системы…","System status…")}</button>
         <button type="button" class="btn sm" id="docsBtn" title="${PVI18n.t("Открыть справочник проекта в браузере","Open the project guide in a browser")}">${PVI18n.t("Документация","Documentation")}</button>
         ${info.data_dir ? `<button class="btn sm" id="sData">${PVI18n.t("Открыть папку данных","Open data folder")}</button><button class="btn sm" id="sDataMove" title="${PVI18n.t("Например, на другой диск или в папку облачного хранилища.","For example, another drive or a cloud-synced folder")}">${PVI18n.t("Сменить папку…","Change folder…")}</button><span id="sDataStd"></span>` : ""}
         <!-- @edition checking -->
@@ -13397,7 +13391,7 @@ async function startApp(features) {
   if (st.vault_locked) api("vault_status").then((v) => (st.vault_pw || v.mode === "file" ? showLockScreen() : openVaultUnlock())).catch(() => openVaultUnlock());
   else if (!st.session_recovery_failed && !st.vault_shown && TAURI && !firstRun) setTimeout(() => vaultFirstHint(), 3000);
   // новая сборка: сообщить версию один раз
-  api("app_info").then((info) => {
+  appInfoRequest().then((info) => {
     const b = info.build || "";
     let last = "";
     try { last = localStorage.getItem("lastBuild") || ""; localStorage.setItem("lastBuild", b); } catch (_) { /* хранилище недоступно */ }

@@ -19,14 +19,14 @@
 <figcaption>Сначала получите результат «до». Тогда скриншот или тест «после» покажет, что изменила именно ваша правка.</figcaption></figure>
 
 <h2 id="start-install">Установка или обновление для работы в Windows</h2>
-<p><strong>Переход на Evalvium 3.0.0.</strong> Для старых выпусков предусмотрена переходная версия 2.6.4. Новые установщики и пакеты данных используют имя Evalvium; прежние пакеты <code>.proverka</code> можно импортировать. Существующий профиль не нужно перемещать вручную. Изображения в справочнике актуальны, видео прежнего оформления отдельно обозначены архивом.</p>
 <p>Во всех трёх сборках откройте <strong>Настройки → О программе → Документация</strong>. Справочник откроется в браузере по умолчанию.</p>
-<p>Опубликованные сборки в этой таблице рассчитаны на Windows 10 и 11 (x64) с WebView2. Для Linux x86-64 предусмотрены DEB и AppImage (на основе Ubuntu 24.04), для macOS Intel и Apple Silicon — DMG с ad-hoc подписью, без нотариализации Apple. Сверяйте наличие пакета в <a href="https://github.com/ASpezio/Evalvium/releases/latest">составе выпуска</a>. Порядок сборки и ограничения описаны в <a href="https://github.com/ASpezio/Evalvium/blob/main/docs/desktop/packaging.md">документации пакетов</a>. Нативная установка и системные интеграции проверяются отдельно на соответствующей ОС. Если вам нужен только журнал или только проверка, используйте отдельную сборку; её нельзя переключить в полную через настройки.</p>
+<p>Начиная с 3.0.0 Evalvium выходит только для <strong>Windows 10/11 x64 с WebView2</strong>. У каждой редакции есть EXE для запуска и EXE с окончанием <code>-Setup.exe</code> для установки. Сверяйте версию и редакцию в <a href="https://github.com/ASpezio/Evalvium/releases/latest">опубликованном релизе</a>. Если нужен только журнал или только проверка, используйте отдельную сборку; переключить её в полную через настройки нельзя. Настольные сборки для macOS и Linux не предусмотрены.</p>
 <table><thead><tr><th scope="col">Что нужно</th><th scope="col">С установкой</th><th scope="col">Без установки</th></tr></thead><tbody>
 <tr><td>Проверка + журнал: обе функции и перенос оценок между ними</td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Setup.exe">Evalvium-Setup.exe</a></td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium.exe">Evalvium.exe</a></td></tr>
 <tr><td>Только проверка: задания, модели, результаты; без записи в журнал</td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Checking-Setup.exe">Evalvium-Checking-Setup.exe</a></td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Checking.exe">Evalvium-Checking.exe</a></td></tr>
 <tr><td>Только журнал: ведение и экспорт без модели</td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Journal-Setup.exe">Evalvium-Journal-Setup.exe</a></td><td><a href="https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Journal.exe">Evalvium-Journal.exe</a></td></tr>
 </tbody></table>
+<p><strong>Переход на Evalvium 3.0.0.</strong> Для старых выпусков предусмотрена переходная версия 2.6.4. Новые установщики и пакеты данных используют имя Evalvium; прежние пакеты <code>.proverka</code> можно импортировать. Существующий профиль не нужно перемещать вручную. Изображения в справочнике актуальны, видео прежнего оформления отдельно обозначены архивом.</p>
 <ol><li>Скачайте файл нужной редакции только из <a href="https://github.com/ASpezio/Evalvium/releases/latest">официального релиза проекта</a>. Установщик проведёт по шагам; отдельный EXE запускается без установки. Переносной режим хранения данных включается отдельно.</li><li>При обновлении сделайте резервную копию и закройте приложение, в том числе в области уведомлений.</li><li>Установите нужную редакцию поверх прежней с той же папкой и областью установки. В полной сборке нужный модуль выбирают в «Настройки → Модули». Данные проверяются по фактическому каталогу профиля, а не по названию EXE.</li><li>После запуска проверьте, открываются ли старый журнал и настройки. Если они не показались, не создавайте поверх них новый профиль — сначала <a href="platform.html#data">определите каталог данных</a>.</li></ol>
 <p><strong>Что делать дальше:</strong> для проверки откройте <a href="checking.html#checking-intake">приём работ</a>, для ручного журнала — <a href="journal.html#journal-route">путь оценки</a>; модель для ручного заполнения журнала не нужна. Подробнее о сборках: <a href="platform.html#editions">различия редакций</a>.</p>
 
@@ -104,7 +104,7 @@ git status --short --branch</code></pre>
 New-Item -ItemType Directory -Path $env:EVALVIUM_DATA | Out-Null
 Write-Output $env:EVALVIUM_DATA
 cargo run --locked --offline --manifest-path tools/devserver/Cargo.toml -- serve 8790 ui</code></pre>
-<h3 id="start-lab-linux">Linux · терминал</h3>
+<h3 id="start-lab-linux">Linux · только тестовый стенд</h3>
 <pre><code>export EVALVIUM_DATA="$(mktemp -d)"
 printf '%s\n' "$EVALVIUM_DATA"
 cargo run --locked --offline --manifest-path tools/devserver/Cargo.toml -- serve 8790 ui</code></pre>

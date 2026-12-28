@@ -62,7 +62,7 @@ pub(super) fn dispatch(core: &Core, p: &Json) -> Result<Json, String> {
     if !allowed() {
         return Err("Файл должен быть открыт из работы или задания в доступном профиле.".into());
     }
-    if !crate::NATIVE_DESKTOP_HOST {
+    if !crate::native_desktop_host() {
         return Err(UNAVAILABLE.into());
     }
     #[cfg(windows)]
@@ -142,7 +142,7 @@ fn error(code: Option<i32>) -> &'static str {
 }
 
 #[cfg(windows)]
-mod windows {
+pub(super) mod windows {
     use super::*;
     use std::{
         ffi::OsString,
@@ -163,7 +163,7 @@ mod windows {
 
     // Reject UNC/mapped shares, mount points, symlinks, offline & cloud recall files.
     // Check ancestors from the drive down, before touching anything beyond a junction.
-    fn local(p: &Path) -> bool {
+    pub(crate) fn local(p: &Path) -> bool {
         let mut parts = p.components();
         let Some(Component::Prefix(prefix)) = parts.next() else {
             return false;
@@ -196,7 +196,7 @@ mod windows {
         }
         true
     }
-    fn powershell() -> Result<PathBuf, String> {
+    pub(crate) fn powershell() -> Result<PathBuf, String> {
         let mut buf = [0u16; 520];
         let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
         if n == 0 || n >= buf.len() {

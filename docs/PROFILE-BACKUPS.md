@@ -16,3 +16,9 @@
 ## English summary
 
 Settings → Backups → Gradebook version history contains up to 60 verified local pre-operation snapshots (512 MiB target) and daily backups. Restore **only** the gradebook after reviewing the recorded counts; a changed file or gradebook invalidates approval. A damaged known JSON/SQLite store can be recovered from a validated snapshot while preserving the original bytes separately. Unknown markers/links are not guessed. Startup validates JSON and runs SQLite quick_check once. Submission backups are independent portable packages without originals or API keys; restore them through Transfer → Import. No data are automatically sent externally. Existing scheduled full profile backups remain separate.
+
+### Повреждён журнал: посмотреть и выгрузить, не восстанавливая поверх него
+
+Откройте «Восстановить журнал» → выберите проверенную копию → **«Открыть только для чтения»**. Можно листать сохранённые оценки и отзывы, не меняя текущий JSON или SQLite. Чтобы забрать копию, подтвердите экспорт в **новый CSV вне папки профиля**. Он содержит ФИО, оценки и комментарии без шифрования; не отправляйте его посторонним. Формулы из пользовательского текста в CSV не исполняются как формулы. Восстановление исходного журнала остаётся отдельной операцией со своим подтверждением и сохранением повреждённых исходных байтов. Если доступной копии нет, приложение не может восстановить утраченные оценки из ничего.
+
+В окне локальной диагностики можно отдельно проверить состояние рабочего журнала и целостность последнего снимка. Показываются категории состояния, а не имена или содержимое данных; сетевых запросов нет.

@@ -124,30 +124,10 @@ pub struct Shell {
     mic_gate: Mutex<Arc<Mutex<Gate>>>,
     // One readiness token per WebView. A delayed callback from an old window cannot arm a new one.
     mic_ready: Mutex<Arc<AtomicU8>>,
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    mic_consent: AtomicBool,
     stt_busy: Mutex<bool>,
     import_path: Mutex<Option<String>>,
     review_voice: Mutex<Option<(String,bool)>>,
 }
-#[cfg(target_os = "linux")]
-static CHAT_CONTEXT: Mutex<Option<tempfile::TempDir>> = Mutex::new(None);
-#[cfg(target_os = "linux")]
-fn chat_context_dir() -> Result<std::path::PathBuf, String> {
-    let mut slot = CHAT_CONTEXT.lock().map_err(|e|e.to_string())?;
-    if slot.is_none() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::Builder::new().prefix("pv-chat-")
-            .permissions(std::fs::Permissions::from_mode(0o700)).tempdir().map_err(|e|e.to_string())?;
-        *slot = Some(temp);
-    }
-    Ok(slot.as_ref().unwrap().path().to_owned())
-}
-#[cfg(target_os = "linux")]
-pub(crate) fn clean_context() {
-    if let Ok(mut slot) = CHAT_CONTEXT.lock() { slot.take(); }
-}
-
 fn access(core: &Core) -> Result<(), String> {
     if !core.checking_enabled() {
         return Err("Чат недоступен в режиме журнала".into());
@@ -236,33 +216,6 @@ pub async fn chat_open(
         .on_new_window(|_,_|tauri::webview::NewWindowResponse::Deny);
     #[cfg(windows)]
     let builder=builder.transparent(true);
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    let builder = {
-        use tauri::webview::{PermissionKind, PermissionResponse};
-        let permit = gate.clone();
-        let core = core.inner().clone();
-        shell.mic_consent.store(false, Ordering::Release);
-        // No iframe or remote content in chat CSP; single local navigation,
-        // new windows denied. The callback belongs only to THIS WebView.
-        #[cfg(target_os = "macos")]
-        let builder = builder.incognito(true);
-        // Linux custom schemes belong to the shared GTK WebContext. Wry
-        // incognito() replaces that context after Tauri registers tauri://
-        // and ipc://, leaving later chat views blank. Isolate chat in its own
-        // private per-process context; reuse it for dock/undock/reopen.
-        #[cfg(target_os = "linux")]
-        let builder = builder.data_directory(chat_context_dir()?);
-        builder.on_permission_request(move |view, kind| {
-            if view.label() != LABEL || !matches!(kind, PermissionKind::Microphone) || access(&core).is_err() {
-                return PermissionResponse::Deny;
-            }
-            if permit.lock().is_ok_and(|mut g| g.request(Instant::now(), true, true) == mic_permission::Decision::AllowOnce) {
-                PermissionResponse::Allow
-            } else {
-                PermissionResponse::Deny
-            }
-        })
-    };
     #[cfg(windows)]
     let builder = if let Some(browser)=engine::enterprise::browser(){builder.data_directory(browser.join("chat"))}else{builder};
     let size=match host.inner_size(){Ok(s)=>s,Err(e)=>{let _=host.destroy();return Err(e.to_string());}};
@@ -282,19 +235,6 @@ pub async fn chat_open(
             std::thread::sleep(std::time::Duration::from_secs(8));
             let _ = watchdog.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire);
         });
-    }
-    #[cfg(target_os = "macos")]
-    ready.store(1, Ordering::Release);
-    #[cfg(target_os = "linux")]
-    {
-        use webkit2gtk::{SettingsExt, WebViewExt};
-        let installed = ready.clone();
-        if w.with_webview(move |platform| {
-            if let Some(settings) = WebViewExt::settings(&platform.inner()) {
-                settings.set_enable_media_stream(true);
-                installed.store(1, Ordering::Release);
-            } else { installed.store(2, Ordering::Release); }
-        }).is_err() { ready.store(2, Ordering::Release); }
     }
     let owner = app.clone();
     w.on_webview_event(move |event| {
@@ -646,30 +586,6 @@ pub async fn chat_bridge(
         {
             return Err("Нажмите микрофон в активном окне диалога".into());
         }
-        #[cfg(any(target_os = "macos", target_os = "linux"))]
-        let (epoch, choice) = {
-            if !shell.mic_consent.load(Ordering::Acquire) {
-                use tauri_plugin_dialog::MessageDialogButtons;
-                let en = crate::english(window.app_handle());
-                let prompt = window.dialog().message(crate::text(en,
-                    "Разрешить микрофон для диктовки и проверки устройства в этом диалоге? Запись начнётся только по вашему действию.",
-                    "Allow the microphone for dictation and device testing in this chat? Recording starts only when you request it."))
-                    .title(crate::text(en, "Микрофон", "Microphone")).parent(&window.window())
-                    .buttons(MessageDialogButtons::OkCancelCustom(crate::text(en,"Разрешить","Allow").into(),crate::text(en,"Отмена","Cancel").into()));
-                if !tauri::async_runtime::spawn_blocking(move || prompt.blocking_show()).await.map_err(|e|e.to_string())? {
-                    return Err(crate::text(en,"Доступ к микрофону не разрешён","Microphone access was not allowed").into());
-                }
-                current(&shell,session)?;
-                access(&core)?;
-                // GTK or AppKit may not have restored focus yet. Preserve consent
-                // for this chat, never the unconsumed request to start recording.
-                shell.mic_consent.store(true, Ordering::Release);
-                if !visible(&window,&shell) || !window.window().is_focused().unwrap_or(false) {
-                    return Err(crate::text(en,"Нажмите микрофон в активном диалоге","Click the microphone in the active chat").into());
-                }
-                (owner.lock().unwrap().focus_epoch(), Preference::Remembered)
-            } else { (epoch, Preference::Remembered) }
-        };
         #[cfg(windows)]
         let choice = mic_preference(&window);
         let mut gate = owner.lock().unwrap();
@@ -958,7 +874,7 @@ pub async fn chat_paste_image(
     tauri::async_runtime::spawn_blocking(move || {
         access(&core)?;
         let _p=worker.placement.lock().unwrap();current(&worker,session)?;
-        engine::chat::store::stage_image(&core, &id, &bytes).map(|j| j.to_string())
+        engine::chat::stage_image(&core, &id, &bytes).map(|j| j.to_string())
     })
     .await
     .map_err(|e| e.to_string())?

@@ -32,10 +32,9 @@ fn edition_assets(edition: &str) {
     let mut config = env::var("TAURI_CONFIG")
         .map(|s| json::parse(&s).expect("Некорректный TAURI_CONFIG"))
         .unwrap_or_else(|_| Json::obj());
-    let ext = if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") { "icns" } else { "ico" };
     for (section, key, value) in [
         ("build", "frontendDist", Json::from(relative.to_str().expect("Путь к WebView не в UTF-8"))),
-        ("bundle", "icon", Json::from(vec![format!("icons/{edition}/icon.{ext}"), format!("icons/{edition}/icon.png")])),
+        ("bundle", "icon", Json::from(vec![format!("icons/{edition}/icon.ico"), format!("icons/{edition}/icon.png")])),
     ] {
         let mut data = config.get(section).clone();
         if data.is_null() { data = Json::obj(); }
@@ -48,6 +47,9 @@ fn edition_assets(edition: &str) {
 }
 
 fn main() {
+    // Use Cargo's target rather than the build script host (cross-checks run on Linux).
+    assert!(env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows"),
+        "Evalvium desktop supports Windows only. For headless tests use tools/devserver/Cargo.toml.");
     match (cfg!(feature = "journal-only"), cfg!(feature = "checking-only")) {
         (true, true) => panic!("Выберите только один модуль. Для полной сборки не указывайте ни один."),
         (true, false) => edition_assets("journal"),

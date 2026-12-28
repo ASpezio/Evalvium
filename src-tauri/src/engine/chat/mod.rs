@@ -18,6 +18,8 @@ mod context;
 mod runner;
 mod send_consent;
 pub(crate) mod store;
+#[cfg(feature = "desktop-host")]
+pub use store::stage_image;
 mod visible;
 
 const EXPIRE: Duration = Duration::from_secs(600);
@@ -94,13 +96,13 @@ pub(crate) fn busy(core: &Core) -> bool {
         .any(|r| r.key == core.data_dir && r.active)
 }
 #[allow(dead_code)] // native shell only, not the HTTP devserver
-pub(crate) fn set_layout(core: &Core, layout: &str) -> Result<(), String> {
+pub fn set_layout(core: &Core, layout: &str) -> Result<(), String> {
     if !matches!(layout, "window" | "docked") {return Err("Неизвестное расположение чата".into());}
     let mut st=core.settings.lock().unwrap_or_else(|e|e.into_inner()); let mut next=st.clone();
     next.set("chat_layout",layout); core.write_settings_file(&next)?; *st=next; Ok(())
 }
 
-pub(crate) fn invalidate(core: &Core) {
+pub fn invalidate(core: &Core) {
     let mut s = state();
     s.plans.retain(|_, p| p.key != core.data_dir);
     for (_, r) in s.runs.iter_mut().filter(|(_, r)| r.key == core.data_dir) {

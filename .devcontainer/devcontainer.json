@@ -1,0 +1,8 @@
+{
+  "name": "Evalvium · headless engine / UI tests",
+  "build": { "dockerfile": "Dockerfile", "context": "." },
+  "remoteUser": "evalvium",
+  "updateRemoteUserUID": true,
+  "postCreateCommand": "bash tools/ci/devcheck.sh",
+  "portsAttributes": { "8790": { "label": "Synthetic devserver", "onAutoForward": "ignore" } }
+}

@@ -1,6 +1,6 @@
 //! Offline, read-only diagrams.net import. Both the viewer and the grader use
 //! the same graph; no SVG/HTML, embedded images, links or styles are executed.
-mod xml;
+pub(crate) mod xml;
 mod diagrams;
 pub(super) use diagrams::{external_extract, external_model};
 use super::{docx::Extracted, json::Json, zip};

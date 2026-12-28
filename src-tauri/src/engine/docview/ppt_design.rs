@@ -399,6 +399,9 @@ pub(super) fn text_props(r: &mut Json, pr: &El, ctx: &PCtx, scale: f64) {
     if let Some(c) = dml_color(pr.kid("solidFill"), &ctx.colors) {
         r.set("color", c);
     }
+    if let Some(bg) = dml_color(pr.kid("highlight"), &ctx.colors) {
+        r.set("bg", bg);
+    }
     if let Some(font) = pr.kid("latin").and_then(|e| e.attr("typeface")) {
         r.set("font", tx_font(ctx.theme, &font));
     }

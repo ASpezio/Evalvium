@@ -20,11 +20,11 @@ fn extend(previous: &str, hash: &str) -> String {
     digest(format!("files-v1:{previous}:{hash}").as_bytes())
 }
 
-pub(super) fn keys(id: &str, revision: &str, path: &str, bytes: &[u8]) -> (String, String) {
+pub(super) fn keys(id: &str, revision: &str, path: &str, bytes: &[u8]) -> (String, String,String) {
     let hash = digest(bytes);
     (
         super::submission::source_id(id, path, &hash),
-        extend(revision, &hash),
+        extend(revision, &hash), hash,
     )
 }
 
@@ -204,6 +204,7 @@ impl Core {
         w.submitted = old.submitted;
         w.deadline = old.deadline;
         w.past_grades = old.past_grades.clone();
+        w.passports=old.passports.clone();
         if old.revision == w.revision {
             // Rereading a PDF text layer or reconnecting an unchanged bundle
             // must not silently revert an edited photograph to the original.

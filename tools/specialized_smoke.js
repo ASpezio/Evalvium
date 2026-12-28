@@ -211,24 +211,23 @@ const { chromium } = require("playwright");
       for(const size of [0,-1,600000.5,512*1024*1024+1,"not-a-size"]){
         await assert.rejects(fresh.api("update_download",{...valid,size}),/недопустимый размер файла обновления/i);
       }
-      if(process.platform!=="win32"){
-        // Even a perfectly formed current-edition Windows release request is
-        // manual-only on Unix; no asset/network staging is attempted.
+      assert.equal((await fresh.api("state")).settings.platform_capabilities.automatic_updates,false);
+      // All three real binaries are headless test servers, even on Windows.
+      // A canonical same-edition asset must not get as far as release metadata,
+      // downloading or executing an installer. Keep the edition/malformed cases too.
+      for(const [language, refusal] of [["ru","Стенд для тестирования не устанавливает обновления приложения."],
+                                        ["en","The headless test server cannot install desktop updates."]]){
+        await fresh.api("set_settings",{settings:{ui_language:language}});
+        assert.deepEqual(await fresh.api("update_check",{auto:false}),{available:false,supported:false,current:version});
         for(const asset of ["Evalvium.exe","Evalvium-Journal.exe","Evalvium-Checking.exe"]){
-          await assert.rejects(fresh.api("update_download",{...valid,url:canonical(asset)}),/установите пакет для своей системы вручную/i);
+          await assert.rejects(fresh.api("update_download",{...valid,url:canonical(asset)}),{message:refusal});
         }
-      } else {
-        // Real release metadata verification is covered by Rust mock tests.
-        // On this offline Windows test, reject malformed/cross-edition requests
-        // before any GitHub network I/O; never ask for a real asset.
-        const bad=/неверный адрес, версия, размер или контрольная сумма/i;
-        await assert.rejects(fresh.api("update_download",{...valid,digest:"sha256:invalid"}),bad);
-        await assert.rejects(fresh.api("update_download",{...valid,version:"99.0"}),bad);
-        await assert.rejects(fresh.api("update_download",{...valid,url:"https://github.com/ASpezio/Other/releases/download/v99.0.0/"+own}),bad);
-        for(const asset of ["Evalvium.exe","Evalvium-Journal.exe","Evalvium-Checking.exe"].filter(a=>a!==own)){
-          await assert.rejects(fresh.api("update_download",{...valid,url:canonical(asset)}),bad);
-        }
+        await assert.rejects(fresh.api("update_download",{...valid,digest:"sha256:invalid"}),{message:refusal});
+        await assert.rejects(fresh.api("update_download",{...valid,version:"99.0"}),{message:refusal});
+        await assert.rejects(fresh.api("update_download",{...valid,url:"https://github.com/ASpezio/Other/releases/download/v99.0.0/"+own}),{message:refusal});
+        await assert.rejects(fresh.api("update_apply",{script:path.join(temp,name+"-data","updates","apply.ps1")}),{message:refusal});
       }
+      await fresh.api("set_settings",{settings:{ui_language:"ru"}});
       assert.equal(fs.existsSync(path.join(temp,name+"-data","updates")),false,"No update staging in negative test");
       if(name!=="full"){
         const page=await open(fresh,name,true);
@@ -276,6 +275,8 @@ const { chromium } = require("playwright");
     await page.click('[data-pick="works"][data-dir="0"]');
     await page.waitForFunction(() => works().length === 1);
     await page.click('[data-view="check"]');
+    await page.locator("#runBtnWrap .safety-strip[data-proof]").waitFor();
+    assert.equal(calls,0,"No model request before showing the privacy plan");
     await page.click("#runBtn");
     await page.waitForFunction(() => !S.run.running && works()[0]?.outcome.status === "done");
     assert.equal(calls, 1);

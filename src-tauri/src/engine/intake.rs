@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 #[path="lms_archive.rs"]
-mod lms_archive;
+pub(super) mod lms_archive;
 const LIMIT: usize = 1500;
 const STALE: &str = "После разбора изменились файлы или список работ. Откройте папку заново.";
 

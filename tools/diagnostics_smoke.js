@@ -52,10 +52,15 @@ const servers = require("./audit_smoke_server")();
     await page.click("#diagnosticOpen");
     await page.waitForFunction(()=>document.querySelector("#diagPreview")?.textContent.includes("document_parser_error"));
     const text=await page.locator("#diagPreview").textContent();
-    assert.deepEqual(Object.keys(JSON.parse(text)).sort(),["app_version","arch","edition","events","os","schema"]);
+    assert.deepEqual(Object.keys(JSON.parse(text)).sort(),["app_version","arch","edition","events","os","schema","system"]
+    );
+    assert.equal(JSON.parse(text).schema,2);
+    assert.ok(JSON.parse(text).system.hardware);
     const zip = path.join(temp,"report.zip");
     page.once("dialog", dialog=>dialog.accept(zip));
     await page.click("#diagSave");
+    // Explicit confirmation precedes the synthetic save destination.
+    await page.getByRole("button",{name:"Сохранить",exact:true}).click();
     await page.waitForFunction(()=>document.body.textContent.includes("ZIP сохранён локально"));
     assert.ok(fs.readFileSync(zip).includes(Buffer.from(text)));
     assert.ok(!fs.readFileSync(zip).includes(Buffer.from("private-student-name")));

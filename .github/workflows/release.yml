@@ -1,8 +1,7 @@
 name: Release
 
-# Каждый push в main собирает приложение. Если версии из src-tauri/Cargo.toml
-# ещё нет среди релизов — публикуются проверенные программы и установщики
-# для Windows, Linux и macOS из одного коммита.
+# Windows x64 only: three editions, six EXEs. Ubuntu is a headless test host, not a product.
+# Reuse never publishes unsigned PR installers or exposes signing credentials to PR jobs.
 on:
   push:
     branches: [main]
@@ -10,19 +9,101 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      force_native:
+        description: Не использовать сохранённые пакеты, заново собрать на нативных машинах
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
+env:
+  # Windows redirected Python output defaults to the legacy console code page.
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  EVALVIUM_NATIVE_IMAGES: ${{ vars.EVALVIUM_NATIVE_IMAGES }}
+  EVALVIUM_BUILD_EPOCH: ${{ vars.EVALVIUM_BUILD_EPOCH || '1' }}
+
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions: { contents: read, actions: read, attestations: read, pull-requests: read }
+    outputs:
+      reuse: ${{ steps.plan.outputs.reuse }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      tree: ${{ steps.plan.outputs.tree }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - name: Контракт комплекта и отказ при несовпадении источника (legacy console)
+        env:
+          PYTHONIOENCODING: cp1252:strict
+        run: python3 -m unittest discover -s tools/ci -p 'test_*.py' -v
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE_NATIVE: ${{ inputs.force_native }}
+        run: python3 tools/ci/release_artifacts.py plan
+
+  # Small, independent qualification job: Windows payload and the Linux headless test dependency.
+  native-pdfium:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - name: Pinned official PEP 740/Sigstore verifier and all native inputs
+        shell: bash
+        run: |
+          /usr/bin/python3.12 -m venv "$RUNNER_TEMP/pdfium-verifier"
+          "$RUNNER_TEMP/pdfium-verifier/bin/python" -m pip --isolated install --index-url https://pypi.org/simple --require-hashes --only-binary=:all: -r tools/ci/pdfium-verifier-requirements.txt
+          export HOME="$RUNNER_TEMP/pdfium-trust" XDG_CACHE_HOME="$RUNNER_TEMP/pdfium-trust/cache" XDG_DATA_HOME="$RUNNER_TEMP/pdfium-trust/data"
+          mkdir -p "$HOME" "$RUNNER_TEMP/native-pdfium"
+          for target in win-x86_64 linux-x86_64; do
+            /usr/bin/python3.12 tools/stage_native_pdf.py "$target" "$RUNNER_TEMP/native-pdfium/$target" \
+              --verifier "$RUNNER_TEMP/pdfium-verifier/bin/pypi-attestations"
+          done
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: qualified-pdfium
+          path: ${{ runner.temp }}/native-pdfium/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
+  parser-qualification:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/parser-fuzz.yml
+
   quality:
     uses: ./.github/workflows/quality.yml
   # интерфейс: devserver + Chromium открывают все шаги, журнал, настройки и окна;
   # ошибка JavaScript или пустой экран — сборка останавливается до выпуска релиза
   ui:
+    needs: native-pdfium
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
+      - name: Required PDFium source qualification failed
+        if: needs.native-pdfium.result != 'success'
+        shell: bash
+        run: exit 1
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: qualified-pdfium
+          path: ${{ runner.temp }}/native-pdfium
+      - name: Validate qualified Linux PDFium for native tests
+        shell: bash
+        run: |
+          stage="$RUNNER_TEMP/native-pdfium/linux-x86_64"
+          python3 tools/ci/pdfium_package.py verify linux-x86_64 "$stage"
+          echo "EVALVIUM_PDFIUM_STAGE_DIR=$stage" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
@@ -31,8 +112,8 @@ jobs:
         with:
           workspaces: tools/devserver
 
-      # Linux devserver uses ImageMagick; the shipped Windows app uses built-in WIC.
-      - name: Декодер TIFF для стенда Linux
+      # ImageMagick is only used for headless image resizing; TIFF decoding is confined Rust.
+      - name: Изменение размера изображений на стенде Linux
         run: |
           if ! command -v convert >/dev/null; then
             sudo apt-get update
@@ -44,12 +125,14 @@ jobs:
         run: |
           python3 tools/release_notes.py
           python3 -B tools/test_release_notes.py
+          python3 -B tools/evalvium_brand_contract.py
+          python3 -B tools/desktop_bundle_test.py
 
       - name: Тесты ядра
         working-directory: tools/devserver
         env:
           RUSTFLAGS: -D warnings
-        run: cargo test --release
+        run: cargo test --release --locked
 
       - name: Статический вид PowerPoint — контракт безопасного экспорта (подставной Office)
         run: python3 tools/test_ppt_native_helper.py pwsh
@@ -58,7 +141,7 @@ jobs:
         working-directory: tools/devserver
         env:
           RUSTFLAGS: -D warnings
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
@@ -72,6 +155,31 @@ jobs:
           npm install --no-save playwright@1.47.2
           npx playwright install --with-deps chromium
 
+      - name: Нативный PDF — реальный ограниченный процесс, Cyrillic, PNG, UI
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-reportlab python3-pil fonts-dejavu-core
+          # Only our disposable runner-owned staged-runtime directory, not downloaded source or profile.
+          if [ -e tools/devserver/target/release/pdfium-runtime ]; then
+            [ ! -L tools/devserver/target/release/pdfium-runtime ] || exit 1
+            rm -rf tools/devserver/target/release/pdfium-runtime
+          fi
+          export STAGED_PDFIUM_DIR="$EVALVIUM_PDFIUM_STAGE_DIR" PV_BUILD=release PYTHON=/usr/bin/python3
+          export CHROMIUM=$(node -p 'require("playwright").chromium.executablePath()')
+          node tools/native_pdf_smoke.js
+          python3 tools/ci/pdfium_package.py verify linux-x86_64 tools/devserver/target/release/pdfium-runtime
+          tools/devserver/target/release/devserver --evalvium-native-pdf-self-test
+
+      - name: Документация из публикуемого коммита (без деплоя сайта)
+        if: github.event_name != 'pull_request'
+        run: |
+          python3 docs/dev-portal/build.py
+          python3 docs/dev-portal/check.py docs/dev-portal/site
+          python3 docs/dev-portal/security_check.py docs/dev-portal/site
+          node docs/dev-portal/tools/check-mobile.cjs
+          node docs/dev-portal/tools/check-diagrams.cjs
+
       - name: XLSX → проверка → запись в журнал → восстановление
         run: node tools/excel_to_journal_e2e.js
 
@@ -79,6 +187,12 @@ jobs:
         run: |
           node tools/journal_sqlite_smoke.js
           node tools/journal_storage_ui.js
+
+      - name: Подтверждение просмотра Office (пользовательский сценарий с тестовым IPC)
+        run: node tools/office_reference_ui_smoke.cjs
+
+      - name: Разграничение учебного текста и указаний проверяющего
+        run: PV_BUILD=release node tools/grading_material_boundary_smoke.js
 
       - name: Первый запуск преподавателя
         run: node tools/first_run_smoke.js
@@ -102,6 +216,9 @@ jobs:
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$profile/no-session-bus" PV_DIAGNOSTICS_EXPECT=no-keyring
           node tools/diagnostics_smoke.js
 
+      - name: Состояние системы — согласие и точный состав отчёта
+        run: node tools/diagnostic_system_ui_smoke.cjs
+
       - name: ES-модули и состав отдельных интерфейсов
         run: |
           node --test tools/ui_modules.test.mjs
@@ -112,8 +229,18 @@ jobs:
         env:
           RUSTFLAGS: -D warnings
         run: |
-          cargo build --release --manifest-path tools/devserver/Cargo.toml --features checking-only --target-dir tools/devserver/target/checking
-          cargo build --release --manifest-path tools/devserver/Cargo.toml --features journal-only --target-dir tools/devserver/target/journal
+          cargo build --locked --release --manifest-path tools/devserver/Cargo.toml --features checking-only --target-dir tools/devserver/target/checking
+          cargo build --locked --release --manifest-path tools/devserver/Cargo.toml --features journal-only --target-dir tools/devserver/target/journal
+          for edition in checking journal; do
+            qa="tools/devserver/target/$edition/release/pdfium-runtime"
+            if [ -e "$qa" ]; then
+              [ ! -L "$qa" ] || exit 1
+              rm -rf "$qa"
+            fi
+            cp -R "$EVALVIUM_PDFIUM_STAGE_DIR" "$qa"
+            python3 tools/ci/pdfium_package.py verify linux-x86_64 "$qa"
+            "tools/devserver/target/$edition/release/devserver" --evalvium-native-pdf-self-test
+          done
           node tools/specialized_smoke.js
           CARGO_TARGET_DIR="$PWD/tools/devserver/target/journal" node tools/journal_sqlite_smoke.js
           PV_UI_DIR="$PWD/ui" node tools/journal_storage_editions.js tools/devserver/target/release/devserver tools/devserver/target/checking/release/devserver tools/devserver/target/journal/release/devserver
@@ -189,12 +316,32 @@ jobs:
           if-no-files-found: ignore
 
   windows-review:
-    if: github.event_name == 'pull_request'
-    runs-on: windows-latest
+    needs: native-pdfium
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.native-pdfium.result == 'success' && 'windows-latest' || 'ubuntu-24.04' }}
     env:
       RUSTFLAGS: -D warnings
     steps:
+      - name: Required PDFium source qualification failed
+        if: needs.native-pdfium.result != 'success'
+        shell: bash
+        run: exit 1
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: qualified-pdfium
+          path: ${{ runner.temp }}/native-pdfium
+      - name: Validate qualified Windows PDFium for embedded builds
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "native-pdfium/win-x86_64"
+          python tools/ci/pdfium_package.py verify windows-x86_64 $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "EVALVIUM_PDFIUM_STAGE_DIR=$stage" >> $env:GITHUB_ENV
+          "EVALVIUM_REQUIRE_PACKAGED_PDF=1" >> $env:GITHUB_ENV
+          "EVALVIUM_PDFIUM_EMBEDDED_PATH=$(Join-Path $stage 'pdfium.dll')" >> $env:GITHUB_ENV
+          "EVALVIUM_PDFIUM_NOTICES_PATH=$(Join-Path $stage 'notices-combined.txt')" >> $env:GITHUB_ENV
+
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
@@ -207,11 +354,15 @@ jobs:
             tools/devserver
       - name: Тесты ядра на Windows
         working-directory: tools/devserver
-        run: cargo test --release
+        run: cargo test --release --locked
       - name: SQLite — проверка восстановления на Windows
         shell: pwsh
         run: |
           cargo build --locked --release --manifest-path tools/devserver/Cargo.toml
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          # Exercise real Windows LPAC/job isolation on the stock binary before
+          # rebuilding the crash-injection variant; includes multi-page TIFF.
+          python -B tools/parser_worker_smoke.py tools/devserver/target/release/devserver.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $stock = Join-Path $env:RUNNER_TEMP "pv-stock-devserver.exe"
           Copy-Item tools/devserver/target/release/devserver.exe $stock
@@ -224,11 +375,11 @@ jobs:
         working-directory: src-tauri
         shell: pwsh
         run: |
-          cargo check --release --locked
+          cargo check --release --locked --features embedded-pdfium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo check --release --locked --features journal-only
+          cargo check --release --locked --features journal-only,embedded-pdfium
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo check --release --locked --features checking-only
+          cargo check --release --locked --features checking-only,embedded-pdfium
 
   # Отдельный нагрузочный сценарий: 30 000 вымышленных оценок.
   # В обычном cargo test он остаётся ignored; выпуск обязан дождаться результата.
@@ -249,7 +400,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --locked --release --bin devserver engine::journal_store::tests::volume_measurement -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/sqlite-volume.log"
+          cargo test --locked --release -p evalvium-engine --lib engine::journal_store::tests::volume_measurement -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/sqlite-volume.log"
           grep -Eq '^test result: ok\. 1 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/sqlite-volume.log"
 
   # Нативная проверка не получает секретов подписи и прав публикации.
@@ -276,7 +427,7 @@ jobs:
             curl.exe --fail --silent --show-error --location --retry 2 --max-time 120 --output $dest $url
             if ($LASTEXITCODE -ne 0) { throw "Не удалось получить $url" }
           }
-          $log = cargo test --locked --bin devserver engine::subject_runtime::tests::verify_local_packages -- --ignored --exact --nocapture 2>&1
+          $log = cargo test --locked -p evalvium-engine --lib engine::subject_runtime::tests::verify_local_packages -- --ignored --exact --nocapture 2>&1
           $exitCode = $LASTEXITCODE
           $log | ForEach-Object { Write-Host "$_" }
           if ($exitCode -ne 0) {
@@ -288,90 +439,45 @@ jobs:
             throw "Обязательный тест WinPython не был выполнен ровно один раз"
           }
 
-  desktop-packages:
-    name: desktop-packages (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux-x86_64
-            runner: ubuntu-24.04
-          - platform: macos-aarch64
-            runner: macos-15
-          - platform: macos-x86_64
-            runner: macos-15-intel
-    runs-on: ${{ matrix.runner }}
+  windows-packages:
+    needs: [plan, native-pdfium]
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.plan.result == 'success' && needs.native-pdfium.result == 'success' && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 90
-    env:
-      RUSTFLAGS: -D warnings
-      APPIMAGE_EXTRACT_AND_RUN: '1'
-      CARGO_INCREMENTAL: '0'
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { toolchain: stable }
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
-        with:
-          node-version: 22
-      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
-        with:
-          workspaces: src-tauri
-      - name: Системные зависимости Tauri на Linux
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev libsecret-tools libglib2.0-bin xdg-utils libfuse2t64 xvfb xauth xdotool dbus-x11
-      - name: Версии и Tauri CLI
-        shell: bash
-        run: |
-          python3 tools/release_notes.py
-          npm install --global @tauri-apps/cli@2.13.1
-          tauri --version
-          v=$(awk -F '"' '/^version = /{print $2; exit}' src-tauri/Cargo.toml)
-          printf 'v%s · %s' "$v" "$(date +%d.%m.%Y)" > src-tauri/build_info.txt
-      - name: Три редакции и проверка пакетов
-        shell: bash
-        run: |
-          bash tools/build-desktop.sh all native
-          python3 tools/verify_desktop_release.py '${{ matrix.platform }}'
-      - name: Доставка уведомлений и блокировка экземпляра (отдельная сессия D-Bus)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: bash tools/test_linux_dbus.sh
-      - name: Нативное окно Linux и повторный запуск (WebKitGTK)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: bash tools/linux_native_launch_smoke.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: desktop-${{ matrix.platform }}
-          path: |
-            dist/linux/*/release/*.deb
-            dist/linux/*/release/*.AppImage
-            dist/macos/*/release/*.dmg
-          if-no-files-found: error
-
-  windows:
-    if: github.event_name != 'pull_request'
-    needs: [ui, sqlite-volume, subject-runtime, quality, desktop-packages]
-    runs-on: windows-latest
-    permissions:
-      contents: write
-      actions: read
+    permissions: { contents: read, actions: read, attestations: read, pull-requests: read }
     # подпись exe — только если в настройках репозитория есть сертификат
     # (Settings → Secrets → Actions: SIGN_PFX_BASE64 и SIGN_PFX_PASSWORD); без него сборка как обычно
     env:
       RUSTFLAGS: -D warnings
-      SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
-      SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+      CARGO_INCREMENTAL: '0'
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - name: Required package inputs failed
+        if: needs.plan.result != 'success' || needs.native-pdfium.result != 'success' || needs.plan.outputs.candidate == '' || needs.plan.outputs.reuse == ''
+        shell: bash
+        run: exit 1
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: qualified-pdfium
+          path: ${{ runner.temp }}/native-pdfium
+      - name: Validate qualified Windows PDFium for embedded builds
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "native-pdfium/win-x86_64"
+          python tools/ci/pdfium_package.py verify windows-x86_64 $stage
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "EVALVIUM_PDFIUM_STAGE_DIR=$stage" >> $env:GITHUB_ENV
+          "EVALVIUM_REQUIRE_PACKAGED_PDF=1" >> $env:GITHUB_ENV
+          "EVALVIUM_PDFIUM_EMBEDDED_PATH=$(Join-Path $stage 'pdfium.dll')" >> $env:GITHUB_ENV
+          "EVALVIUM_PDFIUM_NOTICES_PATH=$(Join-Path $stage 'notices-combined.txt')" >> $env:GITHUB_ENV
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
-        with: { toolchain: stable }
+        with: { toolchain: '1.100.1' }
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: 22
+          node-version: '22.24.0'
 
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
         with:
@@ -381,7 +487,7 @@ jobs:
 
       - name: Тесты ядра
         working-directory: tools/devserver
-        run: cargo test --release
+        run: cargo test --release --locked
 
       - name: Версия сборки
         shell: pwsh
@@ -389,11 +495,28 @@ jobs:
           $v = (Select-String -Path src-tauri/Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           python -B tools/release_notes.py --out release-notes.md
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $d = Get-Date -Format "dd.MM.yyyy"
+          $d = git rev-parse --short=12 'HEAD^{tree}'
+          "TREE=$(git rev-parse 'HEAD^{tree}')" >> $env:GITHUB_ENV
           [IO.File]::WriteAllText("src-tauri/build_info.txt", "v$v · $d", (New-Object System.Text.UTF8Encoding $false))
           "VERSION=$v" >> $env:GITHUB_ENV
 
+      - name: Restore three unsigned executables from the verified owner PR
+        if: needs.plan.outputs.reuse != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_CANDIDATE: ${{ needs.plan.outputs.candidate }}
+        shell: pwsh
+        run: |
+          python tools/ci/release_artifacts.py restore dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          . ./tools/editions.ps1
+          Test-EditionAssets
+          foreach ($edition in $editions.Values) {
+            python tools/ci/pdfium_package.py selftest-windows windows-x86_64 $env:EVALVIUM_PDFIUM_STAGE_DIR (Join-Path $dist $edition.Exe)
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
       - name: Сборка трёх программ из одного коммита
+        if: needs.plan.outputs.reuse == '0'
         shell: pwsh
         run: ./tools/make_setup.ps1 -NoPause -BuildOnly
 
@@ -414,19 +537,12 @@ jobs:
         run: ./tools/windows_edition_smoke.ps1
 
       - name: Подпись приложений
-        if: env.SIGN_PFX_BASE64 != ''
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
         shell: pwsh
-        run: |
-          $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
-          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGN_PFX_BASE64))
-          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          "SIGNTOOL=$($st.FullName)" >> $env:GITHUB_ENV
-          . ./tools/editions.ps1
-          foreach ($edition in $editions.Values) {
-            $app = Join-Path $dist $edition.Exe
-            & $st.FullName sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $app
-            if ($LASTEXITCODE -ne 0) { throw "signtool ($app): ошибка $LASTEXITCODE" }
-          }
+        run: ./tools/ci/sign_windows_edition.ps1 -Kind Exe
 
       - name: Установщики и сверка распакованного содержимого
         shell: pwsh
@@ -458,16 +574,15 @@ jobs:
           ./tools/make_setup.ps1 -NoPause -Nsis $nsis -Prebuilt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./tools/editions_archive_smoke.ps1
-          if ($env:SIGN_PFX_BASE64) {
-            . ./tools/editions.ps1
-            $pfx = Join-Path $env:RUNNER_TEMP "sign.pfx"
-            foreach ($edition in $editions.Values) {
-              $setup = Join-Path $dist $edition.Setup
-              & $env:SIGNTOOL sign /f $pfx /p $env:SIGN_PFX_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $setup
-              if ($LASTEXITCODE -ne 0) { throw "signtool ($setup): ошибка $LASTEXITCODE" }
-            }
-          }
           Get-ChildItem dist
+
+      - name: Подпись установщиков
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SIGN_PFX_BASE64: ${{ secrets.SIGN_PFX_BASE64 }}
+          SIGN_PFX_PASSWORD: ${{ secrets.SIGN_PFX_PASSWORD }}
+        shell: pwsh
+        run: ./tools/ci/sign_windows_edition.ps1 -Kind Setup
 
       # установщик ставит программу в выбранную папку без вопросов (/S /D=…) и удаляет её
       - name: Проверка установщика
@@ -518,109 +633,79 @@ jobs:
         timeout-minutes: 5
         run: ./tools/editions_setup_smoke.ps1
 
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - name: Изолированный парсер Windows
+        run: python tools/ci/native_parser_gate.py
+      - name: Состав проверенных Windows-пакетов
+        shell: pwsh
+        run: python tools/ci/release_artifacts.py stage windows-x86_64 "$env:RUNNER_TEMP/package"
+      - name: Upload exact qualified Windows package
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: evalvium-${{ env.VERSION }}
-          path: |
-            dist/*.exe
-            dist/editions.json
+          name: pkg-${{ env.TREE }}-windows-x86_64-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/package/
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
 
-      - name: Получить проверенные пакеты Linux и macOS этого запуска
-        shell: pwsh
+  # Никакого checkout, исполнения файлов, ключей подписи приложения или прав
+  # публикации. Подписывается серверный digest конкретного immutable artifact.
+  attest-candidates:
+    name: attest-windows-candidate
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.id == github.event.repository.id && github.event.pull_request.author_association == 'OWNER'
+    needs: [plan, windows-packages]
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, actions: read, attestations: write, id-token: write }
+    steps:
+      - id: artifact
+        name: Immutable artifact из этого запуска
         env:
           GH_TOKEN: ${{ github.token }}
+          PREFIX: pkg-${{ needs.plan.outputs.tree }}-windows-x86_64-a
+        shell: bash
         run: |
-          . ./tools/editions.ps1
-          foreach ($platform in @('linux-x86_64','macos-aarch64','macos-x86_64')) {
-            $target = Join-Path $env:RUNNER_TEMP "desktop-$platform"
-            gh run download "$env:GITHUB_RUN_ID" --repo "$env:GITHUB_REPOSITORY" --name "desktop-$platform" --dir $target
-            if ($LASTEXITCODE -ne 0) { throw "Пакеты $platform не загружены" }
-            $files = @(Get-ChildItem -LiteralPath $target -Recurse -File | Where-Object { $_.Extension -in '.deb','.AppImage','.dmg' })
-            $count = if ($platform -eq 'linux-x86_64') { 6 } else { 3 }
-            if ($files.Count -ne $count) { throw "Неверное количество пакетов $platform" }
-            foreach ($package in $files) {
-              if (Test-Path (Join-Path $dist $package.Name)) { throw "Повтор файла $($package.Name)" }
-              Copy-Item -LiteralPath $package.FullName -Destination $dist
-            }
-          }
-
-      - name: Есть ли уже такой релиз
-        id: rel
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "v$env:VERSION" --repo "$env:GITHUB_REPOSITORY" *> $null
-          if ($LASTEXITCODE -eq 0) { "exists=true" >> $env:GITHUB_OUTPUT } else { "exists=false" >> $env:GITHUB_OUTPUT }
-          exit 0
-
-      - uses: softprops/action-gh-release@aa9b70174f03a7f4ac043d379809f662e5231d03 # v3
-        if: steps.rel.outputs.exists == 'false'
+          set -euo pipefail
+          # При точечном rerun проверенный Windows-артефакт может быть из предыдущей попытки этого же SHA.
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/list.json"
+          python3 - <<'PY'
+          import os, re, json
+          from pathlib import Path
+          rows=[]
+          for a in json.loads((Path(os.environ['RUNNER_TEMP'])/'list.json').read_text())['artifacts']:
+              m=re.fullmatch(re.escape(os.environ['PREFIX'])+r'([1-9]\d*)',a['name'])
+              if m and not a['expired'] and int(m[1])<=int(os.environ['GITHUB_RUN_ATTEMPT']): rows.append((int(m[1]),a))
+          if not rows: raise SystemExit('Не найден пакет платформы')
+          a=max(rows,key=lambda x:x[0])[1]
+          if not re.fullmatch(r'sha256:[a-f0-9]{64}',a['digest']): raise SystemExit('Неверный digest GitHub')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: print('name='+a['name']+'.zip','digest='+a['digest'],sep='\n',file=f)
+          PY
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          tag_name: v${{ env.VERSION }}
-          target_commitish: ${{ github.sha }}
-          name: Evalvium ${{ env.VERSION }}
-          files: |
-            dist/Evalvium.exe
-            dist/Evalvium-Journal.exe
-            dist/Evalvium-Checking.exe
-            dist/Evalvium-Setup.exe
-            dist/Evalvium-Journal-Setup.exe
-            dist/Evalvium-Checking-Setup.exe
-            dist/Evalvium-*-linux-x86_64.deb
-            dist/Evalvium-*-linux-x86_64.AppImage
-            dist/Evalvium-*-macos-aarch64.dmg
-            dist/Evalvium-*-macos-x86_64.dmg
-          body_path: release-notes.md
-          # Только подготовленный текст: старые клиенты не умеют Markdown.
-          generate_release_notes: false
-          fail_on_unmatched_files: true
+          subject-name: ${{ steps.artifact.outputs.name }}
+          subject-digest: ${{ steps.artifact.outputs.digest }}
+          create-storage-record: false
 
-      # При повторе той же сборки догружаем недостающие файлы, не заменяя опубликованные.
-      - name: Проверить комплект релиза
-        shell: pwsh
+  publish:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: [plan, native-pdfium, ui, sqlite-volume, subject-runtime, quality, parser-qualification, windows-review, windows-packages]
+    runs-on: windows-2025
+    timeout-minutes: 25
+    concurrency:
+      group: evalvium-production-release
+      cancel-in-progress: false
+    permissions: { contents: write, actions: read, attestations: read, pull-requests: read }
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with: { persist-credentials: false }
+      - name: Получить только проверенные комплекты из согласованного дерева
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_EXISTED: ${{ steps.rel.outputs.exists }}
+        shell: pwsh
         run: |
+          python tools/ci/release_artifacts.py collect dist
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           . ./tools/editions.ps1
-          $expected = @(foreach ($edition in $editions.Values) { $edition.Exe; $edition.Setup })
-          foreach ($tag in @('Full','Checking','Journal')) {
-            $expected += "Evalvium-$tag-linux-x86_64.deb", "Evalvium-$tag-linux-x86_64.AppImage", "Evalvium-$tag-macos-aarch64.dmg", "Evalvium-$tag-macos-x86_64.dmg"
-          }
-          foreach ($file in $expected) { if (!(Test-Path (Join-Path $dist $file))) { throw "Отсутствует $file" } }
-          function Missing-Assets {
-            $names = gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/v$env:VERSION" --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name'
-            if ($LASTEXITCODE -ne 0) { throw "Не удалось получить файлы релиза" }
-            $expected | Where-Object { $names -notcontains $_ }
-          }
-          $missing = @(Missing-Assets)
-          if ($missing.Count) {
-            $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/v$env:VERSION" --jq .sha
-            if ($LASTEXITCODE -ne 0 -or $commit -ne $env:GITHUB_SHA) { throw "Нельзя смешивать сборки разных коммитов в одном релизе" }
-            foreach ($file in $missing) {
-              gh release upload "v$env:VERSION" "dist/$file" --repo "$env:GITHUB_REPOSITORY"
-              if ($LASTEXITCODE -ne 0) { throw "Не удалось догрузить $file" }
-            }
-            if (Missing-Assets) { throw "Релиз всё ещё неполный" }
-          }
-          # Скачиваем именно опубликованные файлы. У API digest может
-          # отсутствовать: SHA-256 считаем сами, не доверяем одному названию.
-          $download = Join-Path $env:RUNNER_TEMP ("evalvium-download-" + [guid]::NewGuid())
-          New-Item -ItemType Directory -Path $download | Out-Null
-          for ($attempt = 1; $attempt -le 3; $attempt++) {
-            gh release download "v$env:VERSION" --repo "$env:GITHUB_REPOSITORY" --pattern 'Evalvium*.exe' --pattern 'Evalvium*.deb' --pattern 'Evalvium*.AppImage' --pattern 'Evalvium*.dmg' --dir $download --clobber
-            if ($LASTEXITCODE -eq 0) { break }
-            if ($attempt -eq 3) { throw "Не удалось получить опубликованные файлы" }
-            Start-Sleep -Seconds 5
-          }
-          Test-EditionAssets -Directory $download -WithSetups
-          if ($env:RELEASE_EXISTED -eq 'false') {
-            # Только при первой публикации: у повторной сборки будет другая метка времени подписи.
-            foreach ($file in $expected) {
-              if ((Get-FileHash (Join-Path $dist $file)).Hash -ne (Get-FileHash (Join-Path $download $file)).Hash) {
-                throw "Скачанный $file не совпадает с проверенным файлом"
-              }
-            }
-          }
+          Test-EditionAssets -WithSetups
+          python tools/release_notes.py --out release-notes.md
+      - name: Подготовить черновик, сверить все файлы, затем опубликовать
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: python tools/ci/publish_release.py dist release-notes.md

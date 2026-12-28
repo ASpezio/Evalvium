@@ -18,7 +18,7 @@ function pdf(){
  const page=await browser.newPage({viewport:{width:1250,height:850}});
  await page.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());
  await page.goto(base);await page.locator('[data-view="model"]').first().click();await page.click("#caOpen");
- await page.waitForSelector("#caFile");await page.locator("#caFile").setInputFiles(file);
+ await page.waitForSelector("#caFile");const [native]=await Promise.all([page.waitForResponse(r=>r.url().endsWith("/api/pdf_native_text")),page.locator("#caFile").setInputFiles(file)]);assert.ok(native.ok());assert.equal((await native.json()).backend,"pdfium-8216-confined");
  try{await page.waitForFunction(()=>document.querySelector("#caDocs")?.textContent.includes("reference.pdf"),{},{timeout:8000});}catch(e){console.error(await page.locator("#courseAssistOut").textContent());throw e;}
  const result=await api("course_assist_search",{scope,query:"chromatography calibration"});assert.equal(result.hits[0].page,1);assert.equal(result.hits[0].source,"reference.pdf");
  await api("vault_enable",{password:"fixture-safe-password"});
@@ -26,6 +26,6 @@ function pdf(){
  await api("vault_lock");await assert.rejects(api("course_assist_state"));
  await api("vault_unlock",{password:"fixture-safe-password"});
  assert.equal((await api("course_assist_search",{scope,query:"chromatography calibration"})).hits[0].page,1);
- console.log("PASS: real synthetic PDF imported by PDF.js in Russian UI, page 1 retrieved, material encrypted, locked API denied and unlock restored.");
+ console.log("PASS: real synthetic PDF imported by the confined native reader in Russian UI, page 1 retrieved, material encrypted, locked API denied and unlock restored.");
  }finally{if(browser)await browser.close();await pool.close();fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});

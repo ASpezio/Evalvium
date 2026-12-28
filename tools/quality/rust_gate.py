@@ -44,7 +44,14 @@ def lint():
             print(msg.get('rendered', ''))
             counts[code + ' [unknown location]'] += 1
             continue
-        path = (MANIFEST.parent / span['file_name']).resolve()
+        # Cargo's external workspace member can report a path relative to its
+        # own manifest, not to the devserver working directory. Budget the
+        # actual file; never classify missing or unknown spans as inherited debt.
+        raw = Path(span['file_name'])
+        owner = Path(obj.get('manifest_path') or MANIFEST).parent
+        path = (owner / raw).resolve()
+        if not path.is_file():
+            path = (MANIFEST.parent / raw).resolve()
         name = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else span['file_name']
         counts[f'{name} {code}'] += 1
         print(f'{name}:{span["line_start"]}: {code}: {msg["message"]}')

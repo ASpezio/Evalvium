@@ -143,6 +143,21 @@ Remove-TestInstall $first
 # Ни один не должен изменить режим профиля, журнал, сессию или путь к ним.
 $second = Join-Path $root 'Программа 2'
 $data = Join-Path $root 'data'
+# Both leaves must be absent: precreating either can hide the regression.
+if ((Test-Path -LiteralPath $second) -or (Test-Path -LiteralPath $data) -or
+    (Test-Path "HKCU:\$key") -or (Test-Path "HKLM:\$key")) { throw 'Ожидалась чистая установка в новые папки' }
+# Exercise a real rejection too: two spellings of the same missing directory.
+$realParent = Join-Path $root 'Long parent name'
+$aliasParent = Join-Path $root 'dir-link'
+New-Item -ItemType Directory -Path $realParent | Out-Null
+New-Item -ItemType Junction -Path $aliasParent -Target $realParent | Out-Null
+$aliasTarget = Join-Path $realParent 'same-path'
+foreach ($invalid in @($aliasTarget, "$realParent\unused\..\SAME-PATH\.", "$aliasParent\same-path", 'relative-data', ([IO.Path]::GetPathRoot($root)))) {
+    $rejected = Start-Process -FilePath (Join-Path $dist $editions.journal.Setup) -ArgumentList @('/S', "/DATA=$invalid", "/D=$aliasTarget") -Wait -PassThru
+    if ($rejected.ExitCode -ne 87 -or (Test-Path -LiteralPath $aliasTarget) -or (Test-Path "HKCU:\$key") -or (Test-Path "HKLM:\$key")) {
+        throw "Установщик не отклонил недопустимый /DATA без изменений: $invalid (код $($rejected.ExitCode))"
+    }
+}
 Install-Edition journal $second journal @('/S', "/DATA=$data", "/D=$second")
 [IO.File]::WriteAllText("$data\profile-mode.txt", 'checking')
 [IO.File]::WriteAllText("$data\journal.json", '{"version":2,"groups":[]}')

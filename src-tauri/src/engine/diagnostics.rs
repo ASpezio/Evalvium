@@ -1,6 +1,6 @@
-//! Optional, local-only diagnostic markers. No log text, exception payload,
-//! filename, wall clock, device identifier, input or network client enters an exported report.
-use super::{json::Json, zip::ZipWriter};
+//! Локальные категории ошибок и обезличенный снимок состояния. В отчёт не
+//! входят пути, время, устройства, содержимое файлов, тела ответов или исключения.
+use super::{core::Core, json::Json, zip::ZipWriter};
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -14,6 +14,8 @@ pub(super) const PARSE: &str = ".diagnostics-parser-error";
 struct Local {
     dir: PathBuf,
     enabled: Mutex<bool>,
+    system: Mutex<Option<Json>>,
+    collecting: Mutex<()>,
 }
 pub(super) fn local_entry(name: &std::ffi::OsStr) -> bool {
     super::enterprise::local_entry(name)
@@ -80,6 +82,8 @@ impl Local {
         Self {
             dir: dir.into(),
             enabled: Mutex::new(super::enterprise::diagnostics_allowed() && has_consent(dir)),
+            system: Mutex::new(None),
+            collecting: Mutex::new(()),
         }
     }
     fn enabled(&self) -> bool {
@@ -130,7 +134,14 @@ impl Local {
             return Err("Сначала разрешите локальную диагностику.".into());
         }
         Ok(Json::obj()
-            .with("schema", 1)
+            .with("schema", 2)
+            .with(
+                "system",
+                self.system
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone(),
+            )
             .with("app_version", env!("CARGO_PKG_VERSION"))
             .with("os", std::env::consts::OS)
             .with("arch", std::env::consts::ARCH)
@@ -154,6 +165,10 @@ impl Local {
         if !confirmed {
             return Err("Сохранение не подтверждено.".into());
         }
+        let _guard = self
+            .collecting
+            .try_lock()
+            .map_err(|_| "Дождитесь завершения диагностики.")?;
         let text = self.preview()?;
         if reviewed != text {
             return Err("Состав изменился. Откройте предпросмотр заново.".into());
@@ -203,13 +218,64 @@ pub(super) fn parser_error() {
         local.note(PARSE);
     }
 }
-pub(super) fn handle(dir: &Path, method: &str, p: &Json) -> Result<Json, String> {
+// Только состояние настоящих операций обновления этого запуска. Ни URL, ни версия
+// внешнего ответа, ни текст ошибки не сохраняются здесь.
+static UPDATE: Mutex<&'static str> = Mutex::new("not_observed");
+pub(super) fn update_state() -> &'static str {
+    *UPDATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+pub(super) fn note_update(method: &str, r: &Result<Json, String>) {
+    if !matches!(method, "update_check" | "update_download" | "update_apply") {
+        return;
+    }
+    let v = r.as_ref().ok();
+    if v.is_some_and(|x| x.get("skipped").bool_or(false)) {
+        return;
+    }
+    let label = match (method, v) {
+        ("update_check", Some(x)) if x.get("pending").bool_or(false) => "publication_pending",
+        ("update_check", Some(x)) if x.get("closed").bool_or(false) => "repository_unavailable",
+        ("update_check", Some(x)) if x.get("available").bool_or(false) => "update_available",
+        ("update_check", Some(_)) => "checked",
+        ("update_download", Some(_)) => "download_completed",
+        ("update_apply", Some(_)) => "install_requested",
+        ("update_check", None) => "check_failed",
+        ("update_download", None) => "download_failed",
+        ("update_apply", None) => "install_failed",
+        _ => return,
+    };
+    *UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = label;
+}
+pub(super) fn handle(core: &Core, method: &str, p: &Json) -> Result<Json, String> {
+    let dir = core.data_dir.as_path();
     let d = LOCAL
         .get()
         .filter(|d| d.dir == dir)
         .ok_or("Локальная диагностика недоступна для этой папки.")?;
     match method {
         "diagnostic_status" => Ok(d.status()),
+        "diagnostic_system" => {
+            if !super::enterprise::diagnostics_allowed() {
+                return Err("Диагностика отключена политикой.".into());
+            }
+            let probe = p.get("probe_model").bool_or(false);
+            if probe && p.get("confirmed").as_bool() != Some(true) {
+                return Err("Подтвердите проверку подключения.".into());
+            }
+            if probe {
+                core.app_mode().check("list_models", &Json::obj())?;
+                if !core.checking_enabled() || super::vault::is_locked_in(&core.data_dir) {
+                    return Err("Проверка модели недоступна.".into());
+                }
+            }
+            let _guard = d
+                .collecting
+                .try_lock()
+                .map_err(|_| "Дождитесь завершения диагностики.")?;
+            let result = super::diagnostic_system::collect(core, probe);
+            *d.system.lock().unwrap_or_else(|e| e.into_inner()) = Some(result.clone());
+            Ok(result)
+        }
         "diagnostic_set" => {
             d.set(p.get("enabled").as_bool().ok_or("Не указано согласие.")?)?;
             Ok(d.status())
@@ -230,6 +296,32 @@ pub(super) fn handle(dir: &Path, method: &str, p: &Json) -> Result<Json, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_snapshot_zip_requires_review_and_explicit_confirmation() {
+        let temp = tempfile::tempdir().unwrap();
+        let d = Local {
+            dir: temp.path().into(),
+            enabled: Mutex::new(true),
+            system: Mutex::new(Some(
+                Json::obj()
+                    .with("status", "synthetic")
+                    .with("numeric", 1234),
+            )),
+            collecting: Mutex::new(()),
+        };
+        let shown = d.preview().unwrap();
+        let target = temp.path().join("report.zip");
+        assert!(d.save(&target, &shown, false).is_err());
+        *d.system.lock().unwrap() = Some(Json::obj().with("status", "changed"));
+        assert!(d.save(&target, &shown, true).is_err());
+        let shown = d.preview().unwrap();
+        d.save(&target, &shown, true).unwrap();
+        let bytes = std::fs::read(&target).unwrap();
+        let z = super::super::zip::ZipArchive::open(&bytes).unwrap();
+        assert_eq!(z.names(), vec!["diagnostics.json"]);
+        assert_eq!(z.read("diagnostics.json").unwrap(), shown.as_bytes());
+        assert!(!shown.contains(&*temp.path().to_string_lossy()));
+    }
     #[test]
     fn disabled_by_default_exact_preview_zip_no_free_text() {
         let dir = std::env::temp_dir().join(format!("pz-diagnostics-{}", std::process::id()));

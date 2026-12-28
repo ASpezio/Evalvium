@@ -314,6 +314,35 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
     return `<div class="dv-shape dv-ppt-chart" data-ppt-chart="${rendered?"rendered":"unavailable"}" title="${esc(detail)}" role="${rendered?"img":"group"}" aria-label="${esc(name)}" style="${box}display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;forced-color-adjust:none;overflow:${rendered?"hidden":"auto"};${fill?`background:${fill};`:""}">${content}</div>`;
   }
 
+  function pptTable(sh,box,scale) {
+    const cols=sh.cols||[], tw=cols.reduce((sum,n)=>sum+Math.max(0,dvNum(n)),0);
+    const ht=(sh.heights||[]).reduce((sum,n)=>sum+Math.max(0,dvNum(n)),0);
+    function cell(c){
+      const css=[], fill=dvColor(c.fill);
+      if(fill||c.fill==="transparent")css.push(`background-color:${fill||"transparent"}`);
+      const align={ctr:"middle",b:"bottom",t:"top"}[c.anchor]||"top";
+      css.push(`vertical-align:${align}`,`padding:${(c.insets||[3.6,7.2,3.6,7.2]).map(n=>(Math.max(0,dvNum(n))*scale).toFixed(2)+"px").join(" ")}`);
+      for(const [k,side] of Object.entries({t:"top",l:"left",b:"bottom",r:"right"})){
+        const line=c.borders?.[k];
+        if(!line)continue;
+        if(line.none)css.push(`border-${side}:none`);
+        else if(dvColor(line.color))css.push(`border-${side}:${(Math.max(0,dvNum(line.width,1))*scale).toFixed(2)}px ${["dashed","dotted"].includes(line.dash)?line.dash:"solid"} ${dvColor(line.color)}`);
+      }
+      return `<td colspan="${Math.max(1,dvNum(c.span,1))}" rowspan="${Math.max(1,dvNum(c.rspan,1))}" style="${css.join(";")}"><div class="dv-txt" style="padding:0">${dvPptParas(c.paras,scale)}</div></td>`;
+    }
+    return `<div class="dv-shape" data-ppt-table style="${box}overflow:auto"><table class="dv-tbl dv-ptbl"><colgroup>${cols.map(n=>`<col${tw?` style="width:${100*Math.max(0,dvNum(n))/tw}%"`:""}>`).join("")}</colgroup><tbody>${sh.rows.map((r,i)=>`<tr${ht&&sh.heights[i]>0?` style="height:${100*sh.heights[i]/ht}%"`:""}>${r.filter(c=>!c.merged).map(cell).join("")}</tr>`).join("")}</tbody></table></div>`;
+  }
+
+  function oleNote(sh){
+    const reason={
+      missing:["Нет доступного встроенного снимка объекта OLE.","No embedded preview is available for this OLE object."],
+      unsupported:["Формат снимка объекта OLE не поддерживается.","This OLE preview format is not supported."],
+      limit:["Снимок объекта OLE превышает лимит просмотра.","The OLE preview exceeds the viewing limit."],
+      metafile:["Снимок объекта OLE сохранён в формате EMF/WMF.","The OLE preview is an EMF/WMF metafile."]
+    }[sh.olePreview];
+    return reason?uiText(...reason)+" "+uiText("Используйте «Вид PowerPoint» или откройте оригинал.","Use PowerPoint view or open the original."):"";
+  }
+
   function dvPptx(s,M,width){
     const scale=width/(M.wpt||960);
     const render=(sh,aw,ah)=>{
@@ -321,14 +350,15 @@ export function createOfficeRenderer({ $, $$, trimText, esc }) {
       const transform=[sh.rot?`rotate(${dvNum(sh.rot)}deg)`:"",sh.flipH?"scaleX(-1)":"",sh.flipV?"scaleY(-1)":""].filter(Boolean).join(" ");
       const box=`left:${dvNum(sh.x)}%;top:${dvNum(sh.y)}%;width:${dvNum(sh.w)}%;height:${dvNum(sh.h)}%;${transform?`transform:${transform};`:""}`;
       if(sh.t==="group" || (sh.t==="smart" && sh.children?.length))return `<div class="dv-shape" style="${box}"${sh.t==="smart"?` role="img" aria-label="${esc(sh.objectText||"SmartArt")}"`:""}>${sh.children.map(c=>render(c,w,h)).join("")}</div>`;
+      if(sh.t==="pic"&&sh.olePreview&&sh.src){
+        const label=sh.olePreview==="icon"?uiText("Сохранённый значок OLE (не содержимое вложения)", "Saved OLE icon (not the embedded content)"):uiText("Сохранённый снимок объекта OLE", "Saved OLE object preview");
+        return `<img class="dv-shape" data-ppt-ole="${sh.olePreview==="icon"?"icon":"cache"}" style="${box}object-fit:fill" src="${esc(sh.src)}" alt="${esc(label)}" title="${esc(label)}">`;
+      }
       if(sh.t==="pic")return sh.src?`<img class="dv-shape" style="${box}object-fit:fill" src="${esc(sh.src)}" alt="${uiText("Встроенный рисунок", "Embedded image")}">`:`<div class="dv-shape dv-obj" style="${box}">${uiText("Не удалось отобразить рисунок", "Could not display the image")}</div>`;
       if(sh.t==="chart")return dvPptChart(sh,w,h,scale,box);
       if(sh.t==="smart" && sh.smart?.items?.length)return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Текст узлов SmartArt", "SmartArt node text")}"><span class="dv-structure-label">${uiText("SmartArt · только текст узлов", "SmartArt · node text only")}</span>${sh.smart.items.map(n=>`<span class="dv-sm-node dv-outline-node" style="padding-inline-start:${Math.min(6,Math.max(0,dvNum(n.d)))*.65}em">${esc(n.t)}</span>`).join("")}</div>`;
-      if(sh.t==="obj" || sh.t==="objectText") return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Сведения об объекте", "Object details")}">${esc(sh.objectText||uiText("Предпросмотр объекта недоступен", "Object preview unavailable"))}</div>`;
-      if(sh.t==="tbl"){
-        const tw=(sh.cols||[]).reduce((a,b)=>a+b,0)||1;
-        return `<div class="dv-shape" style="${box}"><table class="dv-tbl dv-ptbl"><colgroup>${(sh.cols||[]).map(c=>`<col style="width:${dvNum(c)/tw*100}%">`).join("")}</colgroup><tbody>${sh.rows.map(r=>`<tr>${r.filter(c=>!c.merged).map(c=>`<td colspan="${Math.max(1,dvNum(c.span,1))}" rowspan="${Math.max(1,dvNum(c.rspan,1))}" style="background:${dvColor(c.fill)}"><div class="dv-txt">${dvPptParas(c.paras,scale)}</div></td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
-      }
+      if(sh.t==="obj" || sh.t==="objectText") return `<div class="dv-shape dv-ppt-structure" style="${box}" aria-label="${uiText("Сведения об объекте", "Object details")}">${esc(oleNote(sh)||sh.objectText||uiText("Предпросмотр объекта недоступен", "Object preview unavailable"))}</div>`;
+      if(sh.t==="tbl")return pptTable(sh,box,scale);
       const css=[box],fill=dvPaint(sh.paint)||dvColor(sh.fill), line=dvColor(sh.line),sw=line?Math.max(.5,dvNum(sh.linePt,1)*scale):0;
       // A theme may declare a normal solid stroke and explicitly set its ends
       // to "none". These are equivalent to the defaults, not custom geometry.

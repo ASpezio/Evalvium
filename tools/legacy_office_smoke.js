@@ -79,7 +79,7 @@ function fakeProvider(calls) {
     assert.deepEqual(views.map(v=>v.kind),["legacy-doc","xlsx","legacy-ppt"]);
     for (const view of views) { assert.equal(view.legacy,true); assert.equal(view.editable,false); assert.ok(view.note); }
     assert.match(xls.note,/сохранённый результат, без пересчёта/u);
-    assert.match(doc.note,/Вёрстка, рисунки/u);
+    assert.match(doc.note,/Разбивка на страницы.+могут отличаться/u);
     assert.match(ppt.note,/PNG\/JPEG/u);
     ordered(doc.paragraphs.join("\n"),docText,"Просмотр DOC");
     assert.deepEqual(xls.sheets.map(s=>s.name),["Расчёт","Сверка"]);
@@ -149,6 +149,8 @@ function fakeProvider(calls) {
     const set = (await api("state")).sets[0].id;
     const taskOpen=page.locator("[data-view-doc]").first(), docUI=await open(task,taskOpen);
     ordered(await docUI.locator(".lo-paper").innerText(),docText.slice(0,6),"DOC на экране");
+    const docCells=await docUI.getByRole("table",{name:"Таблица документа Word"}).locator("tr").evaluateAll(rows=>rows.map(r=>[...r.cells].map(c=>c.textContent)));
+    assert.deepEqual(docCells,[["Материал","Партия"],["Фанера","Опытная"]]);
     await docUI.getByRole("button",{name:"Следующий фрагмент"}).click();
     assert.match(await docUI.locator(".lo-paper").innerText(),/Конец инструкции\./u);
     await close(docUI,taskOpen);

@@ -342,6 +342,29 @@ pub(super) fn handle(c: &Core, method: &str, p: &Json) -> Result<Json, String> {
     allowed(c)?;
     let _g = guard(c)?;
     match method {
+        "version_history_health" => {
+            let state = {
+                let j = c.journal.lock().unwrap_or_else(|e| e.into_inner());
+                if j.read_error.is_some() {
+                    "read_failed"
+                } else if j.save_error.is_some() {
+                    "unsaved"
+                } else {
+                    "readable"
+                }
+            };
+            let storage = journal_store::status(c)?.get("backend").str_or("unknown");
+            let recent = match existing_root(c, false)?.and_then(|r| files(&r).into_iter().next()) {
+                Some((p, _)) if read_version(&p).is_ok() => "verified",
+                Some(_) => "unreadable",
+                None => "none",
+            };
+            // Only categorical state. Never include a path, exception, name, timestamp or hash.
+            Ok(Json::obj()
+                .with("storage", storage)
+                .with("journal", state)
+                .with("latest_snapshot", recent))
+        }
         "version_history_list" => {
             let mut rows = Vec::new();
             if let Some(r) = existing_root(c, false)? {
@@ -369,6 +392,104 @@ pub(super) fn handle(c: &Core, method: &str, p: &Json) -> Result<Json, String> {
             Ok(card(&record)
                 .with("current_token", token)
                 .with("damaged", damaged))
+        }
+        // Читается только проверенный снимок: здесь не открывается и не
+        // создаётся повреждённое рабочее хранилище, даже если его формат неизвестен.
+        "version_history_read" | "version_history_export" => {
+            let record = selected(c, &p.get("id").str_or(""))?;
+            let digest = record.get("digest").str_or("");
+            if let Some(expected) = p.get("digest").as_str() {
+                if expected != digest {
+                    return Err("Снимок изменился. Откройте его заново.".into());
+                }
+            }
+            let entries = record.get("journal").get("entries").as_arr();
+            if method == "version_history_read" {
+                let start = p.get("offset").i64_or(0).max(0) as usize;
+                let rows = entries
+                    .iter()
+                    .skip(start)
+                    .take(100)
+                    .map(|row| {
+                        let mut r = Json::obj();
+                        for k in ["group", "student", "code", "grade", "comment"] {
+                            r.set(k, row.get(k).clone());
+                        }
+                        r
+                    })
+                    .collect();
+                return Ok(card(&record)
+                    .with("rows", Json::Arr(rows))
+                    .with("readonly", true));
+            }
+            if !p.get("confirmed").bool_or(false) || p.get("digest").as_str() != Some(&digest) {
+                return Err(
+                    "Сначала откройте снимок и подтвердите экспорт персональных данных.".into(),
+                );
+            }
+            let dest = PathBuf::from(p.get("path").str_or(""));
+            if !dest.is_absolute()
+                || dest
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_none_or(|s| !s.eq_ignore_ascii_case("csv"))
+            {
+                return Err("Выберите новый CSV вне папки профиля.".into());
+            }
+            let parent = dest
+                .parent()
+                .ok_or("Недопустимый путь экспорта.")?
+                .canonicalize()
+                .map_err(|_| "Папка экспорта недоступна.")?;
+            if parent.starts_with(
+                c.data_dir
+                    .canonicalize()
+                    .map_err(|_| "Папка профиля недоступна.")?,
+            ) {
+                return Err("Не записывайте экспорт в папку профиля.".into());
+            }
+            let target = parent.join(dest.file_name().ok_or("Введите имя файла.")?);
+            let mut f = tempfile::NamedTempFile::new_in(&parent)
+                .map_err(|_| "Не удалось создать файл экспорта.")?;
+            use std::io::Write;
+            let mut write = || -> std::io::Result<()> {
+                let header = if c.settings().get("ui_language").as_str() == Some("en") {
+                    "\u{feff}Group;Student;Assignment;Grade;Comment\r\n"
+                } else {
+                    "\u{feff}Группа;Студент;Задание;Оценка;Комментарий\r\n"
+                };
+                f.write_all(header.as_bytes())?;
+                for row in entries {
+                    let mut cells = Vec::new();
+                    for k in ["group", "student", "code", "grade", "comment"] {
+                        let v = if k == "grade" {
+                            row.get(k)
+                                .as_f64()
+                                .map(|n| n.to_string())
+                                .unwrap_or_default()
+                        } else {
+                            row.get(k).str_or("")
+                        };
+                        // Не позволяем данным стать формулой в Excel/Calc.
+                        let guard = if v.trim_start().starts_with(['=', '+', '-', '@'])
+                            || v.starts_with(['\t', '\n', '\r'])
+                        {
+                            "'"
+                        } else {
+                            ""
+                        };
+                        cells.push(format!("\"{}{}\"", guard, v.replace('"', "\"\"")));
+                    }
+                    writeln!(f, "{}\r", cells.join(";"))?;
+                }
+                f.as_file().sync_all()
+            };
+            write().map_err(|_| "Ошибка записи. Снимок не изменён.")?;
+            f.persist_noclobber(&target)
+                .map_err(|_| "Файл уже существует или недоступен. Выберите новое имя.")?;
+            Ok(Json::obj()
+                .with("rows", entries.len())
+                .with("path", target.to_string_lossy().as_ref()))
         }
         "version_history_restore" => {
             if !p.get("confirmed").bool_or(false) {
@@ -524,6 +645,52 @@ mod tests {
             .unwrap()
             .path();
         assert_eq!(fs::read(q.join("journal.json")).unwrap(), bad);
+    }
+    #[test]
+    fn read_export_from_snapshot_never_replaces_corrupt_live_gradebook() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let c = open(d.path());
+        grade(&c, 5);
+        let id = snapshot(&c);
+        drop(c);
+        let live = d.path().join("journal.json");
+        fs::write(&live, b"{synthetic failure").unwrap();
+        let c = open(d.path());
+        let health = call(&c, "version_history_health", Json::obj()).unwrap();
+        assert_eq!(health.get("journal").as_str(), Some("read_failed"));
+        assert_eq!(health.get("latest_snapshot").as_str(), Some("verified"));
+        assert!(!health.to_string().contains("Synthetic"));
+        assert_eq!(health.as_obj().len(), 3);
+        let params = Json::obj().with("id", id);
+        let r = call(&c, "version_history_read", params.clone()).unwrap();
+        assert_eq!(r.get("rows").idx(0).get("grade").as_f64(), Some(5.));
+        assert!(r.get("readonly").bool_or(false));
+        let out = outside.path().join("recovered.csv");
+        let p = params
+            .with("path", out.to_str().unwrap())
+            .with("digest", r.get("digest").clone());
+        assert!(call(&c, "version_history_export", p.clone()).is_err());
+        let p = p.with("confirmed", true);
+        assert!(call(
+            &c,
+            "version_history_export",
+            p.clone()
+                .with("path", d.path().join("bad.csv").to_str().unwrap())
+        )
+        .is_err());
+        assert!(call(
+            &c,
+            "version_history_export",
+            p.clone().with("digest", "different")
+        )
+        .is_err());
+        call(&c, "version_history_export", p.clone()).unwrap();
+        assert!(fs::read_to_string(&out).unwrap().contains("Synthetic A"));
+        fs::write(&out, b"existing").unwrap();
+        assert!(call(&c, "version_history_export", p).is_err());
+        assert_eq!(fs::read(&out).unwrap(), b"existing");
+        assert_eq!(fs::read(&live).unwrap(), b"{synthetic failure");
     }
     #[test]
     fn corrupt_sqlite_recovery_rebuilds_staged_database_and_keeps_raw_bytes() {

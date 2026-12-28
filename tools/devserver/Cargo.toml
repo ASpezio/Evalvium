@@ -4,26 +4,22 @@ version = "3.0.0"
 edition = "2021"
 description = "Тестовый стенд ядра без Tauri: HTTP-сервер для интерфейса в браузере, MCP по stdio, самопроверка"
 
+[workspace]
+resolver = "2"
+members = ["../../src-tauri/src/engine"]
+default-members = [".", "../../src-tauri/src/engine"]
+
 [dependencies]
-rusqlite = { version = "0.44", features = ["bundled", "backup"] }
-tempfile = "3"
-aes-gcm = { version = "=0.10.3", default-features = false, features = ["aes", "alloc", "zeroize"] }
-argon2 = { version = "=0.5.3", default-features = false, features = ["alloc", "zeroize"] }
-chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
-pbkdf2 = { version = "=0.12.2", default-features = false, features = ["hmac"] }
-sha2 = "=0.10.9"
-zeroize = "=1.9.1"
+evalvium-engine = { path = "../../src-tauri/src/engine" }
 
 [features]
-journal-crash-test = []
+embedded-pdfium = ["evalvium-engine/embedded-pdfium"]
+journal-crash-test = ["evalvium-engine/journal-crash-test"]
 # Независимые бинарники. Без этих флагов — полное приложение с выбором режима.
-journal-only = []
-checking-only = []
+journal-only = ["evalvium-engine/journal-only"]
+checking-only = ["evalvium-engine/checking-only"]
 # Только библиотечный вход для cargo-fuzz, не режим программы.
 parser-fuzz = []
 
 [profile.release]
 opt-level = 2
-
-[target.'cfg(target_os = "macos")'.dependencies]
-libc = "0.2"

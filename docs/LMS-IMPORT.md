@@ -22,3 +22,15 @@
 Choose one downloaded assignment ZIP or folder, then a group, semester and assignment (or no assignment). Review matched names, excluded files and bundles. Ambiguous names, anonymous work and unfamiliar filenames need manual assignment or exclusion. For Canvas, use **Download Submissions**; a normal export includes the most recent submission rather than every prior attempt. For Classroom, download the assignment folder from the class Google Drive. Moodle's existing direct web service is a separate option; this local importer never signs in to an LMS. To keep the nested sources of one project together, explicitly choose **Source archive for one submission**, then assign the student. The preview does not save work, execute code or start grading. After confirming, **Grade this batch** enters the normal grading workflow for the newly added submissions only.
 
 [Canvas instructor guide: download assignment submissions](https://community.instructure.com/en/en/kb/articles/660693-how-do-i-download-all-student-submissions-for-an-assignment) · [Google Classroom: class Drive folder](https://support.google.com/edu/classroom/answer/9750178) · [Moodle assignment](https://docs.moodle.org/405/en/mod/assign/view)
+
+### Canvas по API (полная редакция)
+
+В очереди работ и журнале есть «Canvas: работы и оценки». Введите адрес своего Canvas (только HTTPS без пути) и токен. Он нужен только на время открытого окна; приложение не сохраняет его в профиль. Список преподавательских курсов, заданий и работ загружается по запросу, со всеми страницами в пределах лимитов. Получатель выбирается по имени **и Canvas ID**: одинаковые фамилии не объединяются.
+
+Для импорта выберите получателя и локальные группу, семестр и задание. Скопируйте текст и поддерживаемые вложения одной работы; проверка и публикация оценок автоматически не запускаются. Поддерживаются файлы, доступные через прямую загрузку с исходного узла Canvas. При перенаправлении на CDN или другой домен токен не пересылается: используйте обычный экспорт LMS. Это ограничение не выдаётся за успешный импорт.
+
+Для возврата балла выберите запись локального журнала или введите балл вручную **на шкале задания Canvas**. Сверьте получателя, прежний и новый балл и комментарий в отдельном подтверждении. Доступны индивидуальные задания с числовыми баллами. Для групповых, буквенных и иных шкал публикация отключена. После подтверждения Canvas получает один запрос. При изменении состояния до отправки или повторном использовании предпросмотра нужна повторная сверка. При сетевой ошибке после отправки откройте Canvas и проверьте результат, не повторяйте вслепую. Автоматической фоновой синхронизации нет.
+
+В Moodle перед отправкой формируется отдельный окончательный список с идентификаторами получателей. Без однозначного совпадения, доступа к текущим оценкам или при устаревшем предпросмотре приложение не публикует оценку.
+
+Протоколы: [списки и пагинация Canvas](https://developerdocs.instructure.com/services/canvas/basics/file.pagination), [операции с работами](https://developerdocs.instructure.com/services/canvas/resources/submissions). Институциональные права проверяются на стороне LMS.

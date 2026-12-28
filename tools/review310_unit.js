@@ -1,0 +1,18 @@
+"use strict";
+const fs=require("node:fs"),vm=require("node:vm"),assert=require("node:assert/strict"),path=require("node:path");
+const context={window:{},PVI18n:{locale:()=>"en",t:(ru,en)=>en}};
+vm.runInNewContext(fs.readFileSync(path.join(__dirname,"../ui/teacher-analytics.js"),"utf8"),context);
+const {competency}=context.window.TeacherAnalytics;
+const topic={subject:"Programming",semester:"2026/27 autumn",code:"A",title:"Lab 1",issued:"2026-09-10"};
+const scores=[{code:"C-1",criterion:"Explain",points:0,max:4}];
+const grade=(points=0)=>({grade:4,learning:{criteria:[{criterion:"Explain",points,max:4}],scores:scores.map(x=>({...x,points}))}});
+const group={name:"Synthetic A",students:[{name:"S1",cells:{A:grade(0)}},{name:"S2",cells:{A:grade(4)}},{name:"S3",cells:{A:{...grade(4),stale_grade:true}}},{name:"S4",cells:{}}]};
+group.students[1].cells.A.learning.scores.push({...scores[0],points:4});
+const entries=[...competency(group,[topic])];
+assert.equal(entries.length,1);const [key,x]=entries[0];assert.equal(x.n,2);assert.equal(x.total,4);assert.equal(x.sum/x.n,50);assert.equal(x.canCompare,true);
+assert(competency(group,[{...topic,subject:"Pharmacy"}]).has(key)===false);
+assert(competency(group,[{...topic,semester:"2027/28 autumn"}]).has(key)===false);
+const isolated=structuredClone(group);isolated.students[1].cells.A.learning.criteria.push({criterion:"Explain",points:4,max:4});
+assert.equal([...competency(isolated,[topic]).values()][0].n,1);
+assert.equal(competency(group,[{...topic,code_label:"Lab"},{...topic,code:"B",code_label:"Lab"}]).size,0);
+console.log("PASS: duplicate links, zero vs missing, incomparable subjects, semesters and ambiguous criteria.");

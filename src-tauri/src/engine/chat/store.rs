@@ -732,34 +732,15 @@ fn preview(core: &Core, thread: &str, id: &str) -> Result<Json, String> {
     a.remove("blob_id");
     Ok(a)
 }
-fn pdf_text(core: &Core, p: &Json) -> Result<Json, String> {
-    let _guard = lock(core)?;
-    let mut doc = load(core)?;
-    let t = find_mut(&mut doc, &thread_id(p))?;
-    let id = val(p, "attachment_id");
-    let a = arr_mut(t, "attachments")
-        .iter_mut()
-        .find(|a| {
-            val(a, "id") == id
-                && a.get("draft").bool_or(false)
-                && a.get("format").as_str() == Some("pdf")
-        })
-        .ok_or("Черновик PDF не найден")?;
-    read_attachment(core, a)?;
-    let text = val(p, "text");
-    let text = clip(&text, MAX_EXCERPT);
-    let status = if text.trim().is_empty() {
-        "no_text"
-    } else {
-        "ready"
-    };
-    a.set("excerpt", text);
-    a.set("status", status);
-    a.set("needs_pdf", false);
-    a.set("notes",vec!["Текст получен локальным PDF.js; изображения/сканы без текста требуют OCR. В модель передаётся только показанный текст.".to_owned()]);
-    let result = a.clone();
-    save(core, &doc)?;
-    Ok(result)
+fn pdf_text(core:&Core,p:&Json)->Result<Json,String>{
+    let tid=thread_id(p);let id=val(p,"attachment_id");let snapshot=attachment(core,&tid,&id)?;
+    if !snapshot.get("draft").bool_or(false)||snapshot.get("format").as_str()!=Some("pdf"){return Err("Черновик PDF не найден".into());}
+    let bytes=read_attachment(core,&snapshot)?;
+    let result=super::super::parser_worker::pdf_text(&bytes)?;
+    let mut text=String::new();for row in result.get("pages").as_arr(){text.push_str(&format!("\n[Страница {}]\n{}",row.get("page").i64_or(0),val(row,"text")));}
+    let _guard=lock(core)?;let mut doc=load(core)?;let t=find_mut(&mut doc,&tid)?;
+    let a=arr_mut(t,"attachments").iter_mut().find(|a|val(a,"id")==id&&a.get("draft").bool_or(false)&&val(a,"digest")==val(&snapshot,"digest")).ok_or("Черновик PDF изменён")?;
+    let text=clip(&text,MAX_EXCERPT);let status=if text.trim().is_empty(){"no_text"}else{"ready"};a.set("excerpt",text);a.set("status",status);a.set("needs_pdf",false);a.set("notes",vec!["Текст получен в изолированном PDFium. В модель передаётся только показанный текст.".to_owned()]);let result=a.clone();save(core,&doc)?;Ok(result)
 }
 fn pick_file(path: &str, limit: usize) -> Result<Vec<u8>, String> {
     let p = Path::new(path);
@@ -817,7 +798,7 @@ fn stage(core: &Core, p: &Json) -> Result<Json, String> {
 /// Буфер обмена не проходит через временный незашифрованный файл.
 // Native Tauri clipboard route; standalone devserver does not call it.
 #[allow(dead_code)]
-pub(crate) fn stage_image(core: &Core, thread: &str, bytes: &[u8]) -> Result<Json, String> {
+pub fn stage_image(core: &Core, thread: &str, bytes: &[u8]) -> Result<Json, String> {
     if !core.checking_enabled() {
         return Err("Откройте режим проверки".into());
     }

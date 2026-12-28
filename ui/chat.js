@@ -218,7 +218,7 @@ async function shellTick(){
  if(shellBusy)return;shellBusy=true;
  try{
   const s=await api("shell");
-  if(["linux","macos","windows"].includes(s.platform))hostPlatform=s.platform;
+  if(s.platform==="windows")hostPlatform=s.platform;
   if(typeof s.mic_can_remember==="boolean")micCanRemember=s.mic_can_remember;
   if((s.ui_language==="en"||s.ui_language==="ru")&&typeof PVI18n!=="undefined"&&PVI18n.getLanguage()!==s.ui_language)PVI18n.setLanguage(s.ui_language);
   setLayout(s.layout);if(s.close_requested){await closeChat();return;}if(s.probe_isolation)await probeIsolation(s.layout);if(micState!==s.mic_state){micState=s.mic_state??0;updateButtons();if(micState===2&&!["windows","setup"].includes(speechMode(stt))){ $("mic").textContent=uiTextChat("Микрофон недоступен", "Microphone unavailable");msg((hostPlatform==="windows"?uiTextChat("Микрофон недоступен: защита WebView2 не установлена. Можно писать текстом.", "Microphone unavailable: WebView2 protection is not installed. You can still type."):uiTextChat("Микрофон недоступен в этом окне. Можно писать текстом.", "Microphone unavailable in this window. You can still type.")));}else if(micState===1||["windows","setup"].includes(speechMode(stt)))$("mic").textContent=uiTextChat("🎙 Микрофон", "🎙 Microphone");}useShellTheme(s.theme);setChatSoundSettings(s.sound);
@@ -271,14 +271,9 @@ async function acceptFiles(rows){
  const tid=thread.id;
  for(const a of rows){if(!a.needs_pdf)continue;
   try{
-   const p=await api("chat_attachment_preview",{thread_id:tid,attachment_id:a.id});
-   if(!p.b64)continue;const bytes=Uint8Array.from(atob(p.b64),c=>c.charCodeAt(0));
-   const pdfjs=await import("./vendor/pdf.min.js");pdfjs.GlobalWorkerOptions.workerSrc="./vendor/pdf.worker.min.js";
-   const doc=await pdfjs.getDocument({data:bytes,isEvalSupported:false}).promise;let text="";
-   try{for(let i=1;i<=Math.min(doc.numPages,100)&&text.length<120000;i++){const page=await doc.getPage(i);const c=await page.getTextContent();text+="\n[Страница "+i+"]\n"+c.items.map(x=>typeof x.str==="string"?x.str+(x.hasEOL?"\n":" "):"").join("");}}finally{await doc.destroy();}
-   const out=await api("chat_attachment_pdf_text",{thread_id:tid,attachment_id:a.id,text:text.slice(0,120000)});
+   const out=await api("chat_attachment_pdf_text",{thread_id:tid,attachment_id:a.id});
    if(thread.id===tid){attachments=attachments.map(x=>x.id===a.id?out:x);showContext();}
-  }catch(e){msg(uiTextChat("Не удалось извлечь текст PDF; доступный фрагмент сохранён", "Could not extract PDF text; the available excerpt was saved"));}
+  }catch(e){msg(uiTextChat("Изолированное чтение PDF недоступно; текст не передан модели", "Confined PDF reading unavailable; no text was sent to the model"));}
  }
 }
 ui.addEventListener("paste",async e=>{

@@ -4,6 +4,10 @@ mod cfb;
 mod doc;
 mod ppt;
 mod xls;
+#[cfg(not(feature = "journal-only"))]
+mod reference;
+#[cfg(not(feature = "journal-only"))]
+pub(super) use reference::inspect as inspect_reference;
 
 use super::{docview, docx::{self, Extracted}, json::Json};
 

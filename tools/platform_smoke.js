@@ -180,24 +180,7 @@ const {chromium} = require("playwright");
     }
 
     const nativeCaps=(await api("state")).settings.platform_capabilities;
-    if(["linux","macos"].includes(nativeCaps.os)){
-      assert.equal(nativeCaps.automatic_updates,false);
-      // Linux/macOS manual-update UI. Do not fetch a release or launch a
-      // browser and do not send a Windows download request to the engine.
-      const pageUrl="https://github.com/ASpezio/Evalvium/releases/tag/v3.0.1";
-      let opened=[];let accidental=0;
-      const denyWindows=route=>{accidental++;return route.fulfill({status:400,json:{error:"Unexpected automatic update"}});};
-      await page.route("**/api/update_download",denyWindows);await page.route("**/api/update_apply",denyWindows);
-      await page.route("**/api/open_url",route=>{opened.push(route.request().postDataJSON().url);return route.fulfill({json:{ok:true}});});
-      const manual={available:true,manual:true,current:"3.0.0",version:"3.0.1",page:pageUrl,setup_url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/"+(nativeCaps.os==="macos"?"Evalvium-Full-macos-universal.dmg":"Evalvium-Full-linux-x86_64.deb"),last_check:1700000000};
-      await page.route("**/api/update_check",route=>route.fulfill({json:manual}));
-      await page.click("#sUpdNow");const manualDialog=page.getByRole("dialog",{name:"Доступна новая версия"});await manualDialog.waitFor();
-      assert.match(await manualDialog.innerText(),/вручную/u);assert.equal(await manualDialog.locator("#updGo").innerText(),"Страница релиза");
-      const asked=page.waitForRequest("**/api/open_url");await manualDialog.locator("#updGo").click();await asked;
-      assert.deepEqual(opened,[pageUrl]);assert.equal(accidental,0);assert.equal(await manualDialog.locator("progress").count(),0);
-      await manualDialog.locator("#updLater").click();await manualDialog.waitFor({state:"detached"});
-      await page.unroute("**/api/update_check");await page.unroute("**/api/open_url");await page.unroute("**/api/update_download",denyWindows);await page.unroute("**/api/update_apply",denyWindows);
-    }
+    if(process.platform!=="win32"){assert.equal(nativeCaps.desktop_supported,false);assert.equal(nativeCaps.automatic_updates,false);}
     // The following tests deliberately exercise the Windows renderer. Keep the
     // actual server native: only alter browser-side capability responses and
     // mock update IPC. platform_core_smoke.py independently rejects Win IPC on Unix.
@@ -220,9 +203,12 @@ const {chromium} = require("playwright");
     const realNotes = fs.readFileSync(path.join(__dirname, "../CHANGELOG.md"), "utf8")
       .match(/^## 2\.6\.2\s*\n([\s\S]*?)(?=\n## )/m)?.[1]?.trim();
     assert.ok(realNotes?.includes("**SmartArt.**"));
-    const update = {available:true, manual:false, current:"3.0.0", version:"3.0.1", last_check:1700000000,
+    const current=(await api("app_info")).version;
+    assert.match(current,/^\d+\.\d+\.\d+$/);
+    const [major,minor,patch]=current.split(".").map(Number), version=[major,minor,patch+1].join(".");
+    const update = {available:true, manual:false, current, version, last_check:1700000000,
       notes:realNotes + "\n\n• Дополнение\n\n<b data-note>Пример</b> и [ссылка](https://example.invalid/fixture)",
-      url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/Evalvium.exe", size:29045555, digest:"sha256:"+"a".repeat(64), setup_url:"https://github.com/ASpezio/Evalvium/releases/download/v3.0.1/Evalvium-Setup.exe"};
+      url:`https://github.com/ASpezio/Evalvium/releases/download/v${version}/Evalvium.exe`, size:29045555, digest:"sha256:"+"a".repeat(64), setup_url:`https://github.com/ASpezio/Evalvium/releases/download/v${version}/Evalvium-Setup.exe`};
     let payload, downloads = 0, installs = 0, applyRelease;
     await page.route("**/api/update_check", route => route.fulfill({json:update}));
     const downloading = new Promise(resolve => { release = resolve; });
@@ -238,7 +224,7 @@ const {chromium} = require("playwright");
       await route.fulfill({status:400, json:{error:"Установка отменена"}});
     });
     await page.click("#sUpdNow");
-    const dialog = page.getByRole("dialog",{name:"Вышла версия 3.0.1"});
+    const dialog = page.getByRole("dialog",{name:`Вышла версия ${version}`});
     await dialog.waitFor();
     assert.equal(await dialog.locator(".upd-text li b").first().innerText(),"SmartArt.");
     assert.equal(await dialog.locator(".upd-text li").count(),6);
@@ -370,7 +356,7 @@ const {chromium} = require("playwright");
       await page.click("#updLater"); await dialog.waitFor({state:"detached"});
     } finally { finishMigration();releaseCheck(); }
     assert.deepEqual(errors, []);
-    console.log("OK: отдельные серверы, поздний и пустой ответ, контекст; нативная ручная ветка Unix и явно смоделированная Windows: разметка, фокус, размеры, прогресс, повтор после отказа и отложенное окно при первичной настройке.");
+    console.log("OK: отдельные серверы, поздний и пустой ответ, контекст; отказ стенда от обновления и Windows-сценарий с тестовым ответом: разметка, фокус, размеры, прогресс, повтор после отказа и отложенное окно при первичной настройке.");
   } finally {
     release?.();
     await browser?.close();

@@ -1,4 +1,4 @@
-//! GUI launches on macOS and Linux often use a shorter PATH than a terminal.
+//! Look up a tool for the Windows host or a headless test process.
 //! Never traverse a relative PATH entry (notably the current student folder).
 use std::path::{Path, PathBuf};
 pub(super) fn executable(path: &Path) -> bool {
@@ -28,9 +28,6 @@ pub(super) fn find(name: &str) -> Option<PathBuf> {
     let mut dirs: Vec<_> = std::env::split_paths(&env)
         .filter(|p| p.is_absolute())
         .collect();
-    if cfg!(target_os = "macos") {
-        dirs.push("/opt/homebrew/bin".into())
-    }
     if cfg!(unix) {
         dirs.extend([
             PathBuf::from("/usr/local/bin"),

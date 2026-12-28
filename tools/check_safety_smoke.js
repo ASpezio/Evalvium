@@ -151,6 +151,14 @@ const { setTimeout: delay } = require("node:timers/promises");
     assert.match(await page.textContent(".paused-box"),/Уже готовы: 1\. Осталось: 2/);
     assert.equal(calls.length,2);
     await page.click("#runResume");
+    // Restarting requires explicit review of the saved queue budget,
+    // including local-only runs. No new request may be made before confirmation.
+    await page.locator("[data-safety-go]").waitFor();
+    assert.equal(calls.length,2);
+    assert.equal((await api("state")).running,false);
+    assert.equal(await page.locator('[data-meter="calls"]').inputValue(),"0");
+    assert.equal(await page.locator('[data-meter="cap"]').inputValue(),"0");
+    await page.click("[data-safety-go]");
     await page.waitForFunction(() => !S.run.running && works().filter(w=>w.outcome.status==="done").length===3);
     assert.equal(calls.length,4);
     assert.ok(!calls.slice(1).some(call=>call.includes(/Материал номер \d+/.exec(calls[0])[0])));

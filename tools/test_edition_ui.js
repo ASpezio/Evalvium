@@ -74,7 +74,7 @@ function inspect(edition,present,absent) {
   assert.doesNotMatch(html+script+css,/@edition|@end|@fixed|set_app_mode|id="sMode"|id="toJournal"|id="jAdd"|function transferGrades\(|finish_checkpoint|moodle_ws_grades|moodle_ws_push/);
   assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(m=>m[1]),present.views);
   assert.deepEqual([...script.matchAll(/VIEWS\.(\w+)\s*=\s*(?![=>])/g)].map(m=>m[1]).sort(),[...present.views].sort());
-  for(const file of [...present.files,"modules/passive-markdown.mjs","app.js","app-modes.js","batch.js","vendor/pdf.min.js","vendor/pdf.worker.min.js","vendor/pdf-lib.min.js","vendor/pdf-lib.LICENSE.md","teacher-exports.js","teacher-exports.css"])
+  for(const file of [...present.files,"modules/desktop-commands.mjs","modules/ipc.mjs","modules/passive-markdown.mjs","app.js","app-modes.js","batch.js","vendor/pdf.min.js","vendor/pdf.worker.min.js","vendor/pdf-lib.min.js","vendor/pdf-lib.LICENSE.md","teacher-exports.js","teacher-exports.css"])
     assert.ok(names.includes(file),edition+": нет "+file);
   for(const file of absent.files) assert.ok(!names.includes(file),edition+": лишний "+file);
   for(const [,name] of html.matchAll(/(?:src|href)="([^"]+)"/g))

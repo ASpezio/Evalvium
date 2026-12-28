@@ -1,0 +1,38 @@
+# Native PDF reader — Windows x64 release qualification
+
+The 3.0.0 desktop target is Windows x64. PDFium is loaded in the confined worker, not in the application host. The Linux x64 build is used for isolated headless CI checks only; it is not an end-user download or a substitute for testing the Windows EXE.
+
+## Provenance and licensing
+
+- Selected verified artifact package: [pypdfium2 5.16.1](https://pypi.org/project/pypdfium2/5.16.1/), native PDFium build 8216, standard wheels (no V8/XFA variant). The Python wrapper is neither installed nor used by Evalvium. Source: [PDFium upstream](https://pdfium.googlesource.com/pdfium/), [binary distribution builder](https://github.com/bblanchon/pdfium-binaries), [packager](https://github.com/pypdfium2-team/pypdfium2).
+- The lock records the official wheel URL and digest, extracted library digest and size, canonical provenance, and license hashes. The release verifies PEP 740 attestations with the hash-pinned verifier, scoped to the expected upstream repository and workflow. Previously assessed target metadata is not a promise of desktop support.
+- PDFium is distributed under BSD-style terms; the exact wheel contains further BSD/Apache/CC BY and dependency notices. Preserve **every** `notices/` file extracted from the corresponding official wheel and the upstream source/licensing links; the project retains its MIT license. No need to introduce GPL/AGPL runtime PDF parsers or require a separately installed application. Do not copy some arbitrary installed `pdfium.dll` or distribute the newer binary under the Python wrapper's license alone.
+- `python tools/stage_native_pdf.py win-x86_64 <NEW-directory> --verifier <pinned-pypi-attestations-executable>` downloads only the exact pinned official archive at build time, verifies both archive and binary, extracts only binary, provenance and notices; it neither runs nor installs package Python code. A mismatched digest, missing notices, or different features fail before staging. Build systems may supply the already checked wheel using `--wheel`; no runtime downloader, PATH search, user-selected library location or silent network fallback.
+
+## Candidate payload size (actual extracted wheel contents)
+
+| Target | Native library bytes | License notice bytes | Official compressed wheel bytes |
+|---|---:|---:|---:|
+| Windows x86_64 | 8,082,944 | 179,668 | 4,294,249 |
+| Linux x86_64 (headless test fixture only) | 8,560,704 | 176,072 | 4,119,549 |
+
+Add the small build/provenance JSON; these are payload sizes, not measured installer growth. The official PE imports are Windows system DLLs. The separate manual PDF.js visual viewer does not provide classification or grading evidence.
+
+## Architecture and host packaging gate
+
+- Windows distribution: compile all three editions with `embedded-pdfium` and build-only verified `EVALVIUM_PDFIUM_EMBEDDED_PATH` and `EVALVIUM_PDFIUM_NOTICES_PATH`. The standalone EXE remains a single file (also for the existing portable updater); the parent verifies the compiled-in DLL digest, stages only its bytes and trusted app executable into an owned temporary RX directory (shared for one preparation batch), and the LPAC child verifies and explicitly loads that DLL with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32`. License notices are available read-only through diagnostics. For development without the feature, use a fixed `pdfium-runtime/` directory next to the executable; no configurable DLL search. Journal also legitimately reads PDF syllabi, so it receives the backend without restoring checking-only features. Native smoke all physical installed/portable editions is required. Native PDF jobs must run through Job Object/LPAC, never `pdfium.dll` in the desktop host process.
+- Headless Linux uses the verified ELF and the existing process restrictions for synthetic devserver tests. No Linux desktop application, packages or updater are shipped.
+
+**Production gates.** `native-pdfium` qualifies the Windows payload and Linux x64 test payload. `windows-packages` checks the three Windows editions, with the expected embedded DLL and complete notices. Require the real native worker self-test on the standalone and installed application; Journal needs PDFium for PDF syllabus import. Bind evidence to the exact release files. Do not equate cryptographically verified bytes with successful installation or worker execution.
+
+## API and review guarantees
+
+`pdf_native_status` actually invokes the worker with a tiny fixed text/render document; `--evalvium-native-pdf-self-test` is the same no-profile native package gate (exit 0 only for successful text, raster, visual classification and denied out-of-range page); a file merely present on disk is not a successful capability check. `pdf_native_text`, `pdf_native_page` accept only bounded PDF bytes and use the isolated reader. `pdf_native_prepare` selects actual authorized workspace sources, extracts server-side, renders bounded PNG pages, checks original bytes/revision, and only then changes the pending work. Legacy setters accepting frontend-created PDF text/pages reject; old raster caches are not used as native evidence. It leaves unsupported/corrupt/password-protected/oversized PDFs pending and prevents automatic grading with unprepared assignments/attachments. No forced grade, no silent PDF.js extraction fallback. Chat attachment text comes from the actual stored attachment, not browser-supplied text. Ordinary PDF.js visual editing/viewing (and PDF-lib save operations) are explicitly separate/manual and not claimed to be isolated. Data from the model remains separate from document contents; no live provider is needed for the test.
+
+Native input max 64 MiB/600 pages/2 million characters, one raster page max 1600px, max 20 visual samples for grading. Actual PDFium page-object type traversal (bounded depth/count, unknown conservatively visual) avoids mistaking short text-only pages for scans. Pages with visual objects but no text layer require OCR, while graphics on text pages are optional visual samples. Grade-result fingerprints involving PDF are versioned separately to avoid silently reusing results from older unisolated extraction. A scan longer than the visual budget must be split; text documents may have a subset of visual samples, explicitly noted (not a claim that unsampled images are absent). Text/font samples are observations, not OCR, not exact detection of hidden PDF text, not guaranteed fidelity for every unembedded font, form, or complex visual. File write and extraction failure must not convert pending input to accepted grades. Do not claim a native render is identical to Microsoft or Adobe in all cases.
+
+## Required before release
+
+1. Verify PEP 740 signatures/identity with the pinned official verifier, build exact assets for every supported target, include all notices and preserve hash/staged artifact provenance. Follow current stable security fixes; a PDF parser is an ongoing update responsibility.
+2. Test the actual sandboxed subprocess, failure/timeout/memory/no-network behavior on Windows x64; check Office, manual viewer and installer behavior. The Linux test host and cross-compilation cannot qualify a native Windows installer.
+3. Integrate with the canonical split engine/typed IPC and update all edition builds, diagnostic status and docs. Run unit and actual UI tests, especially saved legacy sessions, queued/running grading, missing/corrupt package, legacy frontend requests, multiple PDF attachments, same file modified during preparation, protected profiles, PNG export and normal PDF manual annotations. Finish the release gates before distribution.

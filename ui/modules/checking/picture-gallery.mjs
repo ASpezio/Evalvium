@@ -1,3 +1,4 @@
+import { openPath, workImage } from "../desktop-commands.mjs";
 export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWorkPhotoEditor, openPhotoAnnotation, settings, toast }) {
   // Фото, сканы PDF и изображения из документов. В src попадают только данные
   // из ядра, пути остаются для явно запрошенного открытия внешней программой.
@@ -5,7 +6,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
 
   async function loadPicture(w, page, preview = false) {
     const data = w.id
-      ? await api("work_image", { id: w.id, page: page.i, preview })
+      ? await workImage(api, { id: w.id, page: page.i, preview })
       : await api("doc_view", { path: page.src });
     const image = new Image();
     image.alt = page.name;
@@ -196,7 +197,7 @@ export function createPictureGallery({ $, $$, trimText, esc, ICON, api, openWork
         frame.replaceChildren(image);
         get("#ivAnnotate").disabled = false;
         get("#ivExternal").disabled = false;
-        get("#ivExternal").onclick = () => api("open_path", { path: data.path }).catch(e => toast(String(e), "err"));
+        get("#ivExternal").onclick = () => openPath(api, { path: data.path }).catch(e => toast(String(e), "err"));
         if (mode === "split") showText();
         layout();
       } catch (e) {

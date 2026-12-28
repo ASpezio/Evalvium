@@ -520,7 +520,13 @@ fn percent(a: usize, n: usize) -> String {
         format!("{a}/{n} ({:.1}%)", 100.0 * a as f64 / n as f64)
     }
 }
-fn summaries(data: &Json, en: bool, brief: bool, source: &str) -> Vec<String> {
+fn summaries(
+    data: &Json,
+    en: bool,
+    brief: bool,
+    source: &str,
+    include_signals: bool,
+) -> Vec<String> {
     let n = |k: &str| data.get(k).i64_or(0).max(0) as usize;
     let mut lines = vec![
         format!("{}: {}", tr(en, "Студентов", "Students"), n("students")),
@@ -587,6 +593,9 @@ fn summaries(data: &Json, en: bool, brief: bool, source: &str) -> Vec<String> {
             ),
             percent(n("debts"), n("records"))
         ))
+    }
+    if !include_signals {
+        return lines;
     }
     lines.push(tr(en,"Частота сигналов: записи и уникальные студенты с доступным анализом. Категории пересекаются; сигнал не доказывает ошибку или освоение.","Signal frequency: records and distinct students with available analysis. Categories can overlap; signals do not prove errors or mastery."));
     if data.get("frequency").as_arr().is_empty() {
@@ -870,8 +879,9 @@ pub(super) fn export(
     let mut stat = statistics(&rows);
     let repeats = arr(&stat, "repeats");
     stat.remove("repeats");
-    let mut lines = summaries(&stat, en, mode == "brief", source);
-    if mode == "group" {
+    let include_signals = p.get("group_signals").bool_or(true) || mode != "group";
+    let mut lines = summaries(&stat, en, mode == "brief", source, include_signals);
+    if mode == "group" && p.get("group_details").bool_or(true) {
         lines.push(tr(
             en,
             "Карта записей и текущих сигналов (прочерк — данных нет)",
@@ -884,7 +894,9 @@ pub(super) fn export(
                 heading(r),
                 score(r).map(|x| x.to_string()).unwrap_or("—".into()),
                 status(&s(r, "status"), en),
-                if r.get("analyzed").bool_or(false) {
+                if !include_signals {
+                    String::new()
+                } else if r.get("analyzed").bool_or(false) {
                     let list = vals(r, "issues");
                     if list.is_empty() {
                         tr(en, "Нет сохранённых сигналов", "No stored signals")
@@ -906,6 +918,10 @@ pub(super) fn export(
     } else {
         Json::Null
     };
+    let named = mode != "group" || p.get("group_details").bool_or(true);
+    if !include_signals {
+        stat.remove("frequency");
+    }
     let preview = Json::obj()
         .with("mode", &mode)
         .with("format", &format)
@@ -915,13 +931,30 @@ pub(super) fn export(
         .with("lines", lines.clone())
         .with(
             "rows",
-            if matches!(mode.as_str(), "brief" | "map") {
+            if !named || matches!(mode.as_str(), "brief" | "map") {
                 vec![]
+            } else if mode == "group" && !include_signals {
+                rows.iter()
+                    .cloned()
+                    .map(|mut row| {
+                        for k in ["issues", "analyzed", "comments", "gaps", "quotes"] {
+                            row.remove(k);
+                        }
+                        row
+                    })
+                    .collect()
             } else {
                 rows.clone()
             },
         )
-        .with("repeats", if mode == "brief" { vec![] } else { repeats })
+        .with(
+            "repeats",
+            if !named || !include_signals || mode == "brief" {
+                vec![]
+            } else {
+                repeats
+            },
+        )
         .with("columns", p.get("columns").clone())
         .with("table", tab.clone())
         .with("sample", sample)

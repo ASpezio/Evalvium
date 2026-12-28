@@ -85,7 +85,7 @@ fn has_odbc(core: &Core) -> bool {
 pub(super) const EXECUTION_OPT_IN: &str = "student-execution-v1.enabled";
 const CONSENT: &[u8] = b"appcontainer-only-v1";
 fn native_student_host() -> bool {
-    crate::NATIVE_DESKTOP_HOST && cfg!(all(windows, target_arch = "x86_64"))
+    crate::native_desktop_host() && cfg!(all(windows, target_arch = "x86_64"))
 }
 fn consented(root: &std::path::Path) -> bool {
     use std::{fs, io::Read};
@@ -638,6 +638,35 @@ mod execution_policy_tests {
             api::dispatch(&core, "subject_execution_policy", r#"{"enabled":false}"#).unwrap()
         ));
         assert!(!consented(&root));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod discovery_regressions {
+    #[test]
+    fn winpython_paths_after_unpacking() {
+        use super::find_python;
+        use std::fs;
+        let root = std::env::temp_dir().join(format!("pv-python-{}", std::process::id()));
+        let stage = root.join("subject-modules/тестовая версия");
+        fs::create_dir_all(stage.join("Lib/venv/scripts/nt")).unwrap();
+        fs::write(stage.join("Lib/venv/scripts/nt/python.exe"), []).unwrap();
+        fs::write(root.join("python.exe"), []).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&root, stage.join("redirect")).unwrap();
+        assert!(find_python(&stage).unwrap_err().contains("python.exe"));
+        for path in [
+            "WPy64-313180/python/python.exe",
+            "python-3.13/Python.EXE",
+            "python.exe",
+        ] {
+            let exe = stage.join(path);
+            fs::create_dir_all(exe.parent().unwrap()).unwrap();
+            fs::write(&exe, []).unwrap();
+            assert_eq!(find_python(&stage).unwrap(), exe);
+            fs::remove_file(exe).unwrap();
+        }
         fs::remove_dir_all(root).unwrap();
     }
 }

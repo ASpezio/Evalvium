@@ -25,6 +25,14 @@ function Build-Editions {
         throw 'Для подготовки интерфейса установите Node.js (npm install не нужен).'
     }
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
+    if ($env:EVALVIUM_PDFIUM_STAGE_DIR) {
+        python (Join-Path $project 'tools/ci/pdfium_package.py') verify windows-x86_64 $env:EVALVIUM_PDFIUM_STAGE_DIR
+        if ($LASTEXITCODE) { throw 'Пакет PDFium не прошёл проверку' }
+        $stage = (Resolve-Path -LiteralPath $env:EVALVIUM_PDFIUM_STAGE_DIR).Path
+        $env:EVALVIUM_PDFIUM_EMBEDDED_PATH = Join-Path $stage 'pdfium.dll'
+        $env:EVALVIUM_PDFIUM_NOTICES_PATH = Join-Path $stage 'notices-combined.txt'
+    } elseif ($env:EVALVIUM_REQUIRE_PACKAGED_PDF -eq '1') { throw 'Нет обязательного проверенного пакета PDFium' }
+
     Push-Location (Join-Path $project 'src-tauri')
     try {
         # Cargo оставляет все три результата по одному пути. Копируем сразу
@@ -32,10 +40,17 @@ function Build-Editions {
         foreach ($id in 'journal','checking','full') {
             $flags = @('build','--release','--locked','--target-dir','target')
             if ($id -ne 'full') { $flags += @('--features', "$id-only") }
+            # RPD/syllabus PDF is an actual journal-only workflow, not an
+            # unwanted reviewing feature. Include isolated PDFium in every edition.
+            if ($env:EVALVIUM_PDFIUM_STAGE_DIR) { $flags += @('--features', 'embedded-pdfium') }
             Write-Host "Cargo: $id"
             & cargo @flags
             if ($LASTEXITCODE -ne 0) { throw "Сборка $id завершилась с кодом $LASTEXITCODE" }
             Copy-Item -LiteralPath 'target/release/Evalvium.exe' -Destination (Join-Path $dist $editions[$id].Exe) -Force
+            if ($env:EVALVIUM_PDFIUM_STAGE_DIR) {
+                python (Join-Path $project 'tools/ci/pdfium_package.py') selftest-windows windows-x86_64 $env:EVALVIUM_PDFIUM_STAGE_DIR (Join-Path $dist $editions[$id].Exe)
+                if ($LASTEXITCODE) { throw "Нативная проверка автономного $id не прошла" }
+            }
         }
     } finally { Pop-Location }
 }

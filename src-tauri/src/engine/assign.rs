@@ -21,7 +21,7 @@ impl DocKind {
             DocKind::Example => "example",
         }
     }
-    pub fn from_str(s: &str) -> DocKind {
+    pub fn from_code(s: &str) -> DocKind {
         match s {
             "key" => DocKind::Key,
             "example" => DocKind::Example,

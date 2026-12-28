@@ -3,6 +3,9 @@
 // intercepted only at the API boundary, no live GitHub/Pages request is made.
 const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("node:os"),path=require("node:path");
 const {chromium}=require("playwright"),pool=require("./audit_smoke_server")(),{prepare}=require("./prepare_edition_ui");
+const version=JSON.parse(fs.readFileSync(path.resolve(__dirname,"../src-tauri/tauri.conf.json"),"utf8")).version;
+assert.match(version,/^\d+\.\d+\.\d+$/);
+const [major,minor,patch]=version.split(".").map(Number),nextVersion=[major,minor,patch+1].join("."),nextPage="https://github.com/ASpezio/Evalvium/releases/tag/v"+nextVersion;
 const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
 (async()=>{
  let browser;const failures=[];
@@ -19,7 +22,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
    const {base,api,stop}=await pool.server(path.join(tmp,edition+"-profile"),process.env["PV_"+edition.toUpperCase()+"_SERVER"]);
    await api("set_settings",{settings:{onboarded:true,look_style:"precision",theme:"precision-light",font_size:14.5,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"}}});
    const info=await api("app_info");
-   assert.equal(info.version,"3.0.0");
+   assert.equal(info.version,version);
    const page=await browser.newPage({viewport:{width:1360,height:850},reducedMotion:"reduce"});
    page.setDefaultTimeout(15000);
    page.on("pageerror",error=>failures.push(edition+": "+String(error)));
@@ -27,7 +30,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
    await page.route("**/*",route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
    await page.route("**/api/open_url",async r=>{launched.push(r.request().postDataJSON().url);await r.fulfill({json:{ok:true}});});
    await page.goto(base);await page.locator("#view .page-head").waitFor();
-   await page.locator("#appVer").filter({hasText:"3.0.0"}).waitFor();
+   await page.locator("#appVer").filter({hasText:version}).waitFor();
    assert.match(await page.title(),/Evalvium/);
    assert.match(await page.locator(".brand-name").innerText(),/Evalvium/);
    const state=()=>api("state");
@@ -41,7 +44,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
    const openSettings=async()=>{await page.locator("#setBtn").click();await page.locator("#sSectionJump").waitFor();};
    const closeSettings=async()=>{await page.locator("#drawerClose").click();await page.locator("#drawer.on").waitFor({state:"detached"});};
    const checkBrandText=async()=>{
-    const about=page.locator("#sAbout");await about.waitFor();assert.match(await about.innerText(),/Evalvium[\s\S]*3\.0\.0/);
+    const about=page.locator("#sAbout");await about.waitFor();const text=await about.innerText();assert.match(text,/Evalvium/);assert.ok(text.includes(version),"About shows current version");
     const drawer=await page.locator("#drawerBody").innerText();
     assert.doesNotMatch(drawer,/Проверка заданий ГГГГ|Проверки заданий|Assignment Checking|\.proverka\b/iu);
    };
@@ -93,16 +96,27 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
     assert.equal(messages[2],"Файл пользователя: Проверка заданий 2023.txt");
     if(language==="en")assert.match(messages[0],/This is not/);
    }
-   await page.evaluate(()=>showUpdateResult({manual:true,page:"https://github.com/ASpezio/Evalvium/releases/tag/v3.0.1",version:"3.0.1",current:"3.0.0"},false));
-   await page.locator("#updGo").waitFor();await Promise.all([page.waitForResponse(r=>r.url()===base+"/api/open_url"),page.locator("#updGo").click()]);
-   assert.equal(launched.at(-1),"https://github.com/ASpezio/Evalvium/releases/tag/v3.0.1");await page.locator("#updLater").click();await page.locator("#updGo").waitFor({state:"detached"});
-   // Refuse an untrusted release page even if it supplies the expected tag.
-   await page.evaluate(()=>showUpdateResult({manual:true,page:"https://example.invalid/Evalvium/releases/tag/v3.0.1",version:"3.0.1"},false));
-   assert.equal(await page.locator("#updGo").count(),0);
+   // Headless/non-Windows updates are unsupported; neither a canonical nor an
+   // untrusted manual release URL may open a download dialog or navigate.
+   const beforeLaunch=launched.length;
+   for(const releasePage of [nextPage,"https://example.invalid/Evalvium/releases/tag/v"+nextVersion]){
+    await page.evaluate(result=>showUpdateResult(result,false),{manual:true,supported:false,page:releasePage,version:nextVersion,current:version});
+    await page.getByText("Updates are available in the Windows desktop application.",{exact:true}).last().waitFor();
+    assert.equal(await page.locator("#updGo").count(),0);assert.equal(launched.length,beforeLaunch);
+   }
+   // Verified Windows result, with a synthetic download error: the legitimate
+   // release page remains available without launching an updater or going online.
+   let downloads=0;
+   await page.route("**/api/update_download",r=>{downloads++;return r.fulfill({status:503,json:{error:"Synthetic download failure"}});});
+   const exe=edition==="full"?"Evalvium.exe":edition==="checking"?"Evalvium-Checking.exe":"Evalvium-Journal.exe";
+   await page.evaluate(result=>showUpdateResult(result,false),{available:true,page:nextPage,version:nextVersion,current:version,url:"https://github.com/ASpezio/Evalvium/releases/download/v"+nextVersion+"/"+exe,size:30000000,digest:"sha256:"+"a".repeat(64)});
+   await page.locator("#updGo").click();await page.locator("#updPage").waitFor();assert.equal(downloads,1);
+   await Promise.all([page.waitForResponse(r=>r.url()===base+"/api/open_url"),page.locator("#updPage").click()]);
+   assert.equal(launched.at(-1),nextPage);await page.locator("#updLater").click();await page.locator("#updGo").waitFor({state:"detached"});
    console.log("OK",edition,"new brand, legacy package/look acceptance, RU/EN and canonical URLs");
    await page.close();await stop();
   }
   assert.deepEqual(failures,[]);
-  console.log("OK — Evalvium 3.0.0 UI branding across all three trimmed/full editions.");
+  console.log(`OK — Evalvium ${version} UI branding across all three trimmed/full editions.`);
  }finally{if(browser)await browser.close();await pool.close();fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});

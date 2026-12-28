@@ -78,6 +78,7 @@ impl Mode {
             && (matches!(
                 method,
                 "start_check"
+                    | "review_passports" | "office_reference_view"
                     | "document_review" | "comparison_plan" | "compare_assignment_text" | "compare_archive_text" | "compare_group_reference"
                     | "resume_check"
                     | "trial_start"

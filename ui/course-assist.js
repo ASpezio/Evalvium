@@ -9,19 +9,14 @@ window.CourseAssist = (() => {
   async function documents(file){
     if(file.size>20*1024*1024)throw Error(T("Файл больше 20 МБ","File exceeds 20 MB"));
     if(!/\.pdf$/i.test(file.name))return [{page:0,text:await file.text()}];
-    const pdfjs=await import("./vendor/pdf.min.js");pdfjs.GlobalWorkerOptions.workerSrc="./vendor/pdf.worker.min.js";
-    const loading=pdfjs.getDocument({data:new Uint8Array(await file.arrayBuffer()),isEvalSupported:false});
-    const doc=await loading.promise;
-    try{
-      if(doc.numPages>300)throw Error(T("PDF длиннее 300 страниц. Разделите его.","Split PDFs longer than 300 pages."));
-      let rows=[],n=0;
-      for(let page=1;page<=doc.numPages;page++){
-        const c=await (await doc.getPage(page)).getTextContent();
-        const text=c.items.map(x=>typeof x.str==="string"?x.str:"").join(" ");
-        n+=text.length;if(n>160000)throw Error(T("Слишком много текста. Выберите раздел курса.","Too much text. Choose a course section."));
-        rows.push({page,text});
-      } return rows;
-    }finally{await loading.destroy();}
+    const bytes=new Uint8Array(await file.arrayBuffer());let encoded="";
+    for(let i=0;i<bytes.length;i+=0x6000)encoded+=String.fromCharCode(...bytes.subarray(i,i+0x6000));
+    const r=await api("pdf_native_text",{b64:btoa(encoded)});
+    if(r.backend!=="pdfium-8216-confined")throw Error(T("Защищённое чтение PDF недоступно","Confined PDF reading unavailable"));
+    if(r.page_count>300)throw Error(T("PDF длиннее 300 страниц. Разделите его.","Split PDFs longer than 300 pages."));
+    let rows=[],n=0;
+    for(const p of r.pages){n+=p.text.length;if(n>160000)throw Error(T("Слишком много текста. Выберите раздел курса.","Too much text. Choose a course section."));rows.push({page:p.page,text:p.text});}
+    return rows;
   }
   async function open(preferred=""){
     const state=await api("course_assist_state"),opt=settings().ai_assist||{}, group=sets();
@@ -44,7 +39,8 @@ window.CourseAssist = (() => {
       <label class="field"><span>${T("Название шаблона","Template title")}</span><input class="input" id="caTitle" maxlength="100"></label>
       <label class="field"><span>${T("Теги через запятую","Comma-separated tags")}</span><input class="input" id="caTags"></label>
       <button class="btn sm" id="caTemplateSave">${T("Сохранить текущие инструкцию и рубрику задания","Save current assignment instruction and rubric")}</button>
-      <div id="caLibrary"></div><div id="courseAssistOut" role="status" aria-live="polite" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>`);
+      <button class="btn" id="caCoursePack">${T("Пакет дисциплины…","Course pack…")}</button><div id="caLibrary"></div><div id="courseAssistOut" role="status" aria-live="polite" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>`);
+    el("caCoursePack").onclick=()=>CoursePack.open(courseId,state.rule_presets||[]);
     function render(){
       const id=courseId();
       el("caPolicy").checked=!!state.scopes?.[id];el("caPolicy").disabled=!id;

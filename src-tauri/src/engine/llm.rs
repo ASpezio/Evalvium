@@ -508,6 +508,8 @@ fn send(transport: &ChatTransport<'_>, p: &Provider, url: &str, body: &Json, wit
                 return json::parse(&r.body).map_err(|e| LlmError::Other(format!("ответ модели не JSON: {} — {}", e, short(&credential_error(&r.body, secret)))));
             }
             Err(e) => {
+                #[cfg(not(feature="journal-only"))]
+                if e.starts_with(super::review_audit::BUDGET){return Err(LlmError::Unavailable(e));}
                 last_err = credential_error(&e, secret);
                 // таймаут чтения повторять бессмысленно — модель просто долго думает
                 if last_err.contains("timed out") || last_err.contains("тайм") {

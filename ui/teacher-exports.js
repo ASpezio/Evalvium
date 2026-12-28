@@ -18,7 +18,7 @@ window.TeacherExports=(()=>{
   const scopeNote=journal?"":(S.sel.size?T("Только отмеченные видимые работы: ","Selected visible submissions only: "):T("Все видимые работы: ","All visible submissions: "))+scoped.length+". ";
   const md=simpleModal(T("Экспорт и анализ","Exports and analysis"),'<div class="te"><p class="muted small">'+T("Ничего не отправляется. Выберите состав, просмотрите данные и сохраните новый локальный файл.","Nothing is sent. Choose the scope, inspect the data and save a new local file.")+' '+scopeNote+'</p><div class="te-fields">'+fieldsList("mode",T("Отчёт","Report"))+fieldsList("format",T("Формат","Format"))+fieldsList("group",T("Группа","Group"))+fieldsList("semester",T("Семестр","Semester"))+(journal?fieldsList("subject",T("Предмет","Subject")):"")+'</div><p data-te="desc" class="small muted"></p><div data-te="mapping"></div><div class="section-actions"><button type="button" class="btn" data-te="refresh">'+T("Обновить предпросмотр","Refresh preview")+'</button></div><div data-te="preview" aria-live="polite"></div><div class="te-foot"><label><input class="cbx" type="checkbox" data-te="verified" disabled> '+T("Состав, данные и получатели проверены","I checked the scope, data and recipients")+'</label><button class="btn primary" type="button" data-te="save" disabled>'+T("Сохранить новый файл…","Save a new file…")+'</button><button class="btn" type="button" data-te="template" hidden disabled>'+T("Пустой шаблон","Empty template")+'</button></div></div>',{width:1020});
   md.el.classList.add("te-veil");const e=k=>md.el.querySelector('[data-te="'+k+'"]'),open=()=>md.el.isConnected;
-  let groups=[],current=null,revs=0,busy=false;
+  let groups=[],current=null,revs=0,busy=false,groupSignals=true,groupDetails=true;
   let columns=fields().filter(([key])=>["student","group","assignment","title","semester","subject","grade"].includes(key)).map(([key,header])=>({key,header})),includeEmpty=true,separator=";";
   function invalid(){current=null;revs++;e("verified").checked=false;e("verified").disabled=true;e("save").disabled=true;e("template").disabled=true;}
   function configureMode(){
@@ -27,7 +27,13 @@ window.TeacherExports=(()=>{
    e("template").hidden=mode!=="map";renderMapping();invalid();e("preview").textContent=T("Нажмите «Обновить предпросмотр».","Click Refresh preview.");
   }
   function renderMapping(){
-   const host=e("mapping");if(e("mode").value!=="map"){host.replaceChildren();return;}
+   const host=e("mapping");
+   if(e("mode").value==="group"){
+     host.innerHTML='<fieldset><legend>'+T("Состав отчёта","Report sections")+'</legend><label><input type="checkbox" data-gdetails '+(groupDetails?'checked':'')+'>'+T("Именные строки студентов","Named student records")+'</label> <label><input type="checkbox" data-gsignals '+(groupSignals?'checked':'')+'>'+T("Сводка и замечания по сигналам","Signal summary and notes")+'</label></fieldset>';
+     host.querySelector("[data-gdetails]").onchange=ev=>{groupDetails=ev.target.checked;invalid();};
+     host.querySelector("[data-gsignals]").onchange=ev=>{groupSignals=ev.target.checked;invalid();};return;
+   }
+   if(e("mode").value!=="map"){host.replaceChildren();return;}
    const available=fields().filter(([k])=>!columns.some(c=>c.key===k));
    host.innerHTML='<h3>'+T("Столбцы файла (сверху вниз)","Export columns (in order)")+'</h3><div class="te-cols">'+columns.map((c,i)=>'<div><b>'+esc(fields().find(([k])=>k===c.key)[1])+'</b><input class="input" type="text" data-header="'+i+'" maxlength="80" aria-label="'+esc(T("Название столбца","Column heading"))+'" value="'+esc(c.header)+'"><button class="btn sm" data-move="'+i+'" data-step="-1" '+(i===0?"disabled":"")+' aria-label="'+T("Вверх","Move up")+'">↑</button><button class="btn sm" data-move="'+i+'" data-step="1" '+(i===columns.length-1?"disabled":"")+' aria-label="'+T("Вниз","Move down")+'">↓</button><button class="btn sm" data-remove="'+i+'" aria-label="'+T("Убрать","Remove")+'">×</button></div>').join("")+'</div><div class="te-fields"><select class="select input" data-add-field>'+available.map(([k,l])=>'<option value="'+k+'">'+esc(l)+'</option>').join("")+'</select><button class="btn sm" data-add '+(available.length?"":"disabled")+'>'+T("Добавить поле","Add field")+'</button><label><input class="cbx" type="checkbox" data-empty '+(includeEmpty?"checked":"")+'> '+T("Пустые оценки тоже выгружать","Include missing grades")+'</label><label>CSV <select class="select input" data-sep><option value=";">;</option><option value=",">,</option></select></label></div>';
    host.querySelector("[data-sep]").value=separator;host.querySelector("[data-sep]").onchange=ev=>{separator=ev.target.value;invalid();};
@@ -45,7 +51,7 @@ window.TeacherExports=(()=>{
     if(journal)option(e("subject"),pairs(uniq(choices.filter(t=>!e("semester").value||t.semester===e("semester").value),"subject")),reset?"":e("subject").value);
   }
   function args(sample=false){
-    const scope={mode:e("mode").value,format:e("format").value,group:e("group").value,semester:e("semester").value,subject:e("subject")?.value||"",columns:columns.map(c=>({...c})),empty:includeEmpty,separator,sample};
+    const scope={mode:e("mode").value,format:e("format").value,group:e("group").value,semester:e("semester").value,subject:e("subject")?.value||"",columns:columns.map(c=>({...c})),empty:includeEmpty,separator,sample,group_signals:groupSignals,group_details:groupDetails};
     if(!journal)scope.ids=scoped.filter(r=>r.group===scope.group&&(!scope.semester||(r.semester||works().find(w=>w.id===r.id)?.semester)===scope.semester)).map(r=>r.id);
     return scope;
   }
@@ -60,7 +66,7 @@ window.TeacherExports=(()=>{
     const stats=data.stats;
     if(mode==="brief"||mode==="group"){
       out.innerHTML='<h3>'+esc(data.title)+'</h3><ul class="te-notes">'+data.lines.slice(0,mode==="brief"?30:12).map(l=>'<li>'+esc(l)+'</li>').join("")+'</ul>';
-      if(mode==="brief")return;
+      if(mode==="brief"||!data.rows.length)return;
       const people=[...new Set(data.rows.map(r=>r.student))].sort();
       const names=people.map((p,i)=>[String(i),p]);
       const pane=document.createElement("section");pane.innerHTML='<h3>'+T("Карта прогресса и повторяемость сигналов","Progress map and recurring signals")+'</h3><label>'+T("Студент","Student")+' <select class="select input" data-person></select></label><div data-progress></div>';out.append(pane);

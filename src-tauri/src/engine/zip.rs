@@ -612,6 +612,7 @@ pub fn crc32(data: &[u8]) -> u32 {
     crc ^ 0xFFFFFFFF
 }
 
+#[derive(Default)]
 pub struct ZipWriter {
     buf: Vec<u8>,
     central: Vec<u8>,
@@ -620,7 +621,7 @@ pub struct ZipWriter {
 
 impl ZipWriter {
     pub fn new() -> Self {
-        ZipWriter { buf: Vec::new(), central: Vec::new(), count: 0 }
+        Self::default()
     }
     pub fn add(&mut self, name: &str, data: &[u8]) {
         self.add_entry(name, 0, crc32(data), data.len(), data);

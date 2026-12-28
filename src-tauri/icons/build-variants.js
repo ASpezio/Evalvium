@@ -76,18 +76,6 @@ function ico(frames) {
   });
   return Buffer.concat([header,...frames.map(f=>f[1])]);
 }
-function icns(frames) {
-  // Native Retina representation types, keeping actual PNG bytes rather than
-  // wrapping resized base bitmaps. Generic 16/32/64/128/256/512/1024 plus @2x.
-  const kinds=[["icp4",16],["icp5",32],["icp6",64],["ic07",128],["ic08",256],["ic09",512],["ic10",1024],
-    ["ic11",32],["ic12",64],["ic13",256],["ic14",512]];
-  const blocks=kinds.map(([kind,n])=>{
-    const png=frames.get(n),h=Buffer.alloc(8);h.write(kind,0,"ascii");h.writeUInt32BE(png.length+8,4);
-    return Buffer.concat([h,png]);
-  });
-  const head=Buffer.alloc(8);head.write("icns",0,"ascii");head.writeUInt32BE(blocks.reduce((n,b)=>n+b.length,8),4);
-  return Buffer.concat([head,...blocks]);
-}
 async function generate(edition) {
   const dir=edition==="full"?__dirname:path.join(__dirname,edition);
   const source=icon(edition);
@@ -107,7 +95,6 @@ async function generate(edition) {
   write(path.join(dir,"icon.png"),frames.get(1024));
   for(const [name,n] of [["32x32.png",32],["128x128.png",128],["128x128@2x.png",256]]) write(path.join(dir,name),frames.get(n));
   write(path.join(dir,"icon.ico"),ico(frameSizes.map(n=>[n,frames.get(n)])));
-  write(path.join(dir,"icon.icns"),icns(frames));
 }
 (async()=>{
   const ink=mark(palette.ink,"Evalvium symbol"), white=mark(palette.white,"Evalvium symbol");

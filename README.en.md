@@ -1,51 +1,118 @@
-# Evalvium
+[Русский](README.md) · [English](README.en.md)
 
-<picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/precision-logo-inverse.svg"><img src="docs/brand/precision-logo.svg" width="92" alt="Evalvium symbol"></picture>
+# <img src="ui/brand/full.svg" width="46" alt=""> Evalvium
 
-[![CI: main branch build and checks](https://img.shields.io/github/actions/workflow/status/ASpezio/Evalvium/release.yml?branch=main&label=CI)](https://github.com/ASpezio/Evalvium/actions/workflows/release.yml?query=branch%3Amain) [![Latest release](https://img.shields.io/github/v/release/ASpezio/Evalvium?label=release)](https://github.com/ASpezio/Evalvium/releases/latest) · [Русский](README.md)
+**Student work assessment and class gradebook software**
 
-Evalvium is an app for teachers with Russian and English interfaces. Review submissions against an assignment and rubric, check comments against the student's file, then record the grade in your class gradebook. The model suggests a grade; you decide. Attendance, manual grades and Excel export work without a model.
+**Windows 10/11 x64** | Russian and English interfaces
 
-**[Download Evalvium for Windows x64](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Setup.exe)** · [All platforms and editions](https://github.com/ASpezio/Evalvium/releases/latest) · [Explore the interface](https://aspezio.github.io/Evalvium/#demo) · [Teacher handbook (Russian)](https://aspezio.github.io/Evalvium/handbook.html)
+## What is Evalvium?
 
-**Packages:** Windows x64, Linux x86-64 (DEB and AppImage), macOS Intel/Apple Silicon (DMG, not notarized by Apple). **Local development:** [first build on Windows, macOS and Linux](docs/contributing/quickstart.en.md) · [native packages and platform limits](docs/desktop/packaging.md). **Upgrade path:** version 2.6.4 under the legacy name is the update bridge to Evalvium 3.0.0. Existing `.proverka` packages remain importable; new packages use `.evalvium`. Do not move an existing profile manually. Automatic update installation, native PowerPoint automation and some Microsoft Office integrations remain Windows-only.
+Evalvium is an open-source desktop application for teachers at universities, colleges and other educational institutions. It brings assignments, student reports (Word/PDF), Excel spreadsheets, PowerPoint presentations and other materials together with grading criteria, feedback and class records. One workflow replaces separate chats and grade spreadsheets. Review manually or with AI; the teacher makes the final decision.
 
-<a href="docs/screenshots/evalvium-precision-report.png"><img src="docs/screenshots/evalvium-precision-report.png" width="680" alt="Final grade report in the new Precision appearance"></a>
+**[Download Evalvium](https://github.com/ASpezio/Evalvium/releases)** · [Explore the interface (RU)](https://aspezio.github.io/Evalvium/#demo) · [Getting started](docs/desktop/guide-en.md)
 
-<a href="docs/screenshots/evalvium-precision-works.png"><img src="docs/screenshots/evalvium-precision-works.png" width="330" alt="Student submissions in Precision"></a> <a href="docs/screenshots/evalvium-precision-journal.png"><img src="docs/screenshots/evalvium-precision-journal.png" width="330" alt="Group gradebook in Precision"></a>
+It is designed for both individual submissions and batches of work from multiple classes. Teachers can assess content, formatting, calculations and document structure against their own rubric. With an AI model connected, the application produces a suggested grade, an explanation, feedback and references to supporting excerpts when they can be located. Teachers can compare these against the original file, adjust the grade and transfer the confirmed result to the gradebook.
 
-*Actual screenshots of a synthetic local Evalvium profile on the local test server. [First-run setup](docs/screenshots/evalvium-precision-onboarding.png) · [Settings](docs/screenshots/evalvium-precision-settings.png) · [Appearance styles](docs/screenshots/evalvium-precision-styles.png) · [Dark appearance](docs/screenshots/evalvium-precision-dark.png). All static interface images have been refreshed; older videos and GIFs remain available only in the explicitly labelled archive.*
+**AI is optional.** Every submission can be reviewed manually. Data is stored on the teacher's computer. For AI-assisted review, teachers can connect a local Ollama model or choose a cloud model provider. Cloud review sends assessment materials to the selected provider.
 
-### Try one submission
+## How assessment works
 
-1. Install the app for your OS (see above). On the first setup page choose Russian or English, then your workflow, data protection, gradebook format (JSON or SQLite) and appearance. You can keep the current format; a gradebook needs no model. [Gradebook-only and review-only editions](https://github.com/ASpezio/Evalvium/releases/latest) are also available.
-2. In **Assignments**, add the task and an optional reference answer. For a review without an assignment, choose **Without assignment**.
-3. Open **Submissions**, add a sample file and check its author, group and semester.
-4. Start with a manual review without a model, or use **Model & MCP** to configure OpenAI, Anthropic or local Ollama. Check the destination before sending any material.
-5. In **Results**, open a submission. Choose **Discuss with the model** to ask, for example, “How did the student calculate the 120-ruble discount?” [See the conversation](https://aspezio.github.io/Evalvium/checking.html#checking-chat). Verify the result before transferring the grade.
+1. **Assignment.** Add a task, reference answer and weighted criteria, or review without an assignment.
+2. **Submissions.** Import individual files, a class folder or an LMS export. Check student names and group related files into a single submission.
+3. **Assessment.** Run batch review with a selected model, or assess work manually. Each submission has its own saved result.
+4. **Evidence.** Inspect the rubric and feedback alongside the original document. Ambiguous citations, AI indicators and similarities between answers require human review.
+5. **Gradebook.** Once confirmed, transfer grades to the appropriate subject and semester or export the grade report.
 
-The AI chat starts inside the main window. Use **Detach** or **Dock** to move the same conversation and draft, or choose the preferred layout in Settings.
+## Key capabilities
 
-### Features
+### <img src="ui/brand/checking.svg" width="32" alt=""> Student work assessment
 
-- **Precision and navigation:** a 14th appearance style in light and dark palettes; an existing explicit style and palette choice is preserved. Icon-led navigation, logically grouped actions, a direct link to settings sections and keyboard focus for filters.
+- **Rubrics and assignment variants.** Custom criteria, reference answers, required sections, formatting rules and configurable assessment parameters.
+- **Preview and evidence.** Inspect feedback alongside the original work. Verify excerpts, jump to an Excel cell, compare two submissions and annotate an image or scan.
+- **Isolated document reading.** Supported Office, ZIP and PDF assessment inputs are processed by a restricted child process. If the trusted PDF backend is unavailable, automated extraction stops; the separate manual preview remains. [PDF details](tools/NATIVE-PDFIUM-CANDIDATE.md).
+- **Batch review.** Submission queue, filters by name, review time, grade and status, grouped attachments, recovery and review of disputed results.
+- **Review history and reproducibility.** Review records contain rubric revisions, hashes, model parameters and actual requests; compare results and edit draft feedback. Set request and reserve limits for external queues.
+- **Similarity and AI indicators.** Look for potentially similar answers or signs of AI-generated text. These are review signals, not proof of copying or authorship.
+- **Models.** Local processing with Ollama, supported cloud providers, a library of rubrics and prompts, model comparison and conversations about assessment results.
 
-- **Quick start and language:** manually review your own file or a practice example without configuring a model or gradebook; switch the interface language in Settings.
-- **Imports:** local ZIP files and folders from Moodle, Canvas, Google Classroom and other LMS systems, with an author review step. Source projects, Jupyter notebooks (.ipynb) and LaTeX (.tex) are inspected as data without running their code.
-- **Local AI:** the Ollama setup wizard helps locate the server and choose a model. Gradebook and manual grading require no AI.
-- **Analytics and comparison:** inspect submissions and gradebook information, and compare semantic similarity within a single class, assignment and semester using a local Ollama model. Similarity is a manual review hint, not proof of authorship, and never changes grades automatically.
-- **Evidence and queue:** ambiguous quotations list candidate matches; choose an actual Excel cell to inspect. AI and copying indicators are labelled separately from instructor decisions. Name, grade, grading date, sorting and saved queue filters do not change the review run scope. [Evidence](https://aspezio.github.io/Evalvium/checking.html#checking-citation-matches) · [Filters](https://aspezio.github.io/Evalvium/checking.html#checking-queue-filters).
-- **Documents and markup:** approximate built-in Excel/PPTX chart previews, including scatter and treemap; structural inventory of PPTX arrow shapes. Draw on pictures or PNG scan pages and export a separate copy without changing sources or grades or sending markup to AI. [Charts](https://aspezio.github.io/Evalvium/checking.html#checking-office-charts) · [Markup](https://aspezio.github.io/Evalvium/checking.html#checking-photo-annotation).
-- **Errors:** readable troubleshooting guidance and a current-session error history without keys, paths or student data; a separate diagnostic archive is created on request.
+[Review guide (RU)](https://aspezio.github.io/Evalvium/checking.html) · [LMS imports (RU)](docs/LMS-IMPORT.md) · [Extended teacher tools (RU)](docs/TEACHER-TOOLS.md)
 
-**Gradebook storage:** JSON remains the default. In the first-run wizard or Settings, an unencrypted gradebook can be explicitly migrated to SQLite with a verified backup and a return path. Protected profiles are not moved to an unencrypted database. [Details in Russian](https://aspezio.github.io/Evalvium/platform.html#sqlite-working-storage).
+### <img src="ui/brand/journal.svg" width="32" alt=""> Class gradebook
 
-Already keeping grades in Excel? Open **Gradebook → Import from Excel…** and review the column and semester mapping before importing.
+- **Class records.** Groups, subjects, semesters, assignment grades, attendance, assessment rules and outstanding work. Import class rosters from CSV or Excel.
+- **Analytics.** Grade distributions, student progress, repeated difficulties, competency heatmaps, group comparisons, item statistics and assessment consistency measures.
+- **Reporting and transfer.** Excel/Word/CSV grade sheets, configurable group PDF reports and individual feedback reports. Course packs transfer assignments and reference materials without gradebooks.
+- **LMS and recovery.** Moodle and Canvas offer a preview before explicit publication of grades and comments; inspect and export a verified snapshot if the gradebook is damaged.
 
-**Local extended workflows:** [teacher tools and deployment](docs/TEACHER-TOOLS.md) · [backups and recovery](docs/PROFILE-BACKUPS.md).
+[Gradebook guide (RU)](https://aspezio.github.io/Evalvium/journal.html) · [Gradebook workbench](docs/JOURNAL-WORKBENCH.md)
 
-[Topic index](https://aspezio.github.io/Evalvium/search.html) · [Architecture](ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md) · [Roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md) · [Report a vulnerability](SECURITY.md)
+**System status:** measured memory, detected Office applications, isolation check, gradebook and updater state. Testing a model connection requires explicit consent; review the anonymized report before saving it. Nothing is sent automatically. [Details](docs/SYSTEM-DIAGNOSTICS.md).
 
-Inspect slide backgrounds, theme colors, shapes, SmartArt and saved chart data in the PPTX preview. For a faithful static view, request an image from the same saved presentation already open in PowerPoint on Windows, or import locally exported PNG slides on any OS. Text extraction and grades remain separate. [Presentation guide (Russian)](https://aspezio.github.io/Evalvium/checking.html#checking-presentation).
+## Supported materials
 
-Compare Excel submissions by cell address; shared formulas and extractor labels do not establish plagiarism. [Comparison guide (Russian)](https://aspezio.github.io/Evalvium/checking.html#checking-comparison).
+| Type of submission | Main formats |
+| --- | --- |
+| Reports and essays | Word (DOC/DOCX), PDF, RTF, ODT, TXT |
+| Spreadsheets and calculations | Excel (XLS/XLSX), CSV, ODS |
+| Presentations | PowerPoint (PPT/PPTX), ODP |
+| Diagrams and images | Draw.io, VSDX, XMind, SVG, PNG/JPEG, TIFF/TIF, AVIF |
+| Databases | Access (MDB/ACCDB, with limitations) |
+| Programming assignments | Python, C++, JavaScript and other source code, Jupyter (.ipynb), LaTeX (.tex) |
+| Submission batches | Folders and ZIP exports from Moodle, Canvas, Google Classroom |
+
+During import and preview, source code and notebooks are read as study materials, without executing submitted code. Preview fidelity, text recognition and formula analysis depend on the file format. Access support also depends on the OS and installed components. [Format and preview limitations (RU)](https://aspezio.github.io/Evalvium/checking.html).
+
+The built-in PPTX view preserves table grids, text and explicitly stored formatting. For OLE objects it shows the stored raster preview or icon without opening the embedded object or treating the picture as cell data. If no preview is available or it uses an unsupported vector EMF/WMF, check the original in PowerPoint.
+
+## Inside Evalvium
+
+**Results view** — grade distribution, filters, feedback on individual submissions and reporting.
+
+[![Results view with individual and aggregate assessment results](docs/screenshots/evalvium-precision-report.png)](docs/screenshots/evalvium-precision-report.png)
+
+[Submission review with rubric and teacher's grade](docs/screenshots/report-teacher.png) · [Compare Excel files](docs/screenshots/comparison-excel.png) · [Submission queue](docs/screenshots/evalvium-precision-works.png)
+
+**Class gradebook** — assignment grades, semester results, attendance and outstanding work.
+
+[![Class gradebook with assignment grades and semester results](docs/screenshots/evalvium-precision-journal.png)](docs/screenshots/evalvium-precision-journal.png)
+
+[Dark theme](docs/screenshots/evalvium-precision-dark.png) · [First-run setup](docs/screenshots/evalvium-precision-onboarding.png) · [Appearance settings](docs/screenshots/evalvium-precision-styles.png)
+
+*The screenshots show Evalvium's real Russian interface with fictional class data. Open either image to see it at full size.*
+
+## Install
+
+Choose **Full** for both review and gradebook tools. Choose **Checking** if you review submissions but record grades elsewhere, or **Journal** if you only need grades, attendance and reports.
+
+From 3.0.0 onward the desktop app is available only for **Windows 10/11 x64**. Choose the file ending in `-Setup.exe` to install it, or the EXE without `-Setup` to run the same edition without installing. Both require the WebView2 Runtime.
+
+| Edition | Installer | Run without installing |
+|---|---|---|
+| Full | [Evalvium-Setup.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Setup.exe) | [Evalvium.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium.exe) |
+| Checking | [Evalvium-Checking-Setup.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Checking-Setup.exe) | [Evalvium-Checking.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Checking.exe) |
+| Journal | [Evalvium-Journal-Setup.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Journal-Setup.exe) | [Evalvium-Journal.exe](https://github.com/ASpezio/Evalvium/releases/latest/download/Evalvium-Journal.exe) |
+
+There are no macOS or Linux desktop builds. The headless Linux environment is for development and testing only.
+
+## Try one submission
+
+1. Choose your language on the first screen. In the Full or Checking edition, select **Review one submission**. You do not need to configure a model or gradebook.
+2. Under **Practice example**, read the answer about database primary keys, choose a grade and select **Review example**. The example is not added to your submissions or gradebook.
+3. To review real work, select **Choose a file and review**, open your file, enter a grade and save your feedback.
+
+In the Journal edition, start with a class, subject and semester. You can [import your roster from CSV or Excel (RU)](docs/JOURNAL-WORKBENCH.md) instead of typing every name.
+
+## Data and platform support
+
+- **What the model receives.** Submissions and gradebooks are stored on your computer. Manual review sends nothing to a model. Connect Ollama on your machine for local processing; if you choose a cloud provider, review materials are sent to that provider.
+- **Moving a gradebook.** JSON is the default. SQLite is available for unencrypted gradebooks. To move your work to another computer, use a [profile backup (RU)](docs/PROFILE-BACKUPS.md) rather than copying an open database.
+- **Office preview.** The built-in layout is approximate. To compare it with the original you need the corresponding Microsoft Office application. You can also import an exported PowerPoint slide as a PNG. [Native preview requirements (RU)](docs/NATIVE-REFERENCE-AND-UPDATES.md).
+
+For legacy **DOC, XLS and PPT**, use **Office window** to inspect the visible portion of an already-open, saved document. The built-in DOC view shows recognised table cells, not exact Word pagination.
+
+## Documentation
+
+[Getting started](docs/desktop/guide-en.md) · [Teacher tools (RU)](docs/TEACHER-TOOLS.md) · [Topic index (RU)](https://aspezio.github.io/Evalvium/search.html)
+
+[Build from source](docs/contributing/quickstart.en.md) · [Contributing (RU)](CONTRIBUTING.md) · [Changelog (RU)](CHANGELOG.md) · [Roadmap (RU)](ROADMAP.md) · [Report a vulnerability (RU)](SECURITY.md) · [MIT license](LICENSE)

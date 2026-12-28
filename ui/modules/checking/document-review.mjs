@@ -14,29 +14,14 @@ const maxFiles=30;
 async function pdfFacts(api,path){
   const m=await api("doc_view",{path});
   if(m.kind!=="pdf" || !m.b64)throw Error("PDF");
-  const lib=await import("../../vendor/pdf.min.js");
-  lib.GlobalWorkerOptions.workerSrc=new URL("../../vendor/pdf.worker.min.js",import.meta.url).href;
-  const bytes=Uint8Array.from(atob(m.b64),c=>c.charCodeAt(0));
-  const loading=lib.getDocument({data:bytes,isEvalSupported:false});
-  try{
-    const doc=await loading.promise, n=Math.min(35,doc.numPages);
-    let textPages=0,drawnSizes=new Map();
-    for(let i=1;i<=n;i++){
-      const p=await doc.getPage(i);
-      const tc=await p.getTextContent();
-      const items=tc.items.filter(it=>it.str?.trim() && it.transform);
-      if(items.length)textPages++;
-      for(const it of items){
-        const scale=Math.hypot(it.transform[2],it.transform[3]);
-        if(Number.isFinite(scale)&&scale>0&&scale<=300){
-          const pt=(Math.round(scale*10)/10);
-          drawnSizes.set(pt,(drawnSizes.get(pt)||0)+it.str.length);
-        }
-      }
-      p.cleanup();
-    }
-    return {pages:doc.numPages,sampled:n,textPages,sizes:[...drawnSizes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6)};
-  }finally{await loading.destroy().catch(()=>{});}
+  const r=await api("pdf_native_text",{b64:m.b64});
+  if(r.backend!=="pdfium-8216-confined")throw Error("Confined PDF reading unavailable");
+  const n=Math.min(35,r.page_count),drawnSizes=new Map();let textPages=0;
+  for(const p of r.pages.slice(0,n)){
+    if(p.text.trim())textPages++;
+    for(const f of p.font_samples||[])drawnSizes.set(f.pt,(drawnSizes.get(f.pt)||0)+f.chars);
+  }
+  return {pages:r.page_count,sampled:n,textPages,sizes:[...drawnSizes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,6)};
 }
 function field(name,type,value){
   const label=el("label",null,"field"),title=el("span",name),input=el(type==="textarea"?"textarea":"input");

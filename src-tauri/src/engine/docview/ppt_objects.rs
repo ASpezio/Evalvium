@@ -921,6 +921,10 @@ fn children(ctx: &mut PCtx, drawing: &El, part: &str, frame: &El) -> Vec<Json> {
     let rels = super::super::office::ppt_rels(ctx.media.zip, &rp);
     let template = std::mem::replace(&mut ctx.template, true);
     let pi = std::mem::take(&mut ctx.pi);
+    let images = std::mem::replace(
+        &mut ctx.images,
+        super::ppt_frames::image_rels(ctx.media.zip, &rp),
+    );
     let rels = std::mem::replace(&mut ctx.rels, rels);
     let dir = std::mem::replace(&mut ctx.dir, dir);
     let cw = std::mem::replace(&mut ctx.cw, cw);
@@ -931,6 +935,7 @@ fn children(ctx: &mut PCtx, drawing: &El, part: &str, frame: &El) -> Vec<Json> {
     ctx.ch = ch;
     ctx.dir = dir;
     ctx.rels = rels;
+    ctx.images = images;
     ctx.pi = pi;
     ctx.template = template;
     items

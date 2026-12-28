@@ -54,6 +54,10 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   A.match(await te("preview").innerText(),/Повторяемые сигналы|Карта прогресса/);
   A.match(await te("preview").innerText(),/Логическая/);
   const groupPdf=await save("group.pdf");A.ok((await PDFDocument.load(fs.readFileSync(groupPdf))).getPageCount()>=1);
+  const aggregates=await srv.api("journal_teacher_export",{mode:"group",group,format:"pdf",group_signals:false,group_details:false});
+  A.deepEqual(aggregates.rows,[]);A.deepEqual(aggregates.repeats,[]);A.ok(aggregates.lines.length>0); A.ok(aggregates.lines.every(x=>!String(x).includes("Synthetic Peer")&&!String(x).includes("=2+2")&&!String(x).includes("Record and signal history")));
+  const withNames=await srv.api("journal_teacher_export",{mode:"group",group,format:"pdf",group_signals:false,group_details:true});
+  A.notEqual(aggregates.token,withNames.token); A.ok(withNames.lines.some(x=>x.includes("Synthetic Peer")));
   await te("format").selectOption("html");await update();const html=await save("group.html");A.match(fs.readFileSync(html,"utf8"),/Content-Security-Policy/);
   await modal.locator("[data-close]").click();await modal.waitFor({state:"detached"});
   await page.click("#setBtn");await page.selectOption("#drawer.on #sLanguage","en");await page.waitForFunction(()=>PVI18n.getLanguage()==="en");await page.click("#drawer.on #drawerClose");await page.locator("#drawer.on").waitFor({state:"detached"});

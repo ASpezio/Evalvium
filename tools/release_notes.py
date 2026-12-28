@@ -33,6 +33,11 @@ def release_notes(root: Path) -> str:
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError(f"Неожиданный номер стабильного выпуска: {version}")
     versions = [p["version"] for p in locked if p["name"] == package["name"] and "source" not in p]
+    with (app / "src/engine/Cargo.toml").open("rb") as src:
+        engine = tomllib.load(src)["package"]
+    engine_locked = [p["version"] for p in locked if p["name"] == engine["name"] and "source" not in p]
+    if engine["version"] != version or engine_locked != [version]:
+        raise ValueError("Версия ядра отличается от версии выпуска; проверьте его манифест и lock-файл приложения")
     tauri = json.loads((app / "tauri.conf.json").read_text(encoding="utf-8"))
     if versions != [version] or tauri["version"] != version:
         raise ValueError("Версии Cargo.toml, Cargo.lock и tauri.conf.json не совпадают")

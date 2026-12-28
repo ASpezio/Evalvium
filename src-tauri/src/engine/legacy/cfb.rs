@@ -83,6 +83,8 @@ pub(super) struct Cfb<'a> {
     file: Sectors<'a>,
     mini: Vec<u32>,
     streams: BTreeMap<String, Stream>,
+    #[cfg_attr(feature = "journal-only", allow(dead_code))]
+    has_storage: bool,
 }
 impl<'a> Cfb<'a> {
     pub(super) fn open(bytes: &'a [u8]) -> Result<Self, String> {
@@ -204,6 +206,7 @@ impl<'a> Cfb<'a> {
         let mut seen = vec![false; entries];
         let mut names = BTreeSet::new();
         let mut streams = BTreeMap::new();
+        let mut has_storage = false;
         let mut stack = vec![u32at(root, 76)];
         while let Some(id) = stack.pop() {
             if id == FREE {
@@ -232,6 +235,7 @@ impl<'a> Cfb<'a> {
             stack.extend([u32at(e, 68), u32at(e, 72)]);
             // Never follow a substorage's child pointer.
             if e[66] == 1 {
+                has_storage = true;
                 continue;
             }
             if e[66] != 2 || u32at(e, 76) != FREE {
@@ -253,7 +257,23 @@ impl<'a> Cfb<'a> {
             file,
             mini,
             streams,
+            has_storage,
         })
+    }
+    /// For the optional external renderer only. Unknown child storages (including
+    /// macros and embedded objects) are never accepted as harmless streams.
+    #[cfg(not(feature = "journal-only"))]
+    pub(super) fn simple_root(&self, allowed: &[&str]) -> bool {
+        !self.has_storage
+            && self
+                .streams
+                .keys()
+                .all(|n| allowed.iter().any(|a| n.eq_ignore_ascii_case(a)))
+    }
+    pub(super) fn small_stream(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
+        (self.streams.get(&name.to_uppercase())?.size <= limit)
+            .then(|| self.stream(name).ok())
+            .flatten()
     }
     pub(super) fn has_stream(&self, name: &str) -> bool {
         self.streams.contains_key(&name.to_uppercase())

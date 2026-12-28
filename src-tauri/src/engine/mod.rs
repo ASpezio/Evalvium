@@ -14,9 +14,8 @@ mod mcp_data;
 // ведомостей и константы схемы. Сервера и клиента проверки в сборке нет.
 #[cfg(feature = "journal-only")]
 use mcp_data as mcp;
-#[cfg(unix)]
-mod autostart;
 pub mod api;
+pub mod ipc;
 mod os_paths;
 mod app_mode;
 #[cfg(not(feature = "journal-only"))]
@@ -32,6 +31,8 @@ pub mod core;
 mod photo_edit;
 pub mod detect;
 pub mod diagnostics;
+mod diagnostic_system;
+mod hardware_probe;
 #[cfg(not(feature = "checking-only"))]
 mod journal_versions;
 #[cfg(not(feature="journal-only"))]
@@ -49,12 +50,19 @@ mod hub;
 mod curriculum;
 #[cfg(not(feature = "journal-only"))]
 mod ctt;
+#[cfg(not(feature = "journal-only"))]
+mod review_audit;
+#[cfg(not(feature="journal-only"))]
+mod review_signals;
 #[cfg(windows)]
 mod subject_windows;
+pub mod parser_worker;
 pub mod docx;
 pub mod docview;
 #[cfg(not(feature = "journal-only"))]
 mod ppt_native;
+#[cfg(not(feature = "journal-only"))]
+mod office_reference;
 mod drawio;
 mod source;
 mod legacy;
@@ -112,6 +120,8 @@ pub mod llm;
 pub mod mcp;
 pub mod moodle;
 pub mod moodle_ws;
+#[cfg(not(any(feature="checking-only",feature="journal-only")))]
+mod canvas;
 pub mod office;
 pub mod report;
 mod review;

@@ -2,11 +2,24 @@
 
 **Путь пользователя:** [сайт](https://aspezio.github.io/Evalvium/) → [справочник](https://aspezio.github.io/Evalvium/handbook.html). **Путь разработчика:** [архитектура](ARCHITECTURE.md) → [первое изменение на стенде](https://aspezio.github.io/Evalvium/start.html) → [правила границ модулей](AGENTS.md). Обсуждать изменения можно по-русски или по-английски.
 
-**Начать с нуля:** [первая локальная сборка для Windows, macOS и Linux](docs/contributing/quickstart.ru.md) · [English quickstart](docs/contributing/quickstart.en.md) · [три черновика good first issue](docs/contributing/good-first-issues.md) · [пример двух работ](tools/fixtures/contributor-demo/README.md).
+**Начать с нуля:** [первая локальная сборка для Windows x64](docs/contributing/quickstart.ru.md) · [English quickstart](docs/contributing/quickstart.en.md) · [задачи good first issue](docs/contributing/good-first-issues.md) · [пример двух работ](tools/fixtures/contributor-demo/README.md).
+
+## Начать в контейнере
+
+В VS Code выберите **Dev Containers: Reopen in Container**. Можно и без расширения (из корня клона в Bash):
+
+```sh
+docker build -t evalvium-dev -f .devcontainer/Dockerfile .devcontainer
+docker run --rm -it -v "$PWD:/workspaces/Evalvium" evalvium-dev bash tools/ci/devcheck.sh
+```
+
+Контекст сборки содержит только конфигурацию контейнера, а не работы студентов. Rust 1.100.1, Node 22.24.0 и Tauri CLI 2.13.1 закреплены; первый запуск загружает зависимости Debian и npm. Контейнер работает без root, привилегированного режима, реальных профилей и проброса ключей. Для ручной разработки замените последнюю команду на `bash`. Если UID владельца клона отличается от 1000, используйте Dev Containers с включённым `updateRemoteUserUID` либо отдельный доступный рабочий каталог. Порты наружу не публикуются.
+
+Быстрая проверка: `python3 -m unittest discover -s tools/ci -p 'test_*.py' -v`. Она проверяет точный состав пакетов и поведение публикации на синтетических данных. Для интеграции с нативным окном, Office и системными хранилищами по-прежнему нужны проверки на Windows. Контейнер предназначен для разработки и тестов, не для выпуска настольных сборок.
 
 ## Воспроизвести без настоящего журнала
 
-Нужны Rust с Cargo, Node.js с npm, Python 3 и Chromium для Playwright. Нативные пакеты собираются отдельно на соответствующей ОС. В новой копии репозитория запустите:
+Нужны Rust с Cargo, Node.js с npm, Python 3 и Chromium для Playwright. Все три настольные редакции собираются на Windows x64. В новой копии репозитория запустите:
 
 ```sh
 cargo test --locked --manifest-path tools/devserver/Cargo.toml

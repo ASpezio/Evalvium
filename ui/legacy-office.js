@@ -21,6 +21,22 @@ const LegacyOfficeView = (() => {
     return byKind()[model.kind] || ({docx:uiTextLegacyOffice("Документ Word", "Word document"),pptx:uiTextLegacyOffice("Презентация PowerPoint", "PowerPoint presentation"),xlsx:uiTextLegacyOffice("Книга Excel", "Excel workbook")})[model.kind] || uiTextLegacyOffice("Документ", "Document");
   }
   function docParts(model) {
+    if (Array.isArray(model.blocks) && model.blocks.length) {
+      const parts=[]; let part=[],length=0;
+      const add=(block,size)=>{if(part.length && (part.length>=60 || length+size>7000)){parts.push(part);part=[];length=0;}part.push(block);length+=size;};
+      for(const block of model.blocks){
+        if(!Array.isArray(block.rows)){const p=String(block.paragraph??"");add(p,p.length);continue;}
+        // Split large tables only between rows. Do not copy student text into HTML.
+        let rows=[],chars=0;
+        for(const row of block.rows){
+          const n=row.reduce((acc,cell)=>acc+String(cell).length,0);
+          if(rows.length && (rows.length>=50 || chars+n>7000)){add({rows},chars);rows=[];chars=0;}
+          rows.push(row);chars+=n;
+        }
+        if(rows.length)add({rows},chars);
+      }
+      if(part.length)parts.push(part);return parts;
+    }
     const paragraphs = model.paragraphs?.length ? model.paragraphs : String(model.text || "").split(/\r?\n/u);
     const parts = [];
     let part = [], size = 0;
@@ -66,8 +82,14 @@ const LegacyOfficeView = (() => {
       target.replaceChildren();
       const page = elem("article","lo-paper dv-page");
       page.setAttribute("aria-label",uiTextLegacyOffice("Текст документа", "Document text"));
-      for (const p of item || []) page.append(elem("p","lo-para",p));
-      if (!item?.some(p=>p.trim())) page.append(elem("p","muted",uiTextLegacyOffice("Текста в документе не найдено.", "No text found in the document.")));
+      for (const block of item || []) {
+        if(typeof block==="string"){page.append(elem("p","lo-para",block));continue;}
+        const wrap=elem("div","lo-table-wrap"), table=elem("table","lo-table"), rows=elem("tbody");
+        table.setAttribute("aria-label",uiTextLegacyOffice("Таблица документа Word","Word document table"));
+        for(const cells of block.rows){const tr=elem("tr");for(const value of cells)tr.append(elem("td","",value));rows.append(tr);}
+        table.append(rows);wrap.append(table);page.append(wrap);
+      }
+      if (!item?.some(p=>typeof p==="string"?p.trim():p.rows?.length)) page.append(elem("p","muted",uiTextLegacyOffice("Текста в документе не найдено.", "No text found in the document.")));
       target.append(page);
     }
     function go(i) {

@@ -8,7 +8,6 @@ const root = __dirname;
 const brand = path.resolve(root,"../../ui/brand");
 const signature=Buffer.from([137,80,78,71,13,10,26,10]);
 const icoSizes=[16,20,24,32,40,48,64,96,128,256];
-const kinds=new Map([["icp4",16],["icp5",32],["icp6",64],["ic07",128],["ic08",256],["ic09",512],["ic10",1024],["ic11",32],["ic12",64],["ic13",256],["ic14",512]]);
 function read(dir,name){return fs.readFileSync(path.join(dir,name));}
 async function verifyPng(data,n){
   assert(data.subarray(0,8).equals(signature));
@@ -38,15 +37,6 @@ function geometry(data){const m=data.toString().match(/<path d="(M40 0H140[^\"]+
     }
     assert.equal(offset,ico.length);
     for(const [n,file] of [[32,"32x32.png"],[128,"128x128.png"],[256,"128x128@2x.png"]])assert(frames.get(n).equals(read(dir,file)));
-    const icns=read(dir,"icon.icns");assert.equal(icns.toString("ascii",0,4),"icns");assert.equal(icns.readUInt32BE(4),icns.length);
-    let pos=8;const tags=new Set();
-    while(pos<icns.length){
-      const tag=icns.toString("ascii",pos,pos+4),bytes=icns.readUInt32BE(pos+4),n=kinds.get(tag);
-      assert(n&&!tags.has(tag));assert(bytes>8);assert(pos+bytes<=icns.length);tags.add(tag);
-      const data=icns.subarray(pos+8,pos+bytes);await verifyPng(data,n);
-      if(frames.has(n))assert(data.equals(frames.get(n)));if(n===1024)assert(data.equals(png));pos+=bytes;
-    }
-    assert.equal(pos,icns.length);assert.equal(tags.size,kinds.size);
-    console.log(`${edition}: palette, common vector, ${frames.size} ICO and ${tags.size} ICNS decoded frames, 4 PNGs OK`);
+    console.log(`${edition}: palette, common vector, ${frames.size} decoded ICO frames, 4 PNGs OK`);
   }
 })().catch(err=>{console.error(err);process.exitCode=1;});

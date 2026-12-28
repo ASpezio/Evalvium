@@ -218,7 +218,7 @@ const accessPreview = (() => {
         const lib = await import("./vendor/pdf.min.js");
         if (!current()) return;
         lib.GlobalWorkerOptions.workerSrc = "./vendor/pdf.worker.min.js";
-        loading = lib.getDocument({data:b64ToBytes(file.b64), isEvalSupported:false, enableXfa:false});
+        loading = lib.getDocument({data:b64ToBytes(file.b64), isEvalSupported:false, enableXfa:false, useWorkerFetch:false, disableAutoFetch:true});
         const doc = await loading.promise;
         if (!current()) return;
         status.textContent = base(path) + uiTextAccessPreview(" · выгрузка PDF, только просмотр. Соответствие базе проверьте по содержанию.", " · read-only PDF export. Check the content against the database.");

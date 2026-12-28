@@ -564,7 +564,9 @@ fn permitted(policy: &Policy, portable: bool, method: &str, p: &Json) -> bool {
         "diagnostic_set" => {
             p.get("enabled").as_bool() == Some(false) || (policy.diagnostics && !portable)
         }
-        "diagnostic_preview" | "diagnostic_save" => policy.diagnostics && !portable,
+        "diagnostic_preview" | "diagnostic_save" | "diagnostic_system" => {
+            policy.diagnostics && !portable
+        }
         "portable_enable" => policy.portable && !portable,
         "data_dir_move" | "app_restart" if portable => false,
         "vault_enable" if portable => p.get("password").as_str().is_some_and(|s| !s.is_empty()),

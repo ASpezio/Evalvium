@@ -302,3 +302,115 @@
  .native-tour .native-filmstrip .shot-thumb{width:100%;max-width:none}
  .native-tour .native-viewport{height:min(75vw,1040px)}
 }
+
+/* Reading surfaces grow with the reader's font settings, not the monitor.
+   The page, evidence canvases and numeric matrices keep their available width. */
+@media screen {
+ :root{--pv-body-size:clamp(1rem,.95rem + .2vw,1.125rem);--pv-reading-measure:65ch}
+ .scene-doc .prose{font-size:var(--pv-body-size);line-height:1.6}
+ .scene-doc .prose>:is(p,ol,ul,dl):not(:has(img,svg,video)),.scene-doc .prose .bk-opening>p,
+ .scene-doc .ix-lead,.scene-doc .ix-group header p,.scene-doc .ix-row p{max-inline-size:var(--pv-reading-measure)}
+ .scene-doc .prose .bk-opening>p,.scene-doc .ix-book .ix-lead,.scene-doc .ix-book .ix-group header p,
+ .scene-doc .ix-book .ix-row p,.scene-doc .search-page>p:not(.overline){font-size:var(--pv-body-size);line-height:1.6}
+ .scene-doc .prose :is(td,th){line-height:1.5}
+ .scene-doc .prose .source-row,.scene-doc .precision-archive-note,.scene-doc .outline nav a,
+ .scene-doc .prose figcaption,.product-home .precision-note,.product-home .precision-current-grid figcaption,
+ :is(.product-home,.scene-doc)>footer .footnote{font-size:.9375rem;line-height:1.5}
+ :is(.product-home,.scene-doc)>footer .footnote{color:var(--pv-board-muted)}
+ .scene-doc .outline nav a,.scene-doc .chapter-destination,.scene-doc .prose summary{min-block-size:2rem}
+ .scene-doc .prose p a:not(.button),.product-home .ask-case a:not(:has(img)){text-decoration:underline;text-underline-offset:.18em}
+ .product-home .precision-current header p:not(.spatial-cap),
+ .product-home .precision-intro>p:not(.spatial-cap){font-size:var(--pv-body-size);line-height:1.6;max-inline-size:65ch}
+ .product-home .precision-editions small{font-size:.875rem;line-height:1.4}
+ .product-home .precision-editions strong{font-size:1rem}
+ :is(.scene-doc,.product-home) :is(.topnav a,.tools .icon-btn,.tools .search-trigger,.sg-close){min-height:44px}
+ :is(.scene-doc,.product-home) :is(.tools .icon-btn,.sg-close){min-width:44px}
+ :is(.scene-doc,.product-home) :is(.prose,.ask-case,.ix-book,.mast,footer) :is(a,button,summary,input,[tabindex="0"]):focus-visible{
+  outline:3px solid var(--pv-focus);outline-offset:3px;box-shadow:0 0 0 3px var(--pv-card)
+ }
+ .product-home .ask-case .ask-case-heading{font-size:.9375rem;line-height:1.4;gap:.75rem}
+ .ask-case .ask-case-layout{
+  display:grid;grid-template-columns:minmax(0,40fr) minmax(0,60fr);
+  grid-template-areas:"intro shot" "examples shot";grid-template-rows:auto 1fr;
+  gap:1.65rem clamp(1.5rem,2.4vw,3rem);align-items:start;
+  inline-size:100%;max-inline-size:100rem;margin-inline:auto;padding-top:clamp(1.25rem,2.2vw,2.5rem);
+ }
+ .ask-case-notes{grid-area:intro}.ask-case-figure{grid-area:shot}.ask-case-examples{grid-area:examples}
+ .ask-case :is(.ask-case-notes,.ask-case-examples){min-inline-size:0}
+ .ask-case .ask-case-notes h2{max-inline-size:16ch;margin:0 0 1rem;font:700 clamp(2rem,3.55vw,3.6rem)/1.07 var(--pv-ui);letter-spacing:-.043em;text-wrap:balance}
+ .ask-case :is(.ask-case-notes,.ask-case-examples) p,.ask-case .ask-questions li{max-inline-size:63ch;margin:0;font:440 var(--pv-body-size)/1.6 var(--pv-ui)}
+ .ask-case .ask-case-notes p.ask-lead{font:550 clamp(1.125rem,1rem + .55vw,1.5rem)/1.43 var(--pv-ui);margin:0 0 .85rem;text-wrap:pretty}
+ .ask-case .ask-entry-link{font:600 1rem/1.45 var(--pv-ui);min-height:44px;gap:.75rem;margin:.75rem 0 1rem}
+ .ask-case .ask-entry-link img{width:min(36%,10rem);height:auto}
+ .ask-case .ask-case-examples h3{margin:0 0 .5rem;font:650 clamp(1.2rem,1rem + .5vw,1.55rem)/1.28 var(--pv-ui)}
+ .ask-case .ask-questions{margin:0 0 .85rem}
+ .ask-case .ask-questions li{padding:.55rem 0 .55rem 1rem}
+ .ask-case .ask-chapter{min-height:44px;font-size:1rem;margin-top:.5rem}
+ .ask-case .ask-case-figure{max-inline-size:56rem;inline-size:100%;justify-self:start}
+ .ask-case .ask-case-figure a{display:flex;flex-direction:column;align-items:flex-start;text-decoration:none;cursor:zoom-in}
+ .product-home .ask-case .ask-case-figure img{display:block;width:100%;max-width:100%;height:auto;margin:0}
+ .ask-case .ask-enlarge{display:block;align-self:stretch;border-top:1px solid var(--pv-border);background:var(--pv-soft);padding:.5rem .85rem;color:var(--pv-accent);font:600 .9375rem/1.5 var(--pv-ui);text-decoration:underline;text-underline-offset:.18em}
+ .ask-case .ask-case-figure figcaption{font-size:1rem;line-height:1.55;max-inline-size:65ch;margin-top:.65rem}
+}
+@media screen and (min-width:115rem){
+ /* Extremely wide displays use the extra space for the example questions,
+    not a wider paragraph, an enlarged bitmap or a gulf between the two. */
+ .ask-case .ask-case-layout{max-inline-size:141rem;grid-template-columns:minmax(0,1.1fr) minmax(0,1.7fr) minmax(0,.84fr);grid-template-areas:"intro shot examples";grid-template-rows:auto}
+ .ask-case .ask-case-examples{padding-inline-start:clamp(1rem,1.15vw,1.75rem);border-inline-start:1px solid var(--pv-border)}
+ .ask-case .ask-case-figure{max-inline-size:60rem}
+}
+@media screen and (max-width:56rem){
+ .ask-case .ask-case-layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"intro" "shot" "examples";grid-template-rows:auto;gap:1.5rem}
+ .ask-case .ask-case-figure{max-inline-size:42rem}
+}
+@media screen and (max-width:30rem){
+ .product-home .precision-editions{grid-template-columns:1fr}
+ .product-home .precision-editions a{grid-template-columns:2.5rem minmax(0,1fr);align-content:center;column-gap:.7rem;row-gap:.1rem;padding:.65rem .8rem}
+ .product-home .precision-editions img{grid-row:span 2;align-self:center;width:2.5rem;margin:0}
+ .ask-case .ask-case-heading{align-items:flex-start}.ask-case .ask-case-heading>span:last-child{text-align:end}
+}
+@media (prefers-reduced-motion:reduce){.ask-case *, .ask-case *::before,.ask-case *::after{transition:none;animation:none}}
+@media (forced-colors:active){
+ :is(.scene-doc,.product-home) :focus-visible{outline:3px solid Highlight!important;box-shadow:none!important}
+ .ask-case .ask-case-figure a,.ask-case .ask-enlarge{border:1px solid ButtonText}
+}
+
+/* This paper margin is intentionally light in both themes. */
+@media screen{.live-review .lr-pagenum{color:#535d75;font-size:.9375rem}}
+.product-home .story-note .story-math-result strong{color:var(--pv-alert);border-color:currentColor}
+@media screen{
+ /* Long captions are instructions, not decorative labels. */
+ .product-home .precision-exhibit-label>p,.product-home .spatial-explain .spatial-desc-text,
+ .product-home .lh-title-row>p,.product-home .lr-scratch>p,.product-home .journey-caption p,
+ .product-home .journey-context-panel p,.product-home .pm-sheet header p,.product-home .pm-sheet li p,
+ .product-home .trace-detail p,.product-home .story-native header p,.product-home .native-readout .native-note,
+ .product-home .native-tour>.native-limit,.product-home #media .tour-head p,.product-home .clip-head p:not(.clip-kicker),
+ .product-home .tour-cues li p,.product-home .cut-sectionhead p,.product-home .tour-scene-head p,.product-home .tour-privacy,
+ .scene-doc .prose .visual-drawing-note,.scene-doc .prose .md-note p{font-size:1rem;line-height:1.55;max-inline-size:68ch}
+ .product-home #media .tour-head,.product-home #media .tour-head>*{min-inline-size:0;max-inline-size:100%}
+}
+@media screen and (max-width:19rem){
+ /* Very narrow measures, including a phone with doubled default type. */
+ .product-home .ask-case .ask-case-heading{display:grid;grid-template-columns:1fr;gap:.2em}
+ .ask-case .ask-case-heading>span:last-child{text-align:start}
+ .product-home #spatial-a .spatial-explain,.product-home #spatial-a .spatial-links,
+ .product-home .handbook-grid,.scene-doc .ix-group header{grid-template-columns:minmax(0,1fr)}
+ .product-home #spatial-a .spatial-explain>*,.product-home #spatial-a .spatial-links>*{grid-column:1;min-width:0}
+ .product-home .handbook-grid :is(strong,small),.scene-doc .ix-group header :is(h2,p),
+ .scene-doc .ix-chapter-link,.product-home #spatial-a .spatial-links a{overflow-wrap:anywhere;white-space:normal;min-inline-size:0}
+ :is(.product-home,.scene-doc)>footer .foot{display:flex;flex-direction:column;align-items:flex-start}
+ :is(.product-home,.scene-doc)>footer .footer-brand{white-space:normal;flex-wrap:wrap;font-size:1rem;max-width:100%;min-width:0}
+}
+@media screen and (max-width:19rem){
+ /* Preserve all text at a reader's double-size default, even with 320 CSS
+    pixels to share. Break long words only when the word itself cannot fit. */
+ :is(.product-home,.scene-doc) main :is(h1,h2,h3,h4,p,li,a,summary,figcaption){overflow-wrap:anywhere;min-inline-size:0}
+ .product-home #spatial-a .precision-head h1{white-space:normal;flex-wrap:wrap;font-size:clamp(1.65rem,13vw,2.4rem)}
+ .product-home .handbook-head h2,.product-home #media .tour-head h2,.scene-doc .ix-book h1{font-size:clamp(1.45rem,12vw,2.5rem);white-space:normal}
+ .product-home :is(.pass-film-grid,.pass-film-heading,.pass-film-cues a,.pm-heading,.end-cover,.tour-head,.tour-cues li){grid-template-columns:minmax(0,1fr)}
+ .product-home :is(.pass-film-sheet,.cut-sectionhead,.pm-heading,.handbook-head,.tour-head,.pass-text){min-inline-size:0;max-inline-size:100%}
+ .product-home .tour-tabs{grid-template-columns:1fr}
+ .scene-doc .ix-group header>*{grid-column:1}
+ .scene-doc .ix-caption{flex-wrap:wrap;gap:.2em}
+ .scene-doc .ix-caption>span{min-inline-size:0;max-inline-size:100%;overflow-wrap:anywhere}
+}

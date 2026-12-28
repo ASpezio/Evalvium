@@ -82,7 +82,7 @@ const SoundStudio = (() => {
     let drafts=[];
     const one=s=>$(s,el);
     const bind=async(id,key)=>saveSettings({sound_bindings:{[id]:key}});
-    el.innerHTML=`<label class="field"><span>${uiTextSoundStudio("Схема проверки", "Grading sound scheme")}</span><select id="sndScheme" class="input select">
+    PVI18n.renderHTML(el, () => `<label class="field"><span>${uiTextSoundStudio("Схема проверки", "Grading sound scheme")}</span><select id="sndScheme" class="input select">
       ${Object.entries(schemes()).map(([id,[label]])=>`<option value="${id}" ${scheme()===id?"selected":""}>${label}</option>`).join("")}</select></label>
       <small class="muted">${uiTextSoundStudio("Свои файлы: MP3, WAV, OGG до 2 МБ и 10 секунд. Копии сохраняются в данных приложения.", "Custom files: MP3, WAV or OGG, up to 2 MB and 10 seconds. Copies are stored in the app’s data.")}</small>
       <div id="sndRows"></div>
@@ -90,7 +90,7 @@ const SoundStudio = (() => {
       <input id="sndWish" class="input" maxlength="400" placeholder="${uiTextSoundStudio("Например, тихая калимба с коротким эхом", "For example, quiet kalimba with a short echo")}"></label>
       <small class="muted">${uiTextSoundStudio("Модель шага 3 получит только описание звука и пожелание.", "The model from step 3 will receive only the sound description and your preference.")}</small>
       <button id="sndGenerate" class="btn">${uiTextSoundStudio("✨ Накидать звуков через ИИ", "✨ Suggest sounds with AI")}</button>
-      <div id="sndMessage" role="status" class="small"></div><div id="sndDrafts"></div><div id="sndLibrary"></div>`;
+      <div id="sndMessage" role="status" class="small"></div><div id="sndDrafts"></div><div id="sndLibrary"></div>`);
     const status = text => one("#sndMessage").textContent=text;
     const listen = async(id,preset) => {try{await play(id,preset,true);status("");}catch(err){status(String(err));}};
     const card = (p,i,saved) => `<div class="snd-row"><b>${esc(p.name)}</b><small class="muted">${esc(events()[p.event])}</small>
@@ -98,7 +98,7 @@ const SoundStudio = (() => {
       <button class="btn sm" data-keep="${i}">${saved?uiTextSoundStudio("Удалить", "Delete"):uiTextSoundStudio("Сохранить в библиотеку", "Save to library")}</button></div>`;
     function draw() {
       const sounds=library();
-      one("#sndRows").innerHTML=Object.entries(events()).map(([id,label])=>{
+      PVI18n.renderHTML(one("#sndRows"), () => Object.entries(events()).map(([id,label])=>{
         const key=binding(id),file=key.startsWith("file:");
         return `<div class="snd-row" data-signal="${id}"><b>${label}</b>
           <select class="select input sm" aria-label="${label}"><option value="">${uiTextSoundStudio("По схеме", "From scheme")}</option>
@@ -108,7 +108,7 @@ const SoundStudio = (() => {
           <input type="file" accept=".mp3,.wav,.ogg" hidden><button class="btn sm" data-upload>${uiTextSoundStudio("Загрузить файл", "Upload file")}</button>
           <button class="btn sm" data-listen>${uiTextSoundStudio("▶ Прослушать", "▶ Listen")}</button><button class="btn ghost sm" data-reset>${uiTextSoundStudio("Сбросить на стандартный", "Reset to default")}</button>
           <small role="status"></small></div>`;
-      }).join("");
+      }).join(""));
       $$("[data-signal]",el).forEach(row=>{
         const id=row.dataset.signal;
         const input=$("input",row);
@@ -134,7 +134,7 @@ const SoundStudio = (() => {
       });
       for(const saved of [false,true]){
         const list=saved?sounds:drafts,box=one(saved?"#sndLibrary":"#sndDrafts");
-        box.innerHTML=list.length?`<b>${saved?uiTextSoundStudio("Библиотека · выберите звук в строке события", "Library · choose a sound in an event row"):uiTextSoundStudio("Предпросмотр звуков", "Sound preview")}</b>${list.map((p,i)=>card(p,i,saved)).join("")}`:"";
+        PVI18n.renderHTML(box, () => list.length?`<b>${saved?uiTextSoundStudio("Библиотека · выберите звук в строке события", "Library · choose a sound in an event row"):uiTextSoundStudio("Предпросмотр звуков", "Sound preview")}</b>${list.map((p,i)=>card(p,i,saved)).join("")}`:"");
         $$("[data-audition]",box).forEach(b=>b.onclick=()=>{const p=list[+b.dataset.audition];listen(p.event,p);});
         $$("[data-keep]",box).forEach(b=>b.onclick=async()=>{
           const i=+b.dataset.keep,p=list[i];b.disabled=true;

@@ -42,9 +42,9 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-look-polish-"));
     assert.ok(contrast>=4.5,contrast);
     await jump("lkFonts");await page.setViewportSize({width:320,height:680});await check("320");await shot("07-fonts-narrow.png");
     await jump("lkStyles");await shot("08-catalog-narrow.png");
-    // 13 × 2 × 3, на фактических элементах всех стилей. Непалитровые
+    // 12 × 2 × 3, на фактических элементах всех стилей. Непалитровые
     // стили сохраняют собственные цвета независимо от выбранной схемы.
-    const styles=["notebook","liquid","glass","fluent","swiss","soft","brutal","news","terminal","neon","archive","orbit","draft"];
+    const styles=["precision","notebook","liquid","glass","fluent","swiss","soft","brutal","news","neon","archive","draft"];
     for(const style of styles){
       await page.setViewportSize({width:1250,height:850});
       await jump("lkStyles");await page.click('[data-st="'+style+'"]');
@@ -64,7 +64,7 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-look-polish-"));
     await next();await page.check('[name=frV][value=off]');await next();
     await next();await page.locator("#frTheme").waitFor();
     await page.selectOption("#frStyle","fluent");await page.selectOption("#frTheme","inkwell");
-    await page.selectOption("#frStyle","terminal");assert(await page.locator("#frTheme").isDisabled());
+    await page.selectOption("#frStyle","neon");assert(await page.locator("#frTheme").isDisabled());
     await page.selectOption("#frStyle","fluent");assert.equal(await page.locator("#frTheme").inputValue(),"inkwell");
     await page.selectOption("#frTheme","basalt");await page.setViewportSize({width:420,height:680});
     assert.equal(await page.locator("#frPreview").evaluate(n=>getComputedStyle(n).color),"rgb(237, 242, 250)");
@@ -101,6 +101,6 @@ const temp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-look-polish-"));
     await page.click("#frSkip");await page.locator(".fr-overlay").waitFor({state:"detached"});
     assert.equal((await api("state")).settings.theme,"tprobe");
     assert.deepEqual(errors,[]);
-    console.log("OK — каталог 13×2×3, переходы по разделам с переводом фокуса, новые схемы, контраст подписи",contrast.toFixed(2),", выключение анимации, выбор в мастере/отмена/сохранение/повторный запуск.");
+    console.log("OK — каталог 12×2×3, переходы по разделам с переводом фокуса, новые схемы, контраст подписи",contrast.toFixed(2),", выключение анимации, выбор в мастере/отмена/сохранение/повторный запуск.");
   }finally{if(browser)await browser.close();await pool.close();fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});

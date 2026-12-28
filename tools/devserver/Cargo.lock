@@ -250,7 +250,7 @@ dependencies = [
 
 [[package]]
 name = "devserver"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "evalvium-engine",
 ]
@@ -278,7 +278,7 @@ dependencies = [
 
 [[package]]
 name = "evalvium-engine"
-version = "3.0.0"
+version = "3.0.1"
 dependencies = [
  "aes-gcm",
  "argon2",

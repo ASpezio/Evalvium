@@ -6,6 +6,7 @@ var PVFriendlyErrors = (()=>{
     missing: ["Файл не найден.","Файл мог быть перемещён или удалён. Верните его либо выберите заново.","File not found.","The file may have moved or been deleted. Restore it or select it again."],
     locked_file: ["Файл занят другой программой.","Закройте его в Excel, Word или другом приложении и повторите.","Another application is using the file.","Close the file in Excel, Word or the other application and try again."],
     disk: ["Недостаточно места для записи.","Освободите место на диске и повторите. Не удаляйте оригиналы и резервные копии.","Not enough storage space.","Free some disk space and try again. Keep your originals and backups."],
+    pdf_task_no_text: ["В PDF задания не найден текст для проверки.","Добавьте распознанную копию PDF или DOCX с текстом задания. Без текста автоматическая проверка недоступна.","No text found in the assignment PDF.","Add a searchable copy of the PDF or a DOCX containing the assignment text. Automatic grading requires that text."],
     document: ["Не удалось прочитать документ.","Проверьте, что файл открывается в подходящей программе, имеет правильное расширение и не повреждён. Закройте его, пересохраните копию или попросите прислать файл заново.","Could not read the document.","Check that it opens in the appropriate application, has the correct extension and is not corrupted. Close it, save a fresh copy or request a new file."],
     model_connection: ["Не удалось связаться с моделью.","Убедитесь, что Ollama или другой выбранный сервер запущен, проверьте адрес и порт, затем выполните тест подключения.","Could not connect to the model.","Make sure Ollama or the selected server is running, verify the address and port, then test the connection."],
     model: ["Модель не смогла выполнить запрос.","Проверьте, что выбранная модель установлена и хватает оперативной памяти. Проверьте подключение в настройках модели.","The model could not complete the request.","Check that the selected model is installed and enough memory is available. Test the connection in model settings."],
@@ -26,6 +27,7 @@ var PVFriendlyErrors = (()=>{
     if(has("model not found","модель не найдена","не удалось запустить модель","out of memory"))return "model";
     if(has("no such file","file not found","файл не найден","верните исходный файл"))return "missing";
     if(has("не удалось сохранить журнал","не удалось открыть журнал","не удалось восстановить сессию","не удалось сохранить сессию","сохранение сессии приостановлено","файл настроек повреждён","database is locked"))return "storage";
+    if(v.replace(/^error:\s*/, "").startsWith("задание pdf без читаемого текстового слоя."))return "pdf_task_no_text";
     if(has("не удалось прочитать","не удалось открыть файл","не удалось открыть excel-файл","не удалось открыть презентацию","не является zip-архивом","повреждён","invalid pdf","неверный формат pdf","invalid zip","failed to read"))return "document";
     if(has("внутренняя ошибка","stack backtrace","thread panicked","traceback (most recent call last)"))return "internal";
     return "";

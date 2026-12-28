@@ -5,6 +5,7 @@ import os
 import re
 import subprocess as sp
 import tempfile
+import time
 from pathlib import Path
 
 from release_artifacts import PLATFORMS, ROOT, github, names, out, recipe, repo, require, sha
@@ -41,6 +42,18 @@ def by_tag(tag):
     ids = raw.splitlines()
     require(len(ids) <= 1, "Несколько релизов с одним тегом")
     return github(f"releases/{int(ids[0])}") if ids else None
+
+
+def read_new_draft(tag):
+    # После успешного create список релизов может отставать. Повторяем только
+    # пустой ответ, но не создание, не ошибки API и не чтение чужого черновика.
+    for delay in (0, 1, 2, 4, 8):
+        if delay:
+            time.sleep(delay)
+        record = by_tag(tag)
+        if record is not None:
+            return record
+    raise ValueError(f"{tag}: созданный черновик пока не виден; повторите только публикацию")
 
 
 def assets(release):
@@ -132,9 +145,10 @@ def publish(directory, notes):
             "--notes-file",
             str(notes),
         )
-        record = by_tag(tag)
+        record = read_new_draft(tag)
     require(
         record
+        and record["tag_name"] == tag
         and record["draft"]
         and not record["prerelease"]
         and record["target_commitish"] == commit,
@@ -167,9 +181,7 @@ def publish(directory, notes):
         == {n: (a["id"], a["digest"], a["size"]) for n, a in after.items()},
         "Файлы релиза изменились",
     )
-    print(
-        f"Published {live['html_url']}; verified {len(complete)} files in the immutable release."
-    )
+    print(f"Published {live['html_url']}; verified {len(complete)} files in the immutable release.")
 
 
 if __name__ == "__main__":

@@ -1,12 +1,28 @@
-/* Навигация Precision: пиктограммы и смысловые группы команд.
+/* Навигация Precision: номерные шаги и смысловые группы команд.
    В остальных стилях сохраняются прежние номера шагов и компоновка. */
 .step .step-icon { display:none; }
 .head-actions .action-group { display:contents; }
 .head-actions .action-group-label { display:none; }
 .model-pill { border:0; text-align:left; }
-#app[data-style="precision"] .step > .step-n { display:none; }
-#app[data-style="precision"] .step > .step-icon {
-  display:block; width:21px; height:21px; flex:none; margin-inline:auto;
+/* Фоновый рисунок не участвует в раскладке. Цвета текста и панели
+   наследуют фактическую палитру, включая пользовательские схемы. */
+#app[data-style="precision"] .rail,.pv[data-style="precision"] .rail {
+  background-image:repeating-radial-gradient(ellipse 180% 53% at -38% 102%,transparent 0 57px,color-mix(in srgb,var(--pc-nav-ink) 5%,transparent) 58px 59px,transparent 60px 100px);
+}
+#app[data-style="precision"] .step,.pv[data-style="precision"] .step {border-radius:999px;}
+#app[data-style="precision"] .step > .step-n,.pv[data-style="precision"] .step > .step-n {
+  display:inline-grid;place-items:center;min-width:1.55em;width:1.55em;height:1.55em;flex:none;
+  border:1px solid currentColor;border-radius:50%;font:650 .91em/1 var(--font-ui);
+  color:var(--pc-nav-muted);background:var(--pc-surface-nav);transform:none;
+}
+#app[data-style="precision"] .step.active > .step-n,.pv[data-style="precision"] .step.active > .step-n {
+  color:var(--pc-on-primary);background:var(--pc-primary);border-color:var(--pc-primary);
+  box-shadow:0 0 0 2px var(--pc-nav-selection),0 0 0 3px var(--pc-nav-focus);
+}
+:root[data-skin="precision"] #app .step.active::after {display:none;}
+@media (forced-colors:active) {
+  #app[data-style="precision"] .rail {background-image:none;}
+  #app[data-style="precision"] .step.active > .step-n {border:2px solid Highlight;}
 }
 #app[data-style="precision"] .step > .step-t { min-width:0; overflow-wrap:anywhere; }
 #app[data-style="precision"] .step[data-view="journal"]:not(:first-of-type) {
@@ -42,7 +58,6 @@
 #app[data-style="precision"] .dropzone .dz-actions > :is(select,label) { max-width:100%; }
 #app[data-style="precision"] .step-badge { min-width:0; }
 @media (max-width:640px) {
-  #app[data-style="precision"] .step > .step-icon { width:20px; height:20px; }
   #app[data-style="precision"] .workflow-actions { gap:10px; }
   #app[data-style="precision"] .workflow-actions .action-group { flex-basis:100%; }
 }
@@ -58,9 +73,6 @@ button.chip:is([data-ws],[data-tf],[data-term-filter]):focus-visible { outline:2
 .settings-jump { display:flex; align-items:center; flex-wrap:wrap; gap:5px 10px; padding:8px 0; margin-bottom:12px; }
 .settings-jump > span { color:var(--ink-2); font-size:.85em; font-weight:600; }
 .settings-jump .select { min-width:0; flex:1 1 175px; max-width:100%; }
-:root[data-skin="precision"] .settings-jump {
-  position:sticky; top:0; z-index:2; background:var(--paper-2); border-bottom:1px solid var(--line); margin-bottom:8px;
-}
 /* Список работ остаётся рабочей областью, а не инструкцией на пол-экрана.
    Полное описание всегда доступно, прежние стили отображают его как раньше. */
 .dz-concise-help,.dz-more-help { display:none; }
@@ -94,6 +106,24 @@ button.chip:is([data-ws],[data-tf],[data-term-filter]):focus-visible { outline:2
 #app[data-style="precision"] .jw-filters #jwSearchBy { flex:0 1 160px;width:auto;min-width:min(120px,100%); }
 #app[data-style="precision"] .jw-filters #jwFilter { flex:0 1 260px;width:auto;min-width:min(160px,100%); }
 #app[data-style="precision"] .jw-filters #jwVisible { flex:none;align-self:center;white-space:nowrap; }
-/* Sticky jump must never cover the drawer's always-available close button. */
-:root[data-skin="precision"] .settings-jump { z-index:1; padding-inline-end:44px; }
-:root[data-skin="precision"] #drawerClose { z-index:4; }
+
+/* Сначала отдаём командам их фактическую ширину на выбранном языке.
+   Если введение и команды не помещаются рядом, переносится вся группа. */
+#app #view > .model-page-head {
+  flex-direction:row;
+  flex-wrap:wrap;
+  align-items:flex-start;
+}
+#app #view > .model-page-head > :first-child { flex:1 1 36ch; min-inline-size:0; }
+#app #view > .model-page-head > .head-actions {
+  flex:0 1 auto;
+  inline-size:fit-content;
+  max-inline-size:100%;
+  justify-content:flex-start;
+}
+#app #view > .model-page-head .head-actions > .btn {
+  flex:0 0 auto;
+  max-inline-size:100%;
+  white-space:normal;
+  overflow-wrap:anywhere;
+}

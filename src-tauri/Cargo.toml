@@ -1,6 +1,6 @@
 [package]
 name = "evalvium"
-version = "3.0.0"
+version = "3.0.1"
 description = "Evalvium — local assignment grading and gradebook"
 authors = ["Spezio"]
 edition = "2021"

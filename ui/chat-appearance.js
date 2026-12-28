@@ -2,7 +2,7 @@
    the parent document, its stylesheet text, font paths or arbitrary CSS rules. */
 const ChatAppearance = (() => {
   const tokens = ("paper paper-2 grid margin ink ink-2 ink-3 line line-2 cover cover-2 cover-ink cover-dim ribbon pen uv uv-glow fluo g5 g4 g3 g2 card card-shadow theme-shadow focus r-s r-m r-l font-ui font-head font-mono fs action action-on pc-primary pc-on-primary pc-danger pc-on-danger pc-focus pc-muted pc-surface-nav pc-nav-ink pc-nav-muted pc-nav-selection pc-nav-focus pc-control-line pc-selection pc-disabled-bg pc-disabled-ink").split(" ").map(k => "--"+k);
-  const skins = new Set("precision notebook liquid glass fluent swiss soft brutal news terminal neon archive orbit draft".split(" "));
+  const skins = new Set("precision notebook liquid glass fluent swiss soft brutal news neon archive draft".split(" "));
   const shape = o => o ? ({
     radius: Math.max(0, Math.min(30, Number(o.radius ?? 14)||0)),
     border: Math.max(0, Math.min(4, Number(o.border ?? 1)||0)),
@@ -26,7 +26,7 @@ const ChatAppearance = (() => {
   function apply(t) {
     if(!t?.vars) return;
     const root=document.documentElement, body=document.body, app=document.getElementById("chatApp");
-    const skin=skins.has(t.skin)?t.skin:"notebook"; root.dataset.skin=app.dataset.style=skin;
+    const skin=skins.has(t.skin)?t.skin:"precision"; root.dataset.skin=app.dataset.style=skin;
     for(const [attr,v] of [["dark",t.dark],["light-accents",t.lightAccents],["solid-glass",t.solid],["glass",t.glass]]) root.toggleAttribute("data-"+attr,v===true);
     body.classList.toggle("no-anim",t.noAnim===true);body.classList.toggle("no-fx",t.noFx===true);
     body.style.setProperty("--glass-clear",String(Math.max(0,Math.min(30,Number(t.clear)||0))));

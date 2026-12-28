@@ -656,6 +656,7 @@ impl Core {
         // их распознаёт модель с поддержкой изображений (решение — при проверке)
         if !ex.needs_images
             && !w.needs_pdf
+            && facts.may_have_pictures
             && (bytes.starts_with(b"PK") || (ex.images > 0 && ext_of(p) == "ppt"))
         {
             w.pages = self.media_pages(&w.path, bytes)?;
@@ -974,7 +975,9 @@ impl Core {
             w.pending_pdf.push(p.clone());
             return Ok(());
         }
-        if bytes.starts_with(b"PK") || (ex.images > 0 && ext_of(p) == "ppt") {
+        if facts.may_have_pictures
+            && (bytes.starts_with(b"PK") || (ex.images > 0 && ext_of(p) == "ppt"))
+        {
             w.pages.extend(self.media_pages(p, bytes)?);
         }
         for u in facts.urls {

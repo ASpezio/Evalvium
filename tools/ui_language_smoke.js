@@ -55,12 +55,12 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-language-")),original=process
         const omit=o=>{const{ui_language,...rest}=o;return rest;};
         assert.deepEqual(omit(en),omit(before),"choosing a language must not change any other setting");
         await page.click("#setBtn");await page.locator("#sLanguage").waitFor();
-        assert.equal(await page.locator("#drawerBody h2").textContent(),"Settings");
+        assert.equal(await page.locator("#drawer h2").textContent(),"Settings");
         assert.equal(await page.locator("#sLanguage").inputValue(),"en");
         await page.fill("#catalogSubject","Черновик <b>мой</b>"); // unsubmitted settings draft
         // A live editor beneath Settings must not be replaced or lose focus state/data.
         await page.locator("#view").evaluate(el=>{el.firstElementChild.setAttribute("data-probe","active-draft")});
-        await page.selectOption("#sLanguage","ru");await page.waitForFunction(()=>document.querySelector("#drawerBody h2")?.textContent==="Настройки");
+        await page.selectOption("#sLanguage","ru");await page.waitForFunction(()=>document.querySelector("#drawer h2")?.textContent==="Настройки");
         assert.equal(await page.locator("#catalogSubject").inputValue(),"Черновик <b>мой</b>");
         assert.equal(await page.locator("#view > [data-probe=active-draft]").count(),1);
         assert.equal((await snapshot()).settings.ui_language,"ru");
@@ -70,7 +70,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-language-")),original=process
         await page.selectOption("#sLanguage","en");await page.waitForFunction(()=>document.querySelector("#sLanguage")?.value==="ru" && !document.querySelector("#sLanguage").disabled);
         assert.equal(await page.locator("html").getAttribute("lang"),"ru");
         await page.unroute("**/api/set_settings");
-        await page.selectOption("#sLanguage","en");await page.waitForFunction(()=>document.querySelector("#drawerBody h2")?.textContent==="Settings");
+        await page.selectOption("#sLanguage","en");await page.waitForFunction(()=>document.querySelector("#drawer h2")?.textContent==="Settings");
         // A headless profile cannot install Windows updates. Exercise the real
         // Settings button and actual unsupported response, without navigation.
         if(edition==="full"){
@@ -88,6 +88,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-language-")),original=process
         }
         const last=(await snapshot()).settings;
         assert.deepEqual(omit(last),omit(before));
+        await require("./live_locale_smoke")(page,edition);
         await page.goto("about:blank");await server.stop();server=await pool.server(data);
         // Fresh port and a fresh document; only the profile can supply the language.
         await page.goto(server.base+"/?firstrun=1");await page.getByRole("heading",{name:"First-time setup"}).waitFor();

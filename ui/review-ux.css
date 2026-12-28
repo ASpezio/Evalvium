@@ -8,7 +8,8 @@
 .review-focus .wk-details > :not(.review-focus-kept) { display:none !important; }
 .review-focus .wk-nav > :not(#reviewFocus):not([data-wk-go="wkGrade"]) {display:none;}
 .review-focus #recheck,.review-focus #showPrompt,.review-focus #openFile { display:none; }
-.review-focus .wk-details .review-focus-kept:has(#ovrSave){position:sticky;bottom:0;background:var(--paper-2);padding-block:8px;z-index:1;}
+/* Действия идут в потоке: при крупном масштабе они не накрывают поле комментария и признаки. */
+.review-focus .wk-details .review-focus-kept:has(#ovrSave){padding-block:8px;}
 .review-interactive :focus-visible {outline:2px solid currentColor;outline-offset:2px;}
 @media (max-width:860px) {
   #drawer.review-focus #drawerBody {grid-template-rows:minmax(0,48fr) minmax(0,52fr);}

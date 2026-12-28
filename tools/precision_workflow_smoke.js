@@ -43,8 +43,9 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-workflow-"));
         await page.waitForFunction(v=>window.S?.view===v || document.querySelector('.step.active')?.dataset.view===v,view);
         assert.equal(await page.locator('.step[aria-current="page"]').count(),1);
         assert.equal(await page.locator('.step[aria-current="page"]').getAttribute("data-view"),view);
-        const icons=await page.locator(".step:not([hidden]) .step-icon").count();
-        assert.equal(icons,await page.locator(".step:not([hidden])").count());
+        const numbers=await page.locator(".step:not([hidden]) .step-n:visible").allTextContents();
+        assert.deepEqual(numbers,numbers.map((_,i)=>String(i+1)));
+        assert.equal(numbers.length,await page.locator(".step:not([hidden])").count());
       };
       const inspectGroups=async(ids,countMin)=>{
         const el=page.locator(".workflow-actions");await el.waitFor();

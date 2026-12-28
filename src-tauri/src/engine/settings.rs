@@ -1,6 +1,8 @@
 //! Настройки по умолчанию и их слияние с сохранёнными.
 
 use super::json::Json;
+#[path = "retired_looks.rs"]
+mod retired_looks;
 
 pub const DEFAULT_CRITERIA: &str = "Критерии оценивания (5-балльная шкала):
 «5» — все задания выполнены полностью и самостоятельно, ответы верные; единичные опечатки и мелкие неточности классификации не снижают оценку.
@@ -181,6 +183,7 @@ pub fn merge(base: &Json, saved: &Json) -> Json {
 /// Keep those defaults for existing profiles and explicit legacy appearance imports.
 pub fn complete_saved_appearance(saved: &mut Json) {
     if !matches!(saved, Json::Obj(_)) { return; }
+    retired_looks::migrate(saved);
     if saved.get("look_style").as_str().filter(|v| !v.is_empty()).is_none() {
         saved.set("look_style", "notebook");
     }

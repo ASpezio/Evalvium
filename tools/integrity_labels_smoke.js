@@ -31,6 +31,55 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),'evalvium-integrity-labels-'));
   const expected=(...n)=>n.map(x=>ids.get(x)).sort();
   const choose=async(view,key,expectedIds)=>{const a=view==='report'?'f':'ws';await p.locator(`[data-${a}="${key}"]`).click();await p.waitForFunction(({a,key,expectedIds})=>document.querySelector(`[data-${a}="${key}"]`)?.getAttribute('aria-pressed')==='true'&&JSON.stringify(Array.from(document.querySelectorAll('#view tr.row'),r=>r.dataset.id).sort())===JSON.stringify(expectedIds),{a,key,expectedIds});};
   await p.goto(s.base);await go('works');
+  // Feed the real works renderer screenshot-like status data, without changing the saved grades.
+  const layoutId=ids.get('Independent.txt');
+  await p.evaluate(id=>{
+   const w=S.state.works.find(w=>w.id===id);
+   w.missing_files=['Excel (xlsx)','Word (docx)','VeryLongCourseAttachmentName'.repeat(4)];
+   w.excel_findings=['нет диаграммы'];w.evidence_count=1;
+   w.outcome={...w.outcome,llm:{ai_detected:true},manual_review:true,review:['Проверить вручную']};
+   VIEWS.works(document.querySelector('#view'));
+  },layoutId);
+  let layoutCases=0;
+  for(const [width,zoom] of [[360,1],[720,1],[1040,1.5],[1280,1],[1920,1]]) {
+   await p.setViewportSize({width,height:850});
+   layoutCases+=await p.evaluate(({id,zoom,width})=>{
+    document.documentElement.style.zoom=String(zoom);
+    const row=document.querySelector(`tr.row[data-id="${CSS.escape(id)}"]`),cell=row.cells[7],region=row.closest('.table-scroll');
+    const badges=[...cell.querySelectorAll('.chip,button.integrity-badge')],missing=badges.find(b=>b.textContent.includes('Word (docx)'));
+    if(!missing||!badges.some(b=>b.textContent.includes('На ручную проверку'))||!cell.querySelector('button.status-unverified'))throw Error('Missing layout fixture');
+    const rects=el=>{const r=document.createRange();r.selectNodeContents(el);return [...r.getClientRects()];};
+    const inside=(inner,outer)=>inner.left>=outer.left-2&&inner.right<=outer.right+2&&inner.top>=outer.top-2&&inner.bottom<=outer.bottom+2;
+    let n=0;
+    // The Windows main window has a 1040px minimum. Probe below it as well;
+    // Precision has the additional phone-width responsive shell.
+    // All palettes once, light/dark representatives at the other sizes to keep CI fast.
+    const palettes=width===1280?THEMES:THEMES.filter(t=>['precision-light','precision-dark'].includes(t.id));
+    for(const style of STYLES.filter(s=>width>=720||s.id==='precision'))for(const theme of (style.palette?palettes:[THEMES[0]])){
+     applyTheme(theme.id,style.id);
+     const label=`${style.id}/${theme.id}, width ${width}, zoom ${zoom}`;
+     // Scroll just the table to the column, modeling access on a genuinely narrow display.
+     missing.scrollIntoView({block:'nearest',inline:'center',behavior:'instant'});
+     const bounds=cell.getBoundingClientRect(),scroll=region.getBoundingClientRect(),rowBox=row.getBoundingClientRect();
+     const missText=rects(missing);
+     if(missText.length<2)throw Error('Long missing-file text did not wrap: '+label);
+     const seen=[];
+     for(const b of badges){
+      const box=b.getBoundingClientRect(),textEl=b.querySelector('span')||b;
+      if(!inside(box,bounds)||!inside(box,rowBox)||rects(textEl).some(r=>!inside(r,box)))throw Error('Badge or text spills outside its row: '+label);
+      if(seen.some(a=>Math.min(a.right,box.right)-Math.max(a.left,box.left)>1&&Math.min(a.bottom,box.bottom)-Math.max(a.top,box.top)>1))throw Error('Overlapping status labels: '+label);
+      seen.push(box);
+     }
+     const box=missing.getBoundingClientRect();
+     if(box.left<Math.max(scroll.left,0)-2||box.right>Math.min(scroll.right,innerWidth)+2)throw Error('Full badge is not reachable within the table viewport: '+label+' '+JSON.stringify({badge:[box.left,box.right],region:[scroll.left,scroll.right],width:innerWidth,client:region.clientWidth,scroll:region.scrollLeft,view:document.querySelector('#view').clientWidth}));
+     n++;
+    }return n;
+   },{id:layoutId,width,zoom});
+  }
+  await p.evaluate(()=>{document.documentElement.style.zoom='';});
+  await p.setViewportSize({width:1250,height:850});await p.reload();await go('works');
+  console.log(`Works table: ${layoutCases} actual status-badge geometries across styles, palettes, viewport widths and zoom.`);
+
   for(const view of ['works','report']){
    if(view==='report')await go(view);
    A.equal(await row('BothA.txt').locator('.integrity-badge').count(),2);

@@ -7,7 +7,7 @@ const {execFileSync}=require("node:child_process"),{chromium}=require("playwrigh
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-looks-capture-"));
 const output=path.resolve(process.argv[2]||"docs/screenshots");
 const metadata=path.resolve(process.argv[3]||path.join(output,"capture-looks-metadata.json"));
-const styleIds=["precision","notebook","liquid","glass","fluent","swiss","soft","brutal","news","terminal","neon","archive","orbit","draft"];
+const styleIds=["precision","notebook","liquid","glass","fluent","swiss","soft","brutal","news","neon","archive","draft"];
 const frames={};
 const png=(name)=>path.join(temp,name+".png");
 function webp(src,dest){
@@ -69,7 +69,7 @@ im.save(spec["dest"],"WEBP",lossless=True,method=5)`,JSON.stringify({sources,wid
     await openLook();
     await full("look.png");
     frames.look={w:1480,h:1040,close:box(await rect("#lkClose"))};
-    // Atlas: keep the actual full modal header and scroll the body until all 14
+    // Atlas: keep the actual full modal header and scroll the body until all
     // style cards have been captured. Stitched rows come from the live viewport.
     const modal=await rect(".look-modal"),body=await rect(".look-modal .modal-body");
     const cards=await page.locator(".look-modal .st-grid").first().locator("[data-st]").evaluateAll(els=>els.map(el=>{const r=el.getBoundingClientRect();return [el.dataset.st,Math.floor(r.x),Math.floor(r.y),Math.ceil(r.right),Math.ceil(r.bottom)];}));
@@ -165,6 +165,6 @@ im.save(spec["dest"],"WEBP",lossless=True,method=5)`,JSON.stringify({sources,wid
       const info=size(path.join(output,file));assert.ok(info[0]>0&&info[1]>0);
     }
     fs.mkdirSync(path.dirname(metadata),{recursive:true});fs.writeFileSync(metadata,JSON.stringify(frames,null,2)+"\n");
-    console.log("OK — twenty real screenshot assets; capture metadata at "+metadata);
+    console.log("OK — real screenshot assets; capture metadata at "+metadata);
   }finally{if(browser)await browser.close();await pool.close();fs.rmSync(temp,{recursive:true,force:true});}
 })().catch(err=>{console.error(err);process.exitCode=1;});

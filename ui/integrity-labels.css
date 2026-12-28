@@ -17,6 +17,12 @@
 button.integrity-badge{cursor:pointer;min-height:30px}
 button.integrity-badge:hover,.integrity-filter:hover{filter:brightness(.95)}
 .integrity-badge:focus-visible,.integrity-filter:focus-visible,#wkIntegrityEvidence:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+/* Only the works table: long file/AI labels wrap within the column, while the
+   table remains horizontally scrollable when its other columns need the room. */
+.work-indicator-list{display:flex;flex-wrap:wrap;align-items:center;gap:4px;min-inline-size:9rem;max-inline-size:clamp(12rem,20vw,22rem)}
+.work-indicator-list>.integrity-badges{display:contents}
+.work-indicator-list :is(.chip,.integrity-badge){box-sizing:border-box;min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.work-indicator-list .integrity-badge>span{min-inline-size:0}
 .integrity-badges.compact{justify-content:center;gap:3px;margin-top:3px}
 .integrity-badges.compact .integrity-badge{font-size:.68em;padding:2px 3px;white-space:nowrap;line-height:1.2}
 .integrity-badges.compact svg{width:11px;height:11px;flex-basis:11px}

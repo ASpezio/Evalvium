@@ -33,7 +33,7 @@ if(check){
   // Every theme is a genuine capture of the same journal, not a browser tint.
   const style=p.locator('[data-style-select]'),section=p.locator('[data-settings-select]');
   await p.locator('[data-shot-shortcut=look]').click();
-  const ids=await style.locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean));assert.equal(ids.length,14);
+  const ids=await style.locator('option').evaluateAll(ns=>ns.map(n=>n.value).filter(Boolean));assert.equal(ids.length,12);
   for(const key of ids){
    await style.selectOption(key);const img=board.locator('img');await img.evaluate(e=>e.decode());
    assert.equal(await img.evaluate(e=>e.naturalWidth),1480);assert.ok((await img.getAttribute('src')).endsWith('/style-'+key+'.webp'));
@@ -56,9 +56,9 @@ if(check){
   await sg.selectOption('check');
   // Exercise an actual motion cycle; controls are above the screen on the phone.
   // Change while the photograph is on screen, then use the real controls below.
-  await p.emulateMedia({reducedMotion:"no-preference"});await viewport.scrollIntoViewIfNeeded();
+  await p.emulateMedia({reducedMotion:"no-preference"});await board.locator("[data-shot-image]").evaluate(e=>e.decode());await viewport.scrollIntoViewIfNeeded();
   await p.evaluate(()=>{window.tourTransitions=0;new MutationObserver(ns=>ns.forEach(n=>n.addedNodes.forEach(el=>{if(el.classList?.contains("native-transition"))window.tourTransitions++;}))).observe(document.querySelector(".native-viewport"),{childList:true});const list=document.querySelector("[data-shot-select]");list.value="look";list.dispatchEvent(new Event("change"));});
-  await board.locator('[data-shot-image]').evaluate(e=>e.decode());await p.waitForTimeout(480);assert.ok(await p.evaluate(()=>window.tourTransitions>0&&!document.querySelector(".native-transition")));
+  await board.locator('[data-shot-image]').evaluate(e=>e.decode());const transitionDone=()=>p.evaluate(()=>window.tourTransitions>0&&!document.querySelector(".native-transition"));for(let n=0;n<80&&!await transitionDone();n++)await p.waitForTimeout(100);assert.ok(await transitionDone());
   await p.locator('[data-shot-play]').click();await p.waitForTimeout(850);
   const clock=()=>p.evaluate(()=>{const active=document.querySelector('[data-thumb][aria-current=true] .shot-time-fill'),rail=document.querySelector('[data-film-progress]');return [active,rail].map(e=>({phase:new DOMMatrixReadOnly(getComputedStyle(e).transform).a,h:e.getBoundingClientRect().height}));});
   const first=await clock();assert.equal(await sg.inputValue(),"look");assert.ok(first[0].phase>.02&&first[0].phase<1&&first.every(e=>e.h>=3));assert.ok(Math.abs(first[0].phase-first[1].phase)<.012);

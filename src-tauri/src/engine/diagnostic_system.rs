@@ -104,13 +104,16 @@ fn kind(s: &str) -> &'static str {
         "ollama" => "ollama",
         "llamacpp" => "llamacpp",
         "lmstudio" => "lmstudio",
+        "basalt" => "basalt",
         "anthropic" => "anthropic",
         _ => "compatible",
     }
 }
 #[cfg(not(feature = "journal-only"))]
 fn model_probe(http: &dyn super::http::HttpClient, p: &super::llm::Provider) -> &'static str {
-    if super::llm::check_credential_transport(&p.base_url).is_err() {
+    if p.validate_endpoint().is_err()
+        || super::llm::check_credential_transport(&p.base_url).is_err()
+    {
         return "address_rejected";
     }
     let suffix = match p.kind.as_str() {

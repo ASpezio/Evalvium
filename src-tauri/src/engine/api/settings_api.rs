@@ -77,6 +77,9 @@ pub(super) fn set_settings(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
         }
         #[cfg(not(feature = "journal-only"))]
         if !new.get("providers").is_null() {
+            for provider in new.get("providers").as_arr() {
+                llm::Provider::from_json(provider).validate_endpoint()?;
+            }
             let saved = st.get("providers").as_arr();
             let providers = new
                 .get("providers")

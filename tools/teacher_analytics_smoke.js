@@ -44,6 +44,9 @@ const {chromium}=require("playwright"),servers=require("./audit_smoke_server")()
    const heat=section("matrix").locator(".ta-heat"),rows=heat.locator("tbody tr"),find=name=>rows.filter({has:page.getByRole("rowheader",{name,exact:true})});
    await page.setViewportSize({width:390,height:780});
    A.ok(await modal.evaluate(e=>{const box=e.querySelector(".modal-body");return box.clientWidth<=innerWidth&&box.scrollWidth<=box.clientWidth+1;}),"Narrow overview overflowed horizontally");
+   const debtTable=section("debts").locator(".tp-table");
+   A.ok(await debtTable.locator("thead th:last-child").evaluate(e=>getComputedStyle(e).whiteSpace==="nowrap"&&e.getBoundingClientRect().width>=80),"Due header collapsed on narrow viewport");
+   A.ok(await debtTable.evaluate(e=>e.closest(".ji-scroll").scrollWidth>=e.getBoundingClientRect().width-1));
    await page.setViewportSize({width:1250,height:840});
    A.equal(await rows.count(),3);A.equal(await heat.locator("thead th").count(),5);
    A.equal(await find(one).locator(".ta-low").count(),1);A.match(await find(one).locator(".ta-low").innerText(),/^0%/);

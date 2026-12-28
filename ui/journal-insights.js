@@ -196,22 +196,23 @@ window.JournalInsights = (() => {
     canvas.height = height * 2;
     const ctx = canvas.getContext("2d", {alpha:false});
     ctx.scale(2, 2);
-    const ink = "#162849", accent = "#17615f";
-    const draw = (text,x,y,size,color,weight) => {
+    const ink = "#202020", face = '"Times New Roman", "Liberation Serif", serif';
+    const draw = (text,x,y,size,color,weight,align="left") => {
       ctx.fillStyle = color;
-      ctx.font = `${weight} ${size}px "Segoe UI", Arial, sans-serif`;
+      ctx.font = `${weight} ${size}px ${face}`;
+      ctx.textAlign = align;
       ctx.fillText(text,x,y);
+      ctx.textAlign = "left";
     };
     let y = 0, page = 0;
     function begin() {
       if (++page > 100) throw Error(JText("Больше 100 страниц в одном отзыве. Уменьшите выборку.", "Feedback would exceed 100 pages. Narrow the selection."));
       ctx.fillStyle = "white";
       ctx.fillRect(0,0,width,height);
-      draw(overview ? JText("ОТЧЁТ ПРЕПОДАВАТЕЛЯ","TEACHER REPORT") : JText("ОТЗЫВ ПО РАБОТАМ", "ASSIGNMENT FEEDBACK"), margin, 47, 11, accent, 700);
-      draw(`${JText("Стр.", "Page")} ${page}`, width - 90, 47, 10, ink, 400);
-      ctx.fillStyle = accent;
-      ctx.fillRect(margin, 58, width - 2*margin, 1);
-      y = 84;
+      // Обычный документ преподавателя: один заголовок на первой странице,
+      // без декоративной плашки; нумерация в нижнем колонтитуле.
+      draw(String(page),width/2,height-22,10,ink,400,"center");
+      y = margin + 14;
     }
     async function finish() {
       const image = await doc.embedPng(canvas.toDataURL("image/png"));
@@ -223,10 +224,10 @@ window.JournalInsights = (() => {
       await finish();
       begin();
     }
-    async function paragraph(value, size=11, color=ink, weight=400) {
+    async function paragraph(value, size=11, color=ink, weight=400, align="left") {
       const lines = [];
       let line = "";
-      ctx.font = `${weight} ${size}px "Segoe UI", Arial, sans-serif`;
+      ctx.font = `${weight} ${size}px ${face}`;
       const fits = s => ctx.measureText(s).width <= right - margin;
       for (const word of value.split(/\s+/).filter(Boolean)) {
         const next = line ? line + " " + word : word;
@@ -241,25 +242,140 @@ window.JournalInsights = (() => {
       if (line) lines.push(line);
       for (const text of lines) {
         await space(size * 0.4);
-        draw(text, margin, y, size, color, weight);
+        draw(text, align==="center" ? width/2 : margin, y, size, color, weight, align);
         y += size * 1.48;
+      }
+    }
+    // Отчёт строится из чисел и строк подтверждённого предпросмотра, а не
+    // из разделителей в именах студентов или названиях заданий.
+    async function reportOverview(r) {
+      const area=right-margin, bottom=height-margin, muted="#515861", rule="#b7bcc0", tone="#506372";
+      const nonzero=v=>Number.isFinite(v)&&v>0;
+      const number=(v,d=0)=>v==null?"—":Number(v).toLocaleString(PVI18n.locale(),{maximumFractionDigits:d});
+      const percent=(n,d)=>nonzero(d)?number(100*n/d,1)+"%":"—";
+      const portion=(n,d)=>number(n)+"/"+number(d)+" ("+percent(n,d)+")";
+      const f=(t,x,base,sz=10,bold=false,col=ink,align="left")=>draw(String(t),x,base,sz,col,bold?700:400,align);
+      const line=(x1,y1,x2,y2,c=rule,w=.42)=>{ctx.beginPath();ctx.strokeStyle=c;ctx.lineWidth=w;ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.stroke();};
+      const fill=(x,top,w,h,c)=>{ctx.fillStyle=c;ctx.fillRect(x,top,w,h);};
+      const wrap=(v,w,sz=10,bold=false)=>{
+        ctx.font=`${bold?700:400} ${sz}px ${face}`;
+        const out=[];let current="";
+        for(const word of String(v??"—").split(/\s+/).filter(Boolean)) {
+          const joined=current ? current+" "+word:word;
+          if(ctx.measureText(joined).width<=w){current=joined;continue;}
+          if(current){out.push(current);current="";}
+          if(ctx.measureText(word).width<=w){current=word;continue;}
+          for(const c of word){if(current&&ctx.measureText(current+c).width>w){out.push(current);current="";}current+=c;}
+        }
+        if(current)out.push(current);return out.length?out:[""];
+      };
+      async function block(text,sz=10,bold=false,col=ink,after=5,align="left"){
+        const leading=sz*1.25;
+        for(const l of wrap(text,area,sz,bold)){
+          await space(leading);f(l,align==="center"?width/2:margin,y+sz,sz,bold,col,align);y+=leading;
+        }
+        y+=after;
+      }
+      async function section(title,needed=42){await space(needed+22);y+=5;f(title,margin,y+12,13,true);y+=22;}
+      async function table(headers,proportions,rows,aligns=[]){
+        const ws=proportions.map(v=>v*area),sz=10,leading=12.4,pad=4;
+        const cells=(row,head)=>row.map((v,i)=>wrap(v,ws[i]-pad*2,sz,head));
+        const header=cells(headers,true),headerLines=Math.max(...header.map(c=>c.length));
+        function paint(lines,start,count,isHead){
+          const h=pad*2+count*leading;let x=margin;
+          if(isHead)fill(margin,y,area,h,"#e9ebed");
+          for(let i=0;i<ws.length;i++){
+            const align=aligns[i]||"left",tx=align==="right"?x+ws[i]-pad:align==="center"?x+ws[i]/2:x+pad;
+            for(let j=0;j<count;j++){const v=lines[i][start+j];if(v!==undefined)f(v,tx,y+pad+sz+j*leading,sz,isHead,ink,align);}
+            x+=ws[i];
+          }
+          y+=h;line(margin,y,right,y,isHead?"#858e94":"#d6dadc",isHead ? .65 : .35);
+        }
+        const headerHeight=2*pad+headerLines*leading;
+        await space(headerHeight+2*pad+leading);paint(header,0,headerLines,true);
+        const next=async()=>{await space(bottom-y+1);paint(header,0,headerLines,true);};
+        for(const row of rows){
+          const content=cells(row,false),count=Math.max(...content.map(c=>c.length));
+          // Обычную строку переносим целиком; очень длинная может продолжиться
+          // после повторённой шапки. Имена, названия и замечания не обрезаются.
+          if(count*leading+2*pad>bottom-y && count*leading+2*pad<=bottom-(margin+14)-headerHeight)await next();
+          for(let n=0;n<count;){
+            let take=Math.min(count-n,Math.floor((bottom-y-2*pad)/leading));
+            if(take<1){await next();take=Math.min(count-n,Math.floor((bottom-y-2*pad)/leading));}
+            paint(content,n,take,false);n+=take;
+          }
+        }
+        y+=7;
+      }
+      y=margin;
+      await block(r.heading,18,true,ink,3,"center");
+      if(r.scopeCaption)await block(r.scopeCaption,11,false,muted,11,"center");
+      const s=r.stats,metrics=[
+        [JText("Студентов","Students"),number(s.students)],
+        [JText("Студент × задание","Student × assignment"),number(s.records)],
+        [JText("Выставлено оценок","Graded records"),portion(s.graded,s.records)],
+        [JText("Средний балл","Mean grade"),number(s.mean,2)],
+        ...(r.journal?[[JText("Долги по журналу","Outstanding records"),portion(s.debts,s.records)]]:[]),
+        [JText("Есть данные анализа","Records with analysis"),portion(s.observed,s.records)]
+      ];
+      const leftW=242,gap=24,chartX=margin+leftW+gap,chartW=area-leftW-gap,rowH=17;
+      await space(20+metrics.length*rowH+30);const top=y;
+      f(JText("Показатели группы","Group summary"),margin,top+12,13,true);
+      f(JText("Распределение оценок","Grade distribution"),chartX,top+12,13,true);
+      const mt=top+22;line(margin,mt,margin+leftW,mt,"#879096",.65);
+      metrics.forEach(([label,value],i)=>{const ty=mt+i*rowH;f(label,margin+2,ty+12,10);f(value,margin+leftW-2,ty+12,10,true,ink,"right");line(margin,ty+rowH,margin+leftW,ty+rowH,"#d1d5d7");});
+      const labels=["2–<3","3–<4","4–<5","5"];
+      const plotX=chartX+4,slot=(chartW-8)/4,plotTop=mt+13,base=mt+metrics.length*rowH-18,plotH=base-plotTop;
+      if(nonzero(s.graded)) {
+        const maximum=Math.max(1,...s.dist);
+        for(let i=0;i<4;i++){
+          const n=s.dist[i],h=n/maximum*plotH,cx=plotX+(i+.5)*slot;
+          if(h>0)fill(cx-slot*.23,base-h,slot*.46,h,tone);
+          f(String(n),cx,base-h-3,10,true,ink,"center");
+          f(labels[i],cx,base+11,9,false,ink,"center");
+        }
+        line(plotX,base,chartX+chartW-4,base,"#889197",.65);
+      }else f(JText("Оценки ещё не выставлены","No grades recorded"),chartX+chartW/2,(plotTop+base)/2,11,false,muted,"center");
+      y=mt+metrics.length*rowH+5;
+      if(nonzero(s.graded)){
+        const counts=s.dist.map((v,i)=>labels[i]+": "+portion(v,s.graded));
+        await block(JText("Доля оценок по интервалам: ","Share by grade band: ")+counts.join("; ")+".",9,false,muted,3);
+      }
+      await block(JText("Одна запись — один студент и одно задание. Пропущенные оценки не учитываются в среднем.","One record is one student and one assignment. Missing grades do not enter the mean."),9,false,muted,3);
+      if(s.legacy)await block(JText("Архивных записей с неполными данными анализа: ","Legacy records with partial analysis: ")+number(s.legacy)+".",9,false,muted,3);
+      if(r.signals){
+        await section(JText("Результаты анализа","Analysis results"),45);
+        if(r.frequency.length){
+          await table([JText("Категория","Category"),JText("Записи с анализом","Analyzed records"),JText("Студенты с анализом","Analyzed students")],[.45,.27,.28],
+            r.frequency.map(a=>[a.label,portion(a.count,s.observed),portion(a.students,s.observed_students)]),["left","right","right"]);
+        }else await block(JText("Нет сохранённых сигналов. Это не означает, что все работы безошибочны.","There are no stored signals. This does not mean all work is error-free."),10);
+        if(r.frequency.length)await block(JText("В одной работе может быть несколько категорий. Сигнал не доказывает ошибку или уровень освоения.","Categories can overlap. A signal does not prove an error or mastery."),9,false,muted,3);
+        if(r.limited)await block(JText("Показаны самые частые категории: ","Most frequent categories shown: ")+r.frequency.length+".",9,false,muted,3);
+        if(r.suggestions.length){
+          await section(JText("Для следующего занятия","For the next lesson"),25);
+          for(const note of r.suggestions)await block(note,10,false,ink,3);
+        }
+      }
+      if(r.records.length){
+        await section(JText("Результаты по работам","Assignment records"));
+        await table(r.columns,r.signals?[.22,.29,.09,.16,.24]:[.25,.42,.12,.21],r.records,["left","left","center","left","left"]);
       }
     }
     begin();
     if(overview){
-      await paragraph(overview.title,17,ink,700);
-      y+=6;
-      for(const line of overview.lines){await paragraph(String(line),10);y+=4;}
+      await reportOverview(overview);
       await finish();
       return doc.saveAsBase64();
     }
-    await paragraph(recipient.name,19,ink,700);
+    await paragraph(JText("Отзыв по работам", "Assignment feedback"),15,ink,700,"center");
+    y+=4;
+    await paragraph(recipient.name,13,ink,700);
     if (recipient.group) await paragraph(JText("Группа: ", "Group: ") + recipient.group,11);
     for (const [i,work] of recipient.works.entries()) {
       y += 14;
       await space(70);
       await paragraph(`${i+1}. ${work.title}${work.semester ? " · "+work.semester : ""}`,14,ink,700);
-      await paragraph(`${JText("Оценка:", "Grade:")} ${work.grade}`,13,accent,700);
+      await paragraph(`${JText("Оценка:", "Grade:")} ${work.grade}`,12,ink,700);
       y += 4;
       for (const fix of work.fixes) {
         await paragraph("•  "+fix);

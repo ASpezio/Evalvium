@@ -22,6 +22,14 @@ const { chromium }=require("playwright"),{PDFDocument}=require("../ui/vendor/pdf
   page.on("pageerror",e=>errors.push(e.message));page.setDefaultTimeout(11000);await page.route("**/*",route=>new URL(route.request().url()).origin===srv.base?route.continue():route.abort());
   await page.goto(srv.base);await page.locator('[data-view="journal"]').first().click();await page.click("#jTeacherExports");
   const modal=page.locator(".te-veil"),te=k=>modal.locator('[data-te="'+k+'"]');
+  // Observe the text and bar geometry actually painted on A4, not the DOM preview.
+  await page.evaluate(()=>{
+    let trace=window.reportCanvasTrace=[];
+    const p=CanvasRenderingContext2D.prototype,txt=p.fillText,rect=p.fillRect;
+    p.fillText=function(t,...rest){if(this.canvas.width===1190&&this.canvas.height===1684)trace.push({text:String(t)});return txt.call(this,t,...rest)};
+    p.fillRect=function(x,y,w,h){if(this.canvas.width===1190&&this.canvas.height===1684&&this.fillStyle==="#506372")trace.push({bar:h});return rect.call(this,x,y,w,h)};
+  });
+  const canvas=async()=>await page.evaluate(()=>window.reportCanvasTrace.splice(0));
   const update=async()=>{await te("refresh").click();await te("verified").waitFor();await page.waitForFunction(()=>!document.querySelector(".te-veil [data-te='verified']").disabled);};
   async function save(name,template=false){
     const dest=path.join(tmp,name);await te("verified").check();page.once("dialog",d=>d.accept(dest));await te(template?"template":"save").click();
@@ -49,11 +57,33 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   await te("mode").selectOption("brief");await te("format").selectOption("pdf");await update();
   A.match(await te("preview").innerText(),/2\/6/);A.doesNotMatch(await te("preview").innerText(),/001|Synthetic Peer/);
   const brief=await save("brief.pdf");A.equal((await PDFDocument.load(fs.readFileSync(brief))).getPageCount(),1);
+  const briefCanvas=await canvas();A.deepEqual(briefCanvas.filter(x=>x.bar).map(x=>x.bar),[71,71,71]);A.ok(briefCanvas.some(x=>x.text==="Распределение оценок"));A.ok(briefCanvas.every(x=>![one,two,third,"Результаты по работам"].includes(x.text)));
   if(process.env.PV_EXPORT_EVIDENCE){fs.mkdirSync(process.env.PV_EXPORT_EVIDENCE,{recursive:true});fs.copyFileSync(brief,path.join(process.env.PV_EXPORT_EVIDENCE,"brief.pdf"))}
   await te("mode").selectOption("group");await update();
   A.match(await te("preview").innerText(),/Повторяемые сигналы|Карта прогресса/);
   A.match(await te("preview").innerText(),/Логическая/);
   const groupPdf=await save("group.pdf");A.ok((await PDFDocument.load(fs.readFileSync(groupPdf))).getPageCount()>=1);
+  if(process.env.PV_EXPORT_EVIDENCE)fs.copyFileSync(groupPdf,path.join(process.env.PV_EXPORT_EVIDENCE,"group.pdf"));
+  const groupDrawing=await canvas();A.ok(groupDrawing.some(x=>x.text==="Результаты по работам"));for(const value of [one,two,third,"Логическая"])A.ok(groupDrawing.some(x=>x.text===value));
+  for(const [ids,signals] of [[false,false],[false,true],[true,false]]){
+    await modal.locator("[data-gdetails]").setChecked(ids);await modal.locator("[data-gsignals]").setChecked(signals);await update();
+    await save("group-"+ids+"-"+signals+".pdf");const shown=(await canvas()).map(x=>x.text);
+    for(const name of [one,two,third])A.equal(shown.includes(name),ids);
+    A.equal(shown.includes("Результаты по работам"),ids);A.equal(shown.includes("Результаты анализа"),signals);A.equal(shown.includes("Логическая"),signals);
+  }
+  await modal.locator("[data-gdetails]").check();await modal.locator("[data-gsignals]").check();
+  // Empty grade distributions stay empty; long rosters repeat the table heading,
+  // and a one-page brief refuses excess text instead of silently truncating it.
+  const layout=await page.evaluate(async()=>{
+    const r={heading:"Fixture",scopeCaption:"",journal:true,signals:false,columns:["STUDENT","ASSIGNMENT","GRADE","STATUS"],
+      records:Array.from({length:110},(_,i)=>["ROW-"+i,i===53?"д".repeat(2200):"Work "+i,"—","No grade"]),
+      stats:{students:110,records:110,graded:0,mean:null,observed:0,legacy:0,dist:[0,0,0,0],debts:0}};
+    const doc=await PDFLib.PDFDocument.load(await JournalInsights.renderPdf(null,r)),text=window.reportCanvasTrace.splice(0);
+    let oversize=false;try{await JournalInsights.renderPdf(null,{...r,singlePage:true,records:[],scopeCaption:"Пример ".repeat(7000)})}catch(err){oversize=String(err).includes("не помещается");}
+    window.reportCanvasTrace.splice(0);return {pages:doc.getPageCount(),text,oversize};
+  });
+  A.ok(layout.pages>=4);A.ok(layout.oversize);A.equal(layout.text.filter(x=>x.text==="STUDENT").length,layout.pages);
+  A.ok(layout.text.some(x=>x.text==="Оценки ещё не выставлены"));A.ok(!layout.text.some(x=>x.bar));A.ok(layout.text.some(x=>x.text==="ROW-109"));
   const aggregates=await srv.api("journal_teacher_export",{mode:"group",group,format:"pdf",group_signals:false,group_details:false});
   A.deepEqual(aggregates.rows,[]);A.deepEqual(aggregates.repeats,[]);A.ok(aggregates.lines.length>0); A.ok(aggregates.lines.every(x=>!String(x).includes("Synthetic Peer")&&!String(x).includes("=2+2")&&!String(x).includes("Record and signal history")));
   const withNames=await srv.api("journal_teacher_export",{mode:"group",group,format:"pdf",group_signals:false,group_details:true});
@@ -63,7 +93,9 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   await page.click("#setBtn");await page.selectOption("#drawer.on #sLanguage","en");await page.waitForFunction(()=>PVI18n.getLanguage()==="en");await page.click("#drawer.on #drawerClose");await page.locator("#drawer.on").waitFor({state:"detached"});
   await page.click('[data-view="report"]');await page.locator("#repTeacherExports").waitFor();await page.waitForFunction(()=>Array.isArray(S.repGroups));await page.evaluate(()=>{S.sel.clear();S.sel.add("not-visible-fixture");});
   await page.click("#repTeacherExports");A.equal(await modal.count(),0);await page.evaluate(()=>S.sel.clear());await page.click("#repTeacherExports");
-  await te("group").selectOption(group);await te("mode").selectOption("comments");await te("format").selectOption("json");await update();
+  await te("group").selectOption(group);await te("mode").selectOption("brief");await te("format").selectOption("pdf");await update();await save("review-brief-en.pdf");
+  const english=(await canvas()).map(x=>x.text);A.ok(english.includes("Grade distribution"));A.ok(english.includes("Teaching brief"));A.ok(!english.includes(third));A.ok(!english.includes("Outstanding records"));
+  await te("mode").selectOption("comments");await te("format").selectOption("json");await update();
   const json=JSON.parse(fs.readFileSync(await save("comments.json"),"utf8"));
   A.equal(json.records.length,2);A.ok(json.records.every(r=>r.comments.some(x=>x.includes("script"))));A.doesNotMatch(JSON.stringify(json),/UNSUPPORTED SECRET|FAKE QUOTE|Verified local quotation|grade|feedback/);
   await te("format").selectOption("csv");await update();A.match(fs.readFileSync(await save("comments.csv"),"utf8"),/'=2\+2/);
@@ -89,6 +121,6 @@ for num,file in enumerate(sys.argv[1:]):
   await A.rejects(srv.api("journal_teacher_export",{...opts,action:"write",token:pre.token,confirmed:true,path:path.join(tmp,"stale.csv")}));
   A.ok(!fs.existsSync(path.join(tmp,"stale.csv")));
   const fresh=await srv.api("journal_teacher_export",opts);await A.rejects(srv.api("journal_teacher_export",{...opts,action:"write",token:fresh.token,confirmed:true,path:csv}));
-  console.log("RU/EN export centre: mapped XLSX/CSV, blank template, real one-page PDF and group PDF, isolated HTML/ZIP, comments JSON/CSV, stale preview and no overwrite passed");
+  console.log("RU/EN export centre: mapped XLSX/CSV, blank template, real one-page and paginated PDFs, all four name/signal selections and grade charts, isolated HTML/ZIP, comments JSON/CSV, stale preview and no overwrite passed");
  }finally{if(browser)await browser.close();await servers.close();fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

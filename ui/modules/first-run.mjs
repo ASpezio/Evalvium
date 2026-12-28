@@ -31,7 +31,10 @@ export function showFirstRun(ctx) {
   el.classList.add("fr-overlay");
   /** @param {string} id */
   function leave(id){if(!left){left=true;ctx.leave(id);}}
-  const removed=new MutationObserver(()=>{if(!el.isConnected){removed.disconnect();leave("");}});
+  const scheme=window.matchMedia("(prefers-color-scheme: dark)");
+  const systemPreview=()=>{if(one("#frTheme") && /** @type {HTMLSelectElement} */(one("#frTheme")).value==="auto") ctx.preview(one("#frPreview"),style,size,"auto");};
+  scheme.addEventListener("change",systemPreview);
+  const removed=new MutationObserver(()=>{if(!el.isConnected){removed.disconnect();scheme.removeEventListener("change",systemPreview);leave("");}});
   removed.observe(document.body,{childList:true});
   /** @param {string} id */
   function exit(id){modal.close();leave(id);}

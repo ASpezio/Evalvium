@@ -77,6 +77,8 @@ Evalvium — настольное приложение с открытым ис�
 
 [![Журнал группы с оценками и итогами семестра](docs/screenshots/evalvium-precision-journal.png)](docs/screenshots/evalvium-precision-journal.png)
 
+В **Настройки → Внешний вид** у основного стиля Precision есть три режима: **Как в системе**, **Светлая** и **Тёмная**. В системном режиме приложение и открытый ИИ-чат меняют тему вместе с Windows; ручной выбор сохраняется.
+
 [Тёмная тема](docs/screenshots/evalvium-precision-dark.png) · [Первый запуск](docs/screenshots/evalvium-precision-onboarding.png) · [Настройки оформления](docs/screenshots/evalvium-precision-styles.png)
 
 *На снимках показан реальный интерфейс Evalvium с вымышленными учебными данными. Нажмите на снимок, чтобы рассмотреть детали.*

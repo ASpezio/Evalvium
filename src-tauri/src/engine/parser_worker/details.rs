@@ -6,6 +6,7 @@ pub(crate) struct Facts {
     pub urls: Vec<String>,
     pub kinds: Vec<(String, String)>,
     pub excel: Option<office::XlsxFacts>,
+    pub may_have_pictures: bool,
 }
 fn pairs(v: &[(String, String)]) -> Json {
     Json::Arr(
@@ -53,7 +54,14 @@ pub(super) fn inspect(name: &str, b: &[u8]) -> Json {
                 .with("constants", f.constants)
         })
         .unwrap_or(Json::Null);
+    // Пропускаем отдельное защищённое чтение картинок, только если его же
+    // список кандидатов точно пуст. Ошибка чтения ZIP и старый PPT идут как прежде.
+    let may_have_pictures = !b.starts_with(b"PK")
+        || zip::ZipArchive::open(b)
+            .map(|z| z.names().into_iter().any(media_candidate))
+            .unwrap_or(true);
     Json::obj()
+        .with("may_have_pictures", may_have_pictures)
         .with("urls", links::find_in_file(name, b, "").as_slice())
         .with("kinds", pairs(&core::embedded_kinds(b)))
         .with("excel", x)
@@ -87,6 +95,7 @@ pub(in crate::engine) fn file_facts(p: &str, b: &[u8]) -> Result<Facts, String> 
         urls: strings(j.get("urls"))?,
         kinds: read_pairs(j.get("kinds"))?,
         excel,
+        may_have_pictures: j.get("may_have_pictures").as_bool().ok_or(BAD)?,
     })
 }
 pub(super) fn metadata(n: &str, b: &[u8]) -> Json {
@@ -167,6 +176,15 @@ pub(in crate::engine) fn file_meta(name: &str, b: &[u8]) -> Option<meta::FileMet
         template: j.get("template").as_str()?.into(),
     })
 }
+fn media_candidate(n: &str) -> bool {
+    (n.starts_with("word/media/")
+        || n.starts_with("ppt/media/")
+        || n.starts_with("xl/media/")
+        || n.starts_with("Pictures/"))
+        && docx::is_image(n)
+        && !raster_import::is_tiff(n)
+        && !raster_import::is_avif(n)
+}
 pub(super) fn pictures(name: &str, b: &[u8]) -> Result<Json, String> {
     const MEDIA: usize = 32 << 20;
     let mut result = Json::arr();
@@ -195,15 +213,7 @@ pub(super) fn pictures(name: &str, b: &[u8]) -> Result<Json, String> {
         let mut names: Vec<_> = z
             .names()
             .into_iter()
-            .filter(|n| {
-                (n.starts_with("word/media/")
-                    || n.starts_with("ppt/media/")
-                    || n.starts_with("xl/media/")
-                    || n.starts_with("Pictures/"))
-                    && docx::is_image(n)
-                    && !raster_import::is_tiff(n)
-                    && !raster_import::is_avif(n)
-            })
+            .filter(|n| media_candidate(n))
             .collect();
         names.sort_by_key(|n| core::natural_key(n));
         for n in names.into_iter().take(60) {

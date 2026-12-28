@@ -13,6 +13,7 @@ pub(super) enum Kind {
     LockedFile,
     Disk,
     Document,
+    PdfTaskNoText,
     ModelConnection,
     Model,
     Storage,
@@ -26,6 +27,7 @@ impl Kind {
             Self::LockedFile => "locked_file",
             Self::Disk => "disk",
             Self::Document => "document",
+            Self::PdfTaskNoText => "pdf_task_no_text",
             Self::ModelConnection => "model_connection",
             Self::Model => "model",
             Self::Storage => "storage",
@@ -173,6 +175,10 @@ pub(super) fn classify(method: &str, msg: &str) -> Option<Kind> {
     ]) {
         return Some(Kind::Storage);
     }
+    if method == "pdf_native_prepare" && v.starts_with("задание pdf без читаемого текстового слоя")
+    {
+        return Some(Kind::PdfTaskNoText);
+    }
     if any(&[
         "не удалось прочитать",
         "не удалось открыть файл",
@@ -250,6 +256,12 @@ mod tests {
         );
         assert_eq!(classify("docview", "Файл повреждён"), Some(Kind::Document));
         assert_eq!(classify("add_paths", "Выберите группу."), None);
+        let no_text = "Задание PDF без читаемого текстового слоя.";
+        assert_eq!(
+            classify("pdf_native_prepare", no_text),
+            Some(Kind::PdfTaskNoText)
+        );
+        assert_eq!(classify("add_paths", no_text), None);
         for i in 1..=140 {
             h.note(Kind::Missing, 100 * i);
         }

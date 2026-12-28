@@ -171,6 +171,9 @@ jobs:
           python3 tools/ci/pdfium_package.py verify linux-x86_64 tools/devserver/target/release/pdfium-runtime
           tools/devserver/target/release/devserver --evalvium-native-pdf-self-test
 
+      - name: Восстановление сессии и подготовка материалов по запросу
+        run: python3 tools/startup_restore_smoke.py tools/devserver/target/release/devserver --count 3 --repeat 1 --browser
+
       - name: Документация из публикуемого коммита (без деплоя сайта)
         if: github.event_name != 'pull_request'
         run: |

@@ -32,7 +32,8 @@
   // цвета заставки — из прошлого запуска, чтобы не мелькала стандартная тема
   try {
     var b = JSON.parse(localStorage.getItem("bootLook") || "null"), r = document.documentElement;
-    if (b) { for (var k in b.vars) r.style.setProperty("--boot-" + k, b.vars[k]); if (b.dark) r.dataset.bootDark = ""; }
+    if (b && b.skin !== "terminal" && b.skin !== "orbit" &&
+        (!b.system || b.dark === matchMedia("(prefers-color-scheme: dark)").matches)) { for (var k in b.vars) r.style.setProperty("--boot-" + k, b.vars[k]); if (b.dark) r.dataset.bootDark = ""; }
   } catch (e) {}
 </script>
 </head>

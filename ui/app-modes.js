@@ -71,6 +71,7 @@ const AppModules = (() => {
       hint.textContent = options()[select.value][1];
     };
     select.onchange = update;
+    PVI18n.watch(hint,update);
     update();
     button.onclick = async () => {
       if (select.value === current()) return;

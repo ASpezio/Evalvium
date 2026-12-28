@@ -358,6 +358,11 @@ impl Core {
             );
             tpaths.push(p);
         }
+        // Для всех вложений сессии достаточно одной закрытой копии программы
+        // чтения. Процессы, каналы, байты документов и лимиты остаются отдельными
+        // для каждого запроса; после восстановления копия освобождается.
+        #[cfg(windows)]
+        let _restore_reader_image = crate::engine::subject_windows::document_batch();
         self.add_tasks(&tpaths, Some(&kinds), "");
         let mut meta: HashMap<String, (String, Option<String>)> = HashMap::new();
         let mut wpaths = Vec::new();

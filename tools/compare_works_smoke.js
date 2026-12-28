@@ -40,7 +40,7 @@ module.exports = async function compareWorks(page,shots) {
     assert.match(await dialog.innerText(),/мало текста/);
     assert.match(await dialog.locator(".cmp-head").nth(1).innerText(),/B\.xlsx/);
     const shot=async n=>{if(shots){fs.mkdirSync(shots,{recursive:true});await page.screenshot({path:path.join(shots,n+".png")});}};
-    for(const [w,h,theme,scale] of [[320,680,"notebook",1],[390,750,"notebook",1],[680,640,"glass",1],[920,720,"terminal",1.25],[1366,768,"notebook",1],[2048,1024,"terminal",1.5]]) {
+    for(const [w,h,theme,scale] of [[320,680,"notebook",1],[390,750,"notebook",1],[680,640,"glass",1],[920,720,"neon",1.25],[1366,768,"notebook",1],[2048,1024,"neon",1.5]]) {
       await page.evaluate(({theme,scale})=>{applyTheme("paper",theme);applyFonts({...settings(),font_size:scale>1?18:14.5});document.documentElement.style.zoom=String(scale);},{theme,scale});
       await page.setViewportSize({width:w,height:h});
       const boxes=await dialog.locator("#cmpClose,.cmp-text").evaluateAll(els=>els.map(e=>{

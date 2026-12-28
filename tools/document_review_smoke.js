@@ -73,8 +73,16 @@ const {chromium}=require("playwright"),servers=require("./audit_smoke_server")()
  let bytes="%PDF-1.4\n",offsets=[0];for(let i=0;i<objs.length;i++){offsets.push(bytes.length);bytes+=(i+1)+" 0 obj\n"+objs[i]+"\nendobj\n";}
  const xref=bytes.length; bytes+="xref\n0 "+offsets.length+"\n0000000000 65535 f \n"+offsets.slice(1).map(n=>String(n).padStart(10,"0")+" 00000 n \n").join("")+"trailer\n<< /Size "+offsets.length+" /Root 1 0 R >>\nstartxref\n"+xref+"\n%%EOF\n";fs.writeFileSync(pdf,bytes);
  const pdfId=await add(pdf,"QA cohort");
+ const pdfCalls=[];
+ page.on("request",r=>{if(/\/api\/(?:pdf_native_prepare|pdf_native_text)$/.test(r.url()))pdfCalls.push(r.postDataJSON());});
  await page.reload();
  await page.click('[data-view="works"]');
+ // Запуск восстанавливает очередь без фонового разбора старых вложений.
+ assert.ok(await page.evaluate(id=>works().some(w=>w.id===id&&w.needs_pdf),pdfId));
+ assert.deepEqual(pdfCalls,[]);
+ // Явная подготовка выбранного документа через тот же путь, что при запуске проверки.
+ await page.evaluate(id=>extractPdfs([id]),pdfId);
+ assert.ok(pdfCalls.some(call=>call.id===pdfId));
  await page.waitForFunction(id=>works().some(w=>w.id===id&&!w.needs_pdf),pdfId);
  await page.evaluate(id=>openWork(id),pdfId);await page.locator("#wkDocumentAudit").click();
  await page.getByText("Pages: 1 · pages with extractable text: 1/1",{exact:true}).waitFor();

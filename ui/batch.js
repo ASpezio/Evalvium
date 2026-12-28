@@ -54,11 +54,11 @@ const Batch = (() => {
     if (!box) return;
     try {
       const {list} = await api("operation_history");
-      box.innerHTML = list.length ? list.map((item, i) =>
+      PVI18n.renderHTML(box, () => list.length ? list.map((item, i) =>
         `<div class="bk-row"><div><b>${esc(item.title)}</b><div class="small">${esc(fmtWhen(item.at))}</div>
           ${item.can_restore ? "" : `<div class="small muted">${esc(item.reason)}</div>`}</div>
           <button type="button" class="btn sm" data-op-index="${i}" ${item.can_restore && !S.run.running ? "" : "disabled"} title="${S.run.running?uiTextBatch("После окончания проверки", "After grading finishes"):""}">${uiTextBatch("Откатить", "Undo")}</button></div>`
-      ).join("") : `<div class="small muted">${uiTextBatch("Нет сохранённых операций.", "No saved operations.")}</div>`;
+      ).join("") : `<div class="small muted">${uiTextBatch("Нет сохранённых операций.", "No saved operations.")}</div>`);
       $$("[data-op-index]", box).forEach(button => button.onclick = () => {
         const item = list[+button.dataset.opIndex];
         return restore(item.id, item.title);

@@ -608,8 +608,13 @@ impl DocumentChild {
             Ok(code)
         }
     }
-    pub fn status(&mut self) -> std::io::Result<Option<bool>> {
-        match unsafe { WaitForSingleObject(self.0.process.0, 0) } {
+    pub fn wait_status(&mut self, timeout: std::time::Duration) -> std::io::Result<Option<bool>> {
+        // Округление вверх менее миллисекунды; INFINITE передавать нельзя.
+        let ms = timeout
+            .as_nanos()
+            .div_ceil(1_000_000)
+            .min((u32::MAX - 1) as u128) as u32;
+        match unsafe { WaitForSingleObject(self.0.process.0, ms) } {
             258 => Ok(None),
             0 => self.exit_code().map(|code| Some(code == 0)),
             _ => Err(std::io::Error::last_os_error()),

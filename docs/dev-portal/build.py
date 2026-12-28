@@ -233,7 +233,7 @@ def run(out):
     # Actual newer UI captures from a disposable synthetic Precision profile.
     for filename in ('evalvium-precision-works.png', 'evalvium-precision-journal.png', 'evalvium-precision-report.png', 'evalvium-precision-settings.png', 'evalvium-precision-onboarding.png', 'evalvium-precision-dark.png', 'evalvium-precision-styles.png'):
         shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
-    for filename in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-terminal.webp', 'style-neon.webp', 'style-archive.webp', 'style-orbit.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'):
+    for filename in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-neon.webp', 'style-archive.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'):
         shutil.copyfile(REPO/'docs'/'screenshots'/filename,media_dir/filename)
     # Actual current review feature captures, from disposable synthetic fixtures.
     for filename in ('xlsx-charts-current.png', 'pptx-chart-arrows-current.png', 'review-citation-current.png', 'photo-annotation-current.png', 'queue-filters-current.png'):

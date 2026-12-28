@@ -29,7 +29,7 @@ SCREENSHOTS.update({'xlsx-charts-current', 'pptx-chart-arrows-current', 'review-
 MEDIA_FILES = {"assets/media/" + name + ".png" for name in SCREENSHOTS}
 MEDIA_FILES.update("assets/media/" + name + ext for name in CLIPS for ext in (".gif", ".webm", "-poster.webp"))
 MEDIA_FILES.update({"assets/media/journal-practice-missing.webp", "assets/media/journal-practice-review.webp"})
-MEDIA_FILES.update('assets/media/' + name for name in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-terminal.webp', 'style-neon.webp', 'style-archive.webp', 'style-orbit.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'))
+MEDIA_FILES.update('assets/media/' + name for name in ('style-precision.webp', 'style-notebook.webp', 'style-liquid.webp', 'style-glass.webp', 'style-fluent.webp', 'style-swiss.webp', 'style-soft.webp', 'style-brutal.webp', 'style-news.webp', 'style-neon.webp', 'style-archive.webp', 'style-draft.webp', 'styles-gallery.webp', 'settings-phone.webp', 'settings-wide.webp'))
 LOCAL_VIDEOS = {n for n in MEDIA_FILES if n.endswith(".webm")}
 LOCAL_POSTERS = {n for n in MEDIA_FILES if n.endswith((".png", ".webp"))}
 FILES = PAGES | MEDIA_FILES | {".nojekyll"} | {"assets/" + n for n in ASSETS}

@@ -281,7 +281,7 @@ async function renderLearnInfo() {
   let r;
   try { r = await api("lessons"); } catch (e) { return; }
   if (!$("#learnInfo")) return;
-  el.innerHTML = r.total ? `${checkingText("Запомнено исправлений:", "Saved corrections:")} ${r.total} (${r.codes.slice(0, 6).map((c) => `${esc(c.code)} — ${c.count}`).join(", ")}${r.codes.length > 6 ? "…" : ""}). <a href="#" id="learnClear">${checkingText("Забыть все", "Forget all")}</a>` : checkingText("Пока исправлений нет.", "No saved corrections yet.");
+  PVI18n.renderHTML(el, () => r.total ? `${checkingText("Запомнено исправлений:", "Saved corrections:")} ${r.total} (${r.codes.slice(0, 6).map((c) => `${esc(c.code)} — ${c.count}`).join(", ")}${r.codes.length > 6 ? "…" : ""}). <a href="#" id="learnClear">${checkingText("Забыть все", "Forget all")}</a>` : checkingText("Пока исправлений нет.", "No saved corrections yet."));
   $("#learnClear")?.addEventListener("click", async (e) => {
     e.preventDefault();
     if (!(await askConfirm(checkingText("Забыть все запомненные исправления? Нейросеть перестанет видеть примеры ваших оценок.", "Forget all saved corrections? The model will no longer see examples of your grading decisions.")))) return;
@@ -950,12 +950,13 @@ function groupWorkflowActions(view, definitions) {
     const group = document.createElement("div");
     group.className = "action-group";
     group.setAttribute("role", "group");
-    group.setAttribute("aria-label", label);
+    group.setAttribute("aria-label", label());
     if (tone) group.dataset.tone = tone;
     const caption = document.createElement("span");
     caption.className = "action-group-label";
     caption.setAttribute("aria-hidden", "true");
-    caption.textContent = label;
+    PVI18n.renderHTML(caption,()=>esc(label()));
+    PVI18n.watch(group,()=>group.setAttribute("aria-label",label()));
     group.append(caption, ...matched);
     fragment.append(group);
   }
@@ -1283,11 +1284,21 @@ async function prepareFiles(onlyIds = null) {
 }
 
 async function prepareFileContents(pdfs, photos, extraPdfs) {
-  let scans=0;const failed=[];
+  let scans = 0;
+  let hadPdfFailure = false;
+  const shown = new Set();
+  function notePdfFailure(error) {
+    hadPdfFailure = true;
+    const message = String(error);
+    const reason = PVFriendlyErrors.classify(message) || message;
+    if (shown.has(reason)) return;
+    shown.add(reason);
+    toast(message, "err");
+  }
   const max_visual_pages=Math.max(1,Math.min(20,settings().media?.max_images||20));
-  for(const it of pdfs){try{const r=await api("pdf_native_prepare",{id:it.id,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error(checkingText("Защищённое чтение PDF не подтверждено","Confined PDF reading not confirmed"));if(it.work&&r.scan)scans++;if(it.work&&r.visual_pages<r.visual_total)toast(checkingText("Визуально проверена часть PDF; остальные изображения не считаются отсутствующими.","Only part of the PDF has visual samples; remaining figures are not assumed absent."));}catch(e){failed.push(it.name);toast(String(e),"err");}}
+  for(const it of pdfs){try{const r=await api("pdf_native_prepare",{id:it.id,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error(checkingText("Защищённое чтение PDF не подтверждено","Confined PDF reading not confirmed"));if(it.work&&r.scan)scans++;if(it.work&&r.visual_pages<r.visual_total)toast(checkingText("Визуально проверена часть PDF; остальные изображения не считаются отсутствующими.","Only part of the PDF has visual samples; remaining figures are not assumed absent."));}catch(e){notePdfFailure(e);}}
   for(const w of extraPdfs){for(let k=0;k<w.pdf_sources.length;k++){
-    try{const r=await api("pdf_native_prepare",{id:w.id,source:0,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error("Confined PDF reading unavailable");}catch(e){failed.push(w.pdf_sources[k].name);toast(String(e),"err");break;}
+    try{const r=await api("pdf_native_prepare",{id:w.id,source:0,max_visual_pages});if(r.backend!=="pdfium-8216-confined")throw Error("Confined PDF reading unavailable");}catch(e){notePdfFailure(e);break;}
   }}
   for (const w of photos) {
     for (const pg of w.prep) {
@@ -1301,8 +1312,7 @@ async function prepareFileContents(pdfs, photos, extraPdfs) {
     }
   }
   try { await refresh(); } catch (_) {}
-  if (failed.length) toast(`${checkingText("Не удалось прочитать PDF:", "Couldn’t read PDF:")} ${failed.slice(0, 3).join(", ")}${failed.length > 3 ? "…" : ""}${checkingText(". Подробности — в карточке работы", ". See the submission for details")}`, "err");
-  else if (scans) toast(`${checkingText("PDF без текста (сканы):", "Scanned PDFs without text:")} ${scans}${checkingText(". Текст с них распознает модель при проверке", ". The model will read them during grading")}`);
+  if (!hadPdfFailure && scans) toast(`${checkingText("PDF без текста (сканы):", "Scanned PDFs without text:")} ${scans}${checkingText(". Текст с них распознает модель при проверке", ". The model will read them during grading")}`);
   if (S.view === "works" || S.view === "tasks") { VIEWS[S.view]($("#view")); applyLock(); }
 }
 
@@ -1548,7 +1558,7 @@ function rerender() { if (VIEWS[S.view]) { const r = VIEWS[S.view]($("#view")); 
 // ---------------------------------------------------------------- 1. Задания
 VIEWS.tasks = (v, opts = {}) => {
   const st = S.state;
-  const kinds = { task: checkingText("Задание", "Assignment"), key: checkingText("Ответы (эталон)", "Answer key"), example: checkingText("Образец выполнения", "Worked example") };
+  const kinds = () => ({ task: checkingText("Задание", "Assignment"), key: checkingText("Ответы (эталон)", "Answer key"), example: checkingText("Образец выполнения", "Worked example") });
   const scopes = [...new Set([...st.tasks.map((t) => t.scope || ""), ...st.sets.map((s) => s.scope || "")])];
   const f = S.filters.tasks;
   const fit = (scope) => f === "all" || (scope || "") === f;
@@ -1557,7 +1567,7 @@ VIEWS.tasks = (v, opts = {}) => {
   const visible = x => fit(x.scope) && (S.filters.taskTerm == null || S.filters.taskTerm === (x.semester || ""));
   const shownSets = st.sets.filter(visible);
   const shownTasks = st.tasks.filter(visible);
-  v.innerHTML = `
+  PVI18n.renderHTML(v, () => `
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Задания и ответы", "Assignments and answer keys")}</h1>
       <p class="page-lead">${checkingText("Загрузите задания всех вариантов и файл ответов и укажите, для кого они: для направления (СПО-9, СПО-11, Специалитет, Бакалавриат…) или для конкретной группы. Скрытые приписки против нейросетей приложение найдёт само.", "Upload the assignment variants and answer key, then choose who they’re for: one group or an entire program. The app detects hidden AI traps automatically.")}</p>
@@ -1575,17 +1585,17 @@ VIEWS.tasks = (v, opts = {}) => {
         <div class="item task-file ${opts.fresh && i >= shownTasks.length - opts.fresh ? "in" : ""}" style="animation-delay:${i * 30}ms">
           ${fileIco(t.name)}
           <div style="min-width:0"><div class="item-title set-line" title="${esc(t.name)}">${esc(t.name)}${t.semester ? ` · ${esc(t.semester)}` : ""}</div><div class="item-sub set-line" title="${esc(t.path)}">${esc(t.path)}</div></div>
-          <select class="select input" data-kind-of="${t.id}" title="${checkingText("Что это за файл", "File type")}">${Object.entries(kinds).map(([k, l]) => `<option value="${k}" ${t.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <select class="select input" data-kind-of="${t.id}" title="${checkingText("Что это за файл", "File type")}">${Object.entries(kinds()).map(([k, l]) => `<option value="${k}" ${t.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>
           <select class="select input" data-scope-of="${t.id}" title="${checkingText("Для кого", "Assigned to")}">${scopeOptions(t.scope)}</select>
           <input class="input" data-code-of="${t.id}" value="${esc(t.code)}" title="${checkingText("Код набора: объединяются только файлы с одинаковым кодом, семестром и «для кого»", "Set code. Only files with the same code, semester and audience are grouped.")}">
           <div style="display:flex;gap:6px;align-items:center;justify-content:flex-end">${t.hidden_count ? `<span class="chip uv">${t.hidden_count} ${checkingText("скрыт.", "hidden")}</span>` : ""}${t.needs_pdf ? `<span class="chip warn">PDF…</span>` : ""}
           <button class="btn ghost sm lock-ok" data-view-doc="${esc(t.path)}" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}</button><button class="btn ghost sm" data-del-task="${t.id}" title="${checkingText("Убрать", "Remove")}">${ICON.x}</button></div>
         </div>`).join("")}</div>` : `<div style="margin-top:30px">${emptyArt(checkingText("Пока пусто", "Nothing here yet"), checkingText("Начните с файла заданий или папки практической работы: задания всех вариантов и файл ответов", "Start with an assignment file or a folder containing all variants and the answer key."))}</div>`}
-  `;
+  `);
   groupWorkflowActions(v, [
-    [checkingText("Создать и добавить", "Create and add"), "#photoTaskBtn, #genAllBtn"],
-    [checkingText("Организация", "Organisation"), "#grpBtn"],
-    [checkingText("Удаление", "Remove"), "#clearTasks", "danger"]
+    [() => checkingText("Создать и добавить", "Create and add"), "#photoTaskBtn, #genAllBtn"],
+    [() => checkingText("Организация", "Organisation"), "#grpBtn"],
+    [() => checkingText("Удаление", "Remove"), "#clearTasks", "danger"]
   ]);
   bindPick(v);
   $("#grpBtn").onclick = openGroups;
@@ -1844,7 +1854,7 @@ async function installSubjectRuntime() {
 async function subjectStatus(root, autoInstall = false) {
   try {
     const status = await api("subject_status");
-    root.innerHTML = `<h3>${checkingText("Предметные модули", "Subject modules")}</h3>
+    PVI18n.renderHTML(root,()=>`<h3>${checkingText("Предметные модули", "Subject modules")}</h3>
       <b>${checkingText("Математика и Код", "Math and Code")}</b>
       <p class="small muted">${checkingText("Для Excel достаточно встроенного движка. SymPy сверяет формулы, pytest запускает тесты в изоляции Windows. Без среды работы проверяет нейросеть.", "Excel uses the built-in engine. SymPy checks formulas; pytest runs instructor-provided tests.")}</p>
       ${status.installed ? `<p class="chip ok">${checkingText("Установлено ·", "Installed ·")} ${esc(status.version)}</p><p class="small muted sub-path">${esc(status.path)}</p>` :
@@ -1852,7 +1862,7 @@ async function subjectStatus(root, autoInstall = false) {
        <p id="subProgress" class="small muted" aria-live="polite">${status.supported ? checkingText("Загрузка около 37 МБ с GitHub и PyPI. WinPython установится в папку данных приложения.", "Downloads about 37 MB from GitHub and PyPI. WinPython is installed in the app’s data folder.") : checkingText("Установка доступна в приложении для Windows x64.", "Installation is available in the Windows x64 app.")}</p>`}
       <label class="idea"><input class="cbx" id="subStudentExecution" type="checkbox" ${status.student_enabled ? "checked" : ""} ${status.student_supported ? "" : "disabled"}>${checkingText("Разрешить запуск студенческого Python в Windows AppContainer", "Allow student Python code to run in Windows AppContainer")}</label>
       <p class="small muted" id="subPolicyHelp">${checkingText("По умолчанию код только читается. При запуске решение и тесты работают отдельно, без сетевых разрешений. Решение получает копию своего файла только для чтения. Ограничения на процесс: 384 МБ; на проверку: 3 секунды. Не запускайте файлы, которым не доверяете, вне приложения. При недоступной изоляции обычный Python не используется. Импорт или восстановление настроек требует разрешить запуск заново.", "By default, source code is only read. When execution is enabled, code and tests run separately in restricted environments.")}</p>
-      <p class="small">${checkingText("Эталоны и тесты задаются на карточке задания кнопкой «Предметные проверки».", "Use Subject checks on the assignment card to set answer keys and tests.")}</p>`;
+      <p class="small">${checkingText("Эталоны и тесты задаются на карточке задания кнопкой «Предметные проверки».", "Use Subject checks on the assignment card to set answer keys and tests.")}</p>`);
     const execution = $("#subStudentExecution", root);
     execution.setAttribute("aria-describedby", "subPolicyHelp");
     execution.onchange = async () => {
@@ -2409,7 +2419,7 @@ VIEWS.works = (v, opts = {}) => {
   const shown = scope.filter(statusOk);
   S.sel = new Set([...S.sel].filter((id) => st.works.some((w) => w.id === id)));
   const progs = [...new Set(groups.map((g) => g.program).filter(Boolean))];
-  v.innerHTML = `
+  PVI18n.renderHTML(v, () => `
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Работы студентов", "Student submissions")}</h1>
       <p class="page-lead">${checkingText("Выберите семестр один раз на всю партию. Задания подбираются только в этом семестре. Для прежних наборов выберите «Без семестра». Работы также можно проверить без задания.", "Select a semester for the whole batch. Assignments are matched only within that semester.")}</p>
@@ -2433,7 +2443,7 @@ VIEWS.works = (v, opts = {}) => {
     <div class="table-scroll" role="region" aria-label="${checkingText("Работы студентов", "Student submissions")}" tabindex="0"><table class="table">
       <thead><tr><th class="check"><input type="checkbox" class="cbx lock-ok" id="selAll" title="${checkingText("Выбрать все показанные", "Select all visible")}"></th><th style="width:34px"></th><th>${checkingText("Студент / файл", "Student / file")}</th><th>${checkingText("Группа", "Group")}</th><th>${checkingText("Вариант", "Variant")}</th><th>${checkingText("Задание", "Assignment")}</th><th class="num">${checkingText("Слов", "Words")}</th><th>${checkingText("Признаки", "Indicators")}</th><th style="width:60px">${checkingText("Оценка", "Grade")}</th><th></th></tr></thead>
       <tbody>${shown.map((w, i) => workRow(w, i, opts.fresh && i >= shown.length - opts.fresh, integrity.get(w.id))).join("")}</tbody>
-    </table></div>`}`;
+    </table></div>`}`);
   bindPick(v);
   $("#grpBtn").onclick = openGroups;
   $("#wRoster")?.addEventListener("click", AppModules.roster);
@@ -2443,9 +2453,9 @@ VIEWS.works = (v, opts = {}) => {
   CanvasSync.add($("#moodleBtn"));
   /* @end */
   groupWorkflowActions(v, [
-    [checkingText("Импорт", "Import"), "#photoBtn, #lmsArchiveBtn, #moodleBtn"],
-    [checkingText("Организация", "Organisation"), "#grpBtn, #wRoster, #arcBtn"],
-    [checkingText("Удаление", "Remove"), "#filterWorks, #clearWorks", "danger"]
+    [() => checkingText("Импорт", "Import"), "#photoBtn, #lmsArchiveBtn, #moodleBtn"],
+    [() => checkingText("Организация", "Organisation"), "#grpBtn, #wRoster, #arcBtn"],
+    [() => checkingText("Удаление", "Remove"), "#filterWorks, #clearWorks", "danger"]
   ]);
   $("#arcBtn").onclick = openArchive;
   $("#photoBtn").onclick = openPhotoWork;
@@ -2673,7 +2683,7 @@ function workRow(w, i, fresh, integrityMarks=[]) {
     <td>${varCell}</td>
     <td>${w.semester ? `<div class="small muted">${esc(w.semester)}</div>` : ""}${w.assignment_foreign ? `<div><span class="chip warn" title="${checkingText("Подходящего по группе задания нет, взято задание для «", "No assignment matches the group. Using one for “")}${esc(w.assignment_scope)}${checkingText("». Загрузите задание для этой группы или выберите вручную.", "”. Upload an assignment for this group or select one manually.")}">${checkingText("задание для", "assignment for")} ${esc(w.assignment_scope)}</span></div>` : ""}<select class="select input" data-code-w="${w.id}" style="width:auto;max-width:235px"><option value="">${w.free_check ? checkingText("автоматически", "Automatically") : checkingText("авто: ", "auto: ") + esc(w.assignment || "—")}${w.assignment_scope ? ` • ${esc(w.assignment_scope)}` : ""}</option>${freeOption(w.free_check)}${(fitting.length ? fitting : termSets).map((s) => `<option value="${esc(s.id)}" ${w.assignment_manual === s.id || w.assignment_manual === s.code ? "selected" : ""}>${esc(s.code)}${s.scope ? ` • ${esc(s.scope)}` : ""}</option>`).join("")}</select>${w.free_check ? `<label class="field small muted" style="max-width:235px">${FREE_HINT()}<input class="input sm" maxlength="500" data-free-note="${w.id}" ${w.masked_note?"readonly title=\"Верните ФИО, чтобы изменить пожелание\"":""} value="${esc(w.free_note || "")}" placeholder="${checkingText("Например, проверь расчёты", "For example: check the calculations")}"></label>${w.free_rubric ? `<small class="muted">${checkingText("Шаблон:", "Template:")} ${esc(w.free_rubric.title)}</small>` : ""}` : ""}</td>
     <td class="num">${w.pages && !w.transcribed && w.words < 20 ? `<span class="muted small" title="${checkingText("Текст с изображений распознает модель при проверке", "The model will read the images during grading")}">${checkingText("фото", "photo")}</span>` : w.words}</td>
-    <td>${IntegrityLabels.badges(integrityMarks,{button:true})}${signs}</td>
+    <td><div class="work-indicator-list">${IntegrityLabels.badges(integrityMarks,{button:true})}${signs}</div></td>
     <td>${gradeSvg(w.outcome.final_grade, null, "sm")}</td>
     <td style="white-space:nowrap"><button class="btn ghost sm lock-ok" data-view-doc="${esc(w.path)}" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}</button><button class="btn ghost sm" data-del-w="${w.id}" title="${checkingText("Убрать", "Remove")}">${ICON.x}</button></td>
   </tr>`;
@@ -3847,7 +3857,45 @@ async function showFeedback(id, w, box) {
 }
 /* @end */
 
+// Панель настроек: заголовок и переходы не перекрывают область прокрутки.
+let releaseSettingsFrame = null;
+function mountSettingsFrame(body, jump) {
+  const panel = body.parentElement, title = body.querySelector("h2");
+  const head = document.createElement("header"), app = $("#app");
+  const previous = app.contains(document.activeElement) ? document.activeElement : $("#setBtn");
+  const wasInert = app.inert;
+  head.className = "settings-frame-head";
+  title.id = "settingsFrameTitle";
+  head.append(title, jump);
+  panel.insertBefore(head, body);
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-modal", "true");
+  panel.setAttribute("aria-labelledby", title.id);
+  $("#drawerClose").focus({preventScroll:true});
+  app.inert = true;
+  function cycle(e) {
+    if (e.key !== "Tab" || e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey ||
+        $(".modal-veil.on,.modal-veil[data-opening],.dv-veil")) return;
+    const items = [...panel.querySelectorAll("button,input,textarea,select,a[href],summary,[tabindex]")]
+      .filter(el => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert],[hidden]") &&
+        el.getClientRects().length && getComputedStyle(el).visibility === "visible");
+    if (items.length && (e.shiftKey ? document.activeElement === items[0] : document.activeElement === items.at(-1))) {
+      e.preventDefault(); (e.shiftKey ? items.at(-1) : items[0]).focus();
+    }
+  }
+  panel.addEventListener("keydown", cycle);
+  releaseSettingsFrame = () => {
+    releaseSettingsFrame = null;
+    panel.removeEventListener("keydown", cycle);
+    panel.removeAttribute("role"); panel.removeAttribute("aria-modal"); panel.removeAttribute("aria-labelledby");
+    head.remove();
+    app.inert = wasInert;
+    if (previous?.isConnected && !previous.closest("[inert]") && !S.state?.vault_locked) previous.focus({preventScroll:true});
+  };
+}
+
 function openDrawer(html) {
+  releaseSettingsFrame?.();
   /* @edition checking */
   ReviewUX.close();
   clearDrawerLoading();
@@ -3858,12 +3906,14 @@ function openDrawer(html) {
   $("#drawer").setAttribute("aria-hidden","false");
   $("#drawer").inert = false;
   if (!$("#drawer").classList.contains("on")) SND.play("drawer");
-  ($("#drawerBody") || {}).innerHTML = html;
+  if(typeof html==="function")PVI18n.renderHTML($("#drawerBody"),html);
+  else $("#drawerBody").innerHTML=html;
   $("#drawerBody").scrollTop = 0;
   $("#drawer").classList.add("on");
   $("#drawerBackdrop").classList.add("on");
 }
 function closeDrawer() {
+  releaseSettingsFrame?.();
   /* @edition checking */
   ReviewUX.close();
   clearDrawerLoading();
@@ -3977,14 +4027,14 @@ function labVersionEditor(subject, source, assignments, saved) {
     <input class="input" placeholder="${checkingText("Что проверять", "What to check")}" aria-label="${checkingText("Пояснение", "Description")}" value="${esc(c.desc)}">
     <input class="input" placeholder="УК-1, ПК-3" aria-label="${checkingText("Компетенции ФГОС", "FGOS competencies")}" value="${esc(competencyList(c.competencies).join(", "))}">
     <button class="btn ghost sm" aria-label="${checkingText("Убрать критерий", "Remove criterion")}" data-del>×</button></div>`;
-  box.innerHTML = assignments.map(([id,label]) => {
+  PVI18n.renderHTML(box, () => assignments.map(([id,label]) => {
     const r = source.rubrics?.[id]?.enabled===false ? {} : source.rubrics?.[id] || {};
     return `<details data-set="${esc(id)}"><summary>${esc(label)} · ${r.items?.length || 0} ${checkingText("критериев в исходной версии", "criteria in the original version")}</summary>
       <label class="field"><span>${checkingText("Указания только для этого задания", "Instructions for this assignment only")}</span><textarea rows="2" class="input" maxlength="16000" data-local-rule>${esc(source.set_instructions?.[id] || "")}</textarea></label>
       <div class="lab-items">${(r.items || []).map(criterion).join("")}</div>
       <div class="section-actions"><button class="btn sm" data-add>${checkingText("+ Критерий", "+ Criterion")}</button>
       ${[3,4,5].map(g => `<label>«${g}${checkingText("» от", "” from")} <input class="input sm" type="number" min="1" max="100" style="width:72px" data-scale="${g}" value="${esc(r.scale?.[g] ?? ({3:50,4:70,5:85})[g])}"> %</label>`).join("")}</div></details>`;
-  }).join("") || checkingText('<p class="small muted">Загрузите задание или добавьте работы в золотой набор, чтобы настроить рубрику.</p>', "<p class=\"small muted\">Import an assignment or add submissions to the gold set.</p>");
+  }).join("") || checkingText('<p class="small muted">Загрузите задание или добавьте работы в золотой набор, чтобы настроить рубрику.</p>', "<p class=\"small muted\">Import an assignment or add submissions to the gold set.</p>"));
   box.onclick = e => {
     if (e.target.closest("[data-del]")) e.target.closest(".lab-criterion").remove();
     if (e.target.closest("[data-add]")) $(".lab-items",e.target.closest("details")).insertAdjacentHTML("beforeend",criterion());
@@ -4010,10 +4060,10 @@ function labVersionEditor(subject, source, assignments, saved) {
 
 function mountCtt(root,subject) {
   const groups=[...new Set(works().map(w=>w.group))].sort();
-  root.innerHTML=`<h3>${checkingText("Анализ качества заданий и критериев (CTT)", "Task and criterion quality (CTT)")}</h3>
+  PVI18n.renderHTML(root, () => `<h3>${checkingText("Анализ качества заданий и критериев (CTT)", "Task and criterion quality (CTT)")}</h3>
     <label class="field"><span>${checkingText("Группа", "Group")}</span><select class="input select" id="cttGroup">${groups.map(g=>labOption(g,g||checkingText("Без группы", "No group"))).join("")}</select></label>
     <p class="small muted">${checkingText("Только завершённые работы с полной балльной рубрикой. Индекс p — доля баллов от максимума. D — разница между верхними и нижними 27 % группы. Для D и корреляции r итог берётся без текущего критерия. Для задания в целом сравниваются последние результаты студентов, выполнивших весь комплект, с суммой по остальным заданиям. Прочерк означает, что данных или разброса недостаточно.", "Only completed submissions with a full points-based rubric are included.")}</p>
-    <div id="cttRows"></div>`;
+    <div id="cttRows"></div>`);
   const sel=$("#cttGroup",root),box=$("#cttRows",root);
   const number=x=>x==null?"—":x.toFixed(3).replace(".", checkingText(",", "."));
   sel.onchange=async()=>{
@@ -4021,14 +4071,14 @@ function mountCtt(root,subject) {
     try{
       const data=await api("ctt",{group,subject});
       if(sel.value!==group || !sel.isConnected)return;
-      box.innerHTML=data.rows.map(r=>`<h3 class="sec">${esc(r.set)} ${r.semester?"· "+esc(r.semester):""} · n = ${r.n} · p = ${number(r.p)}</h3>
+      PVI18n.renderHTML(box, () => data.rows.map(r=>`<h3 class="sec">${esc(r.set)} ${r.semester?"· "+esc(r.semester):""} · n = ${r.n} · p = ${number(r.p)}</h3>
         <p class="small">${checkingText("Согласованность критериев: α Кронбаха", "Criterion consistency: Cronbach’s α")} = ${number(r.reliability?.alpha)} · n = ${r.reliability?.n||0}. ${checkingText("По последней индивидуальной попытке в семестре. Нужны ≥5 студентов, ≥2 критерия и разброс сумм. Это не оценка студента.", "Latest individual attempt in this semester; requires ≥5 students, ≥2 criteria and variation in totals. Not a student grade.")}</p>
         <p class="small ${r.extreme||r.other?.weak?"review":"muted"}">${checkingText("По другим заданиям (n =", "Other assignments (n =")} ${r.other?.n||0}) · D = ${number(r.other?.d)} · r = ${number(r.other?.r)}
         ${r.extreme?checkingText(" · Не различает студентов", " · Does not distinguish between students"):""}${r.other?.weak?checkingText(" · Проверьте формулировку или эталон", " · Check the wording or answer key"):""}</p>`+
         labTable([checkingText("Критерий", "Criterion"),checkingText("Макс.", "Max."),"p","D","r",checkingText("Что проверить", "What to check")],r.items.map(c=>
           `<tr class="${c.weak||c.extreme?"ctt-flag":""}"><td>${esc(c.name)}</td><td>${c.max}</td><td>${number(c.p)}</td><td>${number(c.d)}</td><td>${number(c.r)}</td>
           <td>${c.extreme?checkingText("Не различает студентов. ", "Does not distinguish between students. "):""}${c.weak?checkingText("Отрицательная/нулевая дискриминативность — проверьте формулировку или эталон.", "Zero or negative item discrimination"):""}</td></tr>`).join(""))).join("")+
-        (data.rows.length?"":checkingText("Нет полных балльных рубрик для выбранной группы и дисциплины.", "No complete points-based rubrics available yet."))+`<p class="small muted">${checkingText("Исключено работ без полных данных —", "Submissions excluded because points were incomplete:")} ${data.excluded}.</p>`;
+        (data.rows.length?"":checkingText("Нет полных балльных рубрик для выбранной группы и дисциплины.", "No complete points-based rubrics available yet."))+`<p class="small muted">${checkingText("Исключено работ без полных данных —", "Submissions excluded because points were incomplete:")} ${data.excluded}.</p>`);
     }catch(e){box.textContent=checkDisplayError(String(e));}
   };
   sel.onchange();
@@ -4103,10 +4153,10 @@ async function initValidation(root) {
         <p class="small muted">${checkingText("Текстовый режим. Данные уйдут на выбранный сервер с обычными правилами обезличивания. Оценки в ведомости и журнале не изменятся.", "Text mode. Data goes to the selected server using the usual masking rules. Grades in the report and gradebook will not change.")}</p>
         ${note ? `<p class="review">${esc(note)}</p>` : `<button class="btn primary" id="labStart">${checkingText("Запустить", "Run")} ${exam?checkingText("экзамен", "exam"):ab?checkingText("A/B-тест", "A/B test"):checkingText("калибровку", "calibration")}</button>`}`;
     }
-    root.innerHTML = `<label class="field"><span>${checkingText("Дисциплина", "Subject")}</span><input class="input" id="labSubject" list="labList" value="${esc(subject)}" placeholder="${checkingText("Название дисциплины", "Subject name")}"></label>
+    PVI18n.renderHTML(root, () => `<label class="field"><span>${checkingText("Дисциплина", "Subject")}</span><input class="input" id="labSubject" list="labList" value="${esc(subject)}" placeholder="${checkingText("Название дисциплины", "Subject name")}"></label>
       <datalist id="labList">${options().map(x=>labOption(x,x)).join("")}</datalist>
       <div class="section-actions">${Object.entries(nav).map(([k,title])=>`<button class="btn sm ${tab===k?"primary":""}" data-lab-tab="${k}" aria-pressed="${tab===k}">${esc(title)}</button>`).join("")}</div>
-      <div id="labProgress" role="status"></div><div id="labBody">${body}</div>`;
+      <div id="labProgress" role="status"></div><div id="labBody">${body}</div>`);
     if(tab==="ctt")mountCtt(get("#cttRoot"),subject);
     get("#labSubject").onchange = e => {
       const next = trimText(e.target.value);
@@ -4171,11 +4221,11 @@ async function initValidation(root) {
     clearTimeout(timer);
     const p=db.progress;
     if(!p?.running){
-      if(p?.error)get("#labProgress").innerHTML=`<p class="review">${esc(p.error)}</p>`;
+      if(p?.error)PVI18n.renderHTML(get("#labProgress"), () => `<p class="review">${esc(p.error)}</p>`);
       return;
     }
-    get("#labProgress").innerHTML=`<div class="section-actions"><progress value="${esc(p.done)}" max="${esc(p.total)}"></progress>
-      ${checkingText("Выполнено", "Completed")} ${esc(p.done)} ${checkingText("из", "of")} ${esc(p.total)} <button class="btn sm lock-ok" id="labStop">${checkingText("Остановить", "Stop")}</button></div>`;
+    PVI18n.renderHTML(get("#labProgress"), () => `<div class="section-actions"><progress value="${esc(p.done)}" max="${esc(p.total)}"></progress>
+      ${checkingText("Выполнено", "Completed")} ${esc(p.done)} ${checkingText("из", "of")} ${esc(p.total)} <button class="btn sm lock-ok" id="labStop">${checkingText("Остановить", "Stop")}</button></div>`);
     get("#labStop").onclick=()=>api("validation_stop").catch(e=>toast(String(e),"err"));
     $$("[data-lab-remove],#labStart,#labAdd,#labEdit",root).forEach(x=>x.disabled=true);
     timer=setTimeout(async()=>{
@@ -4202,8 +4252,8 @@ VIEWS.model = async (v) => {
   const provs = st.providers || [];
   const act = activeProvider();
   const dc = st.double_check || {};
-  v.innerHTML = `
-    <div class="page-head"><div>
+  PVI18n.renderHTML(v, () => `
+    <div class="page-head model-page-head"><div>
       <h1 class="page-title">${checkingText("Нейросеть и MCP", "AI and MCP")}</h1>
       <p class="page-lead">${checkingText("Выберите, кто будет проверять. Локальные модели работают без интернета: запустите LM Studio, Ollama или llama-server и нажмите «Найти модели». Облачные подключаются по ключу API.", "Choose a grading model. To work offline, start LM Studio, Ollama or llama-server, then choose Find models. Cloud providers require an API key.")}</p>
     </div><div class="head-actions"><button class="btn" id="caOpen">${checkingText("Помощник проверки", "Grading assistant")}</button><button class="btn" id="modelSetup">${checkingText("Мастер подключения", "Connection wizard")}</button><button class="btn" id="detectBtn">${ICON.refresh}${checkingText("Найти локальные", "Find local models")}</button></div></div>
@@ -4242,7 +4292,7 @@ VIEWS.model = async (v) => {
         <select class="select input" id="trialN" style="width:auto">${[1, 3, 5, 8].map((n) => `<option value="${n}" ${n === (settings().ai_assist?.ab?1:5) ? "selected" : ""}>${n} ${checkingText("работ", "submissions")}</option>`).join("")}</select>
         <button class="btn primary" id="trialBtn">${checkingText("Запустить пробный прогон", "Start trial run")}</button></div>
       <div id="trialOut" style="margin-top:12px"></div></div>`)}
-    ${fold("mcp", checkingText("MCP-сервер приложения", "Application MCP server"), checkingText("Подключить инструменты проверки к LM Studio, Claude Desktop, Cursor", "Connect grading tools to LM Studio, Claude Desktop or Cursor"), `<div class="card pad" id="mcpBox"><div class="spinner"></div></div>`)}`;
+    ${fold("mcp", checkingText("MCP-сервер приложения", "Application MCP server"), checkingText("Подключить инструменты проверки к LM Studio, Claude Desktop, Cursor", "Connect grading tools to LM Studio, Claude Desktop or Cursor"), `<div class="card pad" id="mcpBox"><div class="spinner"></div></div>`)}`);
   setupFolds(v);
   const labFold = $('[data-fold="validation"]',v);
   const showLab = () => {
@@ -4376,13 +4426,15 @@ function renderQuick(anim) {
   $$("#quickBar .qb").forEach((b) => { const on = b.dataset.q === LQ.open; b.classList.toggle("on", on); b.setAttribute("aria-expanded", on); });
   if (!LQ.open) { box.classList.remove("on"); box.innerHTML = ""; return; }
   const q = LQ.open;
+  PVI18n.renderHTML(box,()=>{
   let html = "";
   if (q === "lmstudio" || q === "ollama") html = quickLocalHtml(q);
   else if (q === "llamacpp") html = `<div id="llamaBox"><div class="thinking"><div class="spinner"></div><span>${checkingText("Ищу llama.cpp…", "Looking for llama.cpp…")}</span></div></div>${QUICK_HELP().llamacpp}`;
   else if (q === "cloud") html = QUICK_HELP().cloud + `<div class="cloud-list">${PRESETS.map((p, i) => `<div class="cloud-it"><b>${esc(p.name)}</b><span class="small muted">${esc(p.base_url.replace(/^https:\/\//, ""))}</span>
       <span class="section-actions">${KEY_URL[p.name] ? `<button class="btn sm ghost" data-keyurl="${esc(KEY_URL[p.name])}">${checkingText("Где взять ключ", "Get API key")}</button>` : ""}<button class="btn sm" data-cloud="${i}">${ICON.plus}${checkingText("Подключить", "Connect")}</button></span></div>`).join("")}</div>`;
   else if (q === "mcphelp") html = QUICK_HELP().mcphelp;
-  box.innerHTML = `<div class="card pad quick-in ${anim ? "anim" : ""}">${html}</div>`;
+  return `<div class="card pad quick-in ${anim ? "anim" : ""}">${html}</div>`;
+  });
   box.classList.add("on");
   if (q === "llamacpp") renderLlama();
   if (q === "lmstudio" || q === "ollama") bindQuickLocal(q);
@@ -4526,13 +4578,13 @@ function renderCtxPrivacy() {
   const imgs = !!st.privacy?.cloud_images;
   const cloud = (st.providers || []).some((p) => (p.id === st.active_provider && !isPrivate(p))
     || (st.double_check?.enabled && checkersList().some(c => c.provider === p.id && !isPrivate(p, c.model || p.model))));
-  box.innerHTML = `
+  PVI18n.renderHTML(box, () => `
     <div class="small" style="margin:0 0 10px;max-width:85ch">${checkingText("Если работа не помещается в контекст модели, её нужно сократить. Выберите как:", "Choose how to shorten a submission that exceeds the model’s context window:")}</div>
     <div class="cmp-list" role="radiogroup">${COMPRESS().map(([k, t, d]) => `<label class="cmp ${mode === k ? "on" : ""}"><input type="radio" name="cmp" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
     <div class="ev" style="margin-top:18px"><span class="w ok"></span><div><b>${checkingText("Маскировка текста для облака включена всегда.", "Text masking is always enabled for cloud requests.")}</b> ${checkingText("На шаге «Проверка» перед запуском видны адресаты и состав запроса. Маскировка может пропустить отдельные данные: ФИО студентов из работ и списков групп → «Студент 1», «Студент 2»; любые другие ФИО по виду («Иванов И. И.», «Выполнила: …», имя с отчеством, автор в свойствах файла) → «[ФИО]»; почта и телефоны → пометки. В ведомость и отзывы возвращаются настоящие имена. Фото списка группы облаку не отправляется вовсе. Модели на этом компьютере или в локальной сети получают работы как есть.", "Before grading, review the recipients and request contents. Masking can miss personal data. Names from rosters and submissions become Student 1, Student 2, etc.; other apparent names, emails and phone numbers are replaced with placeholders. Grade reports and feedback retain the real names. Do not send roster photos to cloud models.")}${cloud ? checkingText(" <b>Сейчас выбрана облачная модель или сервер в интернете.</b>", " <b>The selected model or server is on the internet.</b>") : ""}</div></div>
     <label class="switch" style="margin-top:12px"><input type="checkbox" id="cloudImgs" ${imgs ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Отправлять облачной модели картинки и фото работ", "Send submission images and photos to the cloud model")}</b><small>${checkingText("Обезличить картинки нельзя: на фото тетради или скриншоте могут быть ФИО и лица. По умолчанию выключено — облако получает только текст, а задания, которые видны только на картинке, модель просит посмотреть вас. Включайте, только если уверены, что на картинках нет персональных данных.", "Images cannot be anonymized. Photos or screenshots can contain names, signatures, faces or other personal data.")}</small></span></label>
     <div class="section-actions" style="margin-top:12px"><button class="btn sm ghost" id="anonTry">${checkingText("Посмотреть, что уйдёт в облако", "Preview what will be sent")}</button></div>
-    <div id="anonOut"></div>`;
+    <div id="anonOut"></div>`);
   $$('input[name="cmp"]', box).forEach((r) => (r.onchange = async () => { await saveSettings({ compress: r.value }); renderCtxPrivacy(); toast(checkingText("Способ сжатия сохранён", "Compression method saved")); }));
   $("#cloudImgs").onchange = async (e) => {
     if (e.target.checked && !(await askConfirm(checkingText("Картинки и фото работ будут уходить облачной нейросети как есть — обезличить их нельзя. На них могут быть ФИО, подписи и лица студентов. Включить?", "Submission images and photos will be sent to the cloud model as they are. They may show student names, signatures or faces."), { ok: checkingText("Включить", "Enable") }))) { e.target.checked = false; return; }
@@ -4543,7 +4595,7 @@ function renderCtxPrivacy() {
     if (!t) return;
     try {
       const r = await api("anon_preview", { text: t });
-      ($("#anonOut") || {}).innerHTML = `<pre class="code" style="margin-top:10px;white-space:pre-wrap">${esc(r.text)}</pre><div class="small muted">${checkingText("Известных приложению ФИО:", "Known student names:")} ${r.people}${checkingText(". Имена берутся из работ и списков групп — загрузите список группы, чтобы обезличивание было надёжнее.", ". Names come from submissions and group rosters. Import a roster for better coverage.")}</div>`;
+      PVI18n.renderHTML($("#anonOut"), () => `<pre class="code" style="margin-top:10px;white-space:pre-wrap">${esc(r.text)}</pre><div class="small muted">${checkingText("Известных приложению ФИО:", "Known student names:")} ${r.people}${checkingText(". Имена берутся из работ и списков групп — загрузите список группы, чтобы обезличивание было надёжнее.", ". Names come from submissions and group rosters. Import a roster for better coverage.")}</div>`);
     } catch (e) { toast(String(e), "err"); }
   };
 }
@@ -4556,8 +4608,8 @@ function renderProviders() {
   if (!box) return;
   const act = activeProvider();
   const provs = settings().providers || [];
-  box.innerHTML = provs.map((p) => provCard(p, act)).join("") +
-    `<div class="prov" role="button" tabindex="0" id="addProv" style="border-style:dashed;place-content:center;text-align:center;color:var(--ink-2)">${ICON.plus}<b>${checkingText("Добавить нейросеть", "Add a model provider")}</b><span class="p-sub">${checkingText("облачную или ещё один локальный сервер", "Cloud service or another local server")}</span></div>`;
+  PVI18n.renderHTML(box, () => provs.map((p) => provCard(p, act)).join("") +
+    `<div class="prov" role="button" tabindex="0" id="addProv" style="border-style:dashed;place-content:center;text-align:center;color:var(--ink-2)">${ICON.plus}<b>${checkingText("Добавить нейросеть", "Add a model provider")}</b><span class="p-sub">${checkingText("облачную или ещё один локальный сервер", "Cloud service or another local server")}</span></div>`);
   $$(".prov[data-id]", box).forEach((b) => {
     b.onclick = (e) => { if (!e.target.closest(".p-del")) selectProvider(b.dataset.id); };
     b.onkeydown = (e) => { if (e.key === "Enter") selectProvider(b.dataset.id); };
@@ -4611,7 +4663,7 @@ async function deleteProvider(id) {
   renderProviders();
   renderDoubleCheck();
   const act = activeProvider();
-  if (act) editProvider(act.id); else ($("#provEdit") || {}).innerHTML = "";
+  if (act) editProvider(act.id); else PVI18n.renderHTML($("#provEdit"), () => "");
   toast(`${checkingText("Удалено:", "Removed:")} ${p.name}`, "ok", { label: checkingText("Вернуть", "Restore"), run: async () => { await saveSettings({ providers: [...(settings().providers || []), p] }); go("model"); } });
 }
 
@@ -4639,9 +4691,9 @@ function askChoice(title, items) {
   return new Promise((resolve) => {
     const m = document.createElement("div");
     m.className = "modal-veil";
-    m.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="width:min(460px,100%)"><div class="modal-head"><h2>${esc(title)}</h2></div>
+    PVI18n.renderHTML(m, () => `<div class="modal" role="dialog" aria-modal="true" style="width:min(460px,100%)"><div class="modal-head"><h2>${esc(title)}</h2></div>
       <div class="modal-body" style="display:grid;gap:6px">${items.map(([v, t]) => `<button class="btn" data-v="${esc(v)}" style="justify-content:flex-start">${esc(t)}</button>`).join("")}</div>
-      <div class="modal-foot"><span style="flex:1"></span><button class="btn ghost" data-v="">${checkingText("Отмена", "Cancel")}</button></div></div>`;
+      <div class="modal-foot"><span style="flex:1"></span><button class="btn ghost" data-v="">${checkingText("Отмена", "Cancel")}</button></div></div>`);
     document.body.appendChild(m);
     requestAnimationFrame(() => m.classList.add("on"));
     m.querySelectorAll("[data-v]").forEach((b) => (b.onclick = () => { m.classList.remove("on"); setTimeout(() => m.remove(), 250); resolve(b.dataset.v || null); }));
@@ -4712,7 +4764,7 @@ function renderDoubleCheck() {
       <div class="checker-info small muted">${m ? (m.loaded_ctx ? `${checkingText("загружена с контекстом", "loaded with context")} ${fmtN(m.loaded_ctx)}` : checkingText("не загружена", "not loaded")) + (max ? ` ${checkingText("• максимум", "• maximum")} ${fmtN(max)}` : "") : prov?.kind === "llamacpp" ? checkingText("контекст задаётся при запуске llama-server", "set the context window when starting llama-server") : ""}</div>
     </div>`;
   };
-  box.innerHTML = `
+  PVI18n.renderHTML(box, () => `
     <label class="switch"><input type="checkbox" id="dcOn" ${dc.enabled ? "checked" : ""}><span class="track"></span>
       <span class="lbl"><b>${checkingText("Проверять работы несколькими моделями", "Use multiple models")}</b><small>${checkingText("После основной модели работу по очереди проверяют все модели из списка — каждую работу или только спорные (см. ниже). Если они расходятся в оценке или спорят об ИИ, работа помечается «На ручную проверку» и не записывается в журнал без подтверждения. Каждая модель добавляет время проверки.", "After the primary model, reviewers process all submissions or only disputed ones. If they disagree about the grade or AI use, manual review is required before recording the grade. Each additional model takes time.")}</small></span></label>
     <div style="${dc.enabled ? "" : "opacity:.5"}">
@@ -4733,7 +4785,7 @@ function renderDoubleCheck() {
         </select></label>
       </div>
     </div>
-    <p class="small muted" style="margin:10px 0 0" id="dcHint">${opts.length ? checkingText("Можно брать модели одного сервера (несколько моделей LM Studio) или разных: LM Studio, Ollama, llama.cpp, облако. В 16 ГБ видеопамяти две большие модели одновременно не поместятся — LM Studio будет загружать их по очереди.", "Choose models from the same server or from different providers.") : checkingText("Ищу модели на серверах…", "Looking for models on connected servers…")}</p>`;
+    <p class="small muted" style="margin:10px 0 0" id="dcHint">${opts.length ? checkingText("Можно брать модели одного сервера (несколько моделей LM Studio) или разных: LM Studio, Ollama, llama.cpp, облако. В 16 ГБ видеопамяти две большие модели одновременно не поместятся — LM Studio будет загружать их по очереди.", "Choose models from the same server or from different providers.") : checkingText("Ищу модели на серверах…", "Looking for models on connected servers…")}</p>`);
   const save = (list2, extra = {}) => saveSettings({ double_check: { ...dc, enabled: $("#dcOn").checked, checkers: list2, provider: list2[0]?.provider || "", model: list2[0]?.model || "", policy: $("#dcPolicy").value, max_diff: +$("#dcDiff").value, when: $("#dcWhen").value, ...extra } }).then(renderDoubleCheck);
   $("#dcOn").onchange = () => save(list);
   $("#dcWhen").onchange = () => save(list);
@@ -4768,7 +4820,7 @@ function renderDoubleCheck() {
     const prov = (settings().providers || []).find((p) => p.id === c.provider);
     const ctx = +c.num_ctx || +prov.num_ctx || 16384;
     if (!(await askConfirm(`${checkingText("Перезагрузить модель", "Reload model")} ${c.model} ${checkingText("в LM Studio с контекстом", "in LM Studio with a context of")} ${fmtN(ctx)} ${checkingText("токенов?", "tokens?")}`))) return;
-    b.disabled = true; b.innerHTML = `<span class="spinner" style="width:14px;height:14px;border-width:2px"></span>`;
+    b.disabled = true; PVI18n.renderHTML(b, () => `<span class="spinner" style="width:14px;height:14px;border-width:2px"></span>`);
     try {
       const r = await api("lmstudio_reload", { provider: { ...prov, model: c.model }, ctx });
       toast(r.current_ctx ? `${c.model}${checkingText(": контекст", ": context")} ${fmtN(r.current_ctx)}` : checkingText("Команда выполнена", "Command completed"));
@@ -4827,7 +4879,7 @@ function editProvider(id) {
   if (!p) return;
   const local = isLocal(p);
   const models = S.models[p.id] || [];
-  ($("#provEdit") || {}).innerHTML = `<div class="card pad" style="margin-top:14px;animation:fadeIn .4s both">
+  PVI18n.renderHTML($("#provEdit"), () => `<div class="card pad" style="margin-top:14px;animation:fadeIn .4s both">
     <div class="grid2">
       <label class="field"><span>${checkingText("Название", "Name")}</span><input class="input" data-f="name" value="${esc(p.name)}"></label>
       <label class="field"><span>${checkingText("Адрес сервера", "Server address")}</span><input class="input" data-f="base_url" value="${esc(p.base_url)}"></label>
@@ -4854,7 +4906,7 @@ function editProvider(id) {
     ${local ? `<p class="small muted" style="margin:12px 0 0">${p.kind === "lmstudio" ? checkingText("LM Studio: загрузите модель (при загрузке поставьте Context Length 16 000 и больше, если хватает памяти), во вкладке Developer нажмите Start Server.", "LM Studio: load a model, set Context Length to 16000 or higher if memory permits, then choose Start Server on the Developer tab.") : p.kind === "ollama" ? checkingText("Ollama: ollama pull qwen3.5:4b (или другую модель), сервер стартует сам; контекст задаётся полем выше.", "Ollama: run ollama pull qwen3.5:4b (or another model). The server starts automatically.") : checkingText("llama.cpp: llama-server -m модель.gguf -c 16384 --port 8080", "llama.cpp: llama-server -m model.gguf -c 16384 --port 8080")}</p>` : ""}
     <div id="testRes" style="margin-top:10px"></div>
     <button class="btn ghost danger sm" id="delProv" style="margin-top:10px">${ICON.trash}${checkingText("Удалить эту нейросеть", "Remove this provider")}</button>
-  </div>`;
+  </div>`);
   const form = $("#provEdit .card");
   if (!form) return;
   const currentForm = () => form.isConnected && activeProvider()?.id === id;
@@ -4913,7 +4965,7 @@ function editProvider(id) {
   $("#loadModels").onclick = async (e) => {
     const btn = e.currentTarget, at = revision;
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>${checkingText("Ищу…", "Searching…")}`;
+    PVI18n.renderHTML(btn, () => `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>${checkingText("Ищу…", "Searching…")}`);
     try {
       if (!await upd() || !currentForm() || at !== revision) return;
       const r = await api("list_models", { provider: activeProvider() });
@@ -4926,7 +4978,7 @@ function editProvider(id) {
       if (currentForm() && at === revision) toast(checkingText("Не удалось получить модели: ", "Couldn’t load models: ") + e, "err");
     } finally {
       btn.disabled = false;
-      btn.innerHTML = `${ICON.refresh}${checkingText("Найти модели", "Find models")}`;
+      PVI18n.renderHTML(btn, () => `${ICON.refresh}${checkingText("Найти модели", "Find models")}`);
     }
   };
   $("#testProv").onclick = async (e) => {
@@ -4934,7 +4986,7 @@ function editProvider(id) {
     btn.disabled = true;
     try {
       if (!await upd() || !currentForm() || at !== revision) return;
-      out.innerHTML = `<div class="thinking"><div class="spinner"></div><span>${checkingText("Отправляю короткий вопрос модели…", "Sending a short test question…")}</span></div>`;
+      PVI18n.renderHTML(out, () => `<div class="thinking"><div class="spinner"></div><span>${checkingText("Отправляю короткий вопрос модели…", "Sending a short test question…")}</span></div>`);
       const r = await api("test_provider", { provider: activeProvider() });
       if (!currentForm() || at !== revision) return;
       if (!r.ok) SND.play("error");
@@ -4946,9 +4998,9 @@ function editProvider(id) {
         }
       }
       if (!currentForm() || at !== revision) return;
-      out.innerHTML = r.ok
+      PVI18n.renderHTML(out, () => r.ok
         ? `<div class="chip ok" style="padding:8px 12px">${ICON.check} ${checkingText("Модель ответила за", "Model responded in")} ${(r.ms / 1000).toFixed(1)} ${checkingText("с: «", "s: “")}${esc(r.reply)}»${r.n_ctx ? ` ${checkingText("• контекст", "• context")} ${r.n_ctx} ${checkingText("токенов", "tokens")}` : ""}</div>`
-        : `<div class="chip bad" style="padding:8px 12px;white-space:normal">${esc(r.error)}</div>`;
+        : `<div class="chip bad" style="padding:8px 12px;white-space:normal">${esc(r.error)}</div>`);
     } catch (e) {
       if (currentForm() && at === revision) out.textContent = checkDisplayError(String(e));
     } finally {
@@ -4965,7 +5017,7 @@ async function renderCtxBox(id) {
   const p = (settings().providers || []).find((x) => x.id === id);
   if (!box || !p) return;
   if (!isLocal(p)) { box.style.display = "none"; return; }
-  box.innerHTML = `<div class="thinking"><div class="spinner"></div><span>${checkingText("Узнаю контекст модели…", "Checking context window…")}</span></div>`;
+  PVI18n.renderHTML(box, () => `<div class="thinking"><div class="spinner"></div><span>${checkingText("Узнаю контекст модели…", "Checking context window…")}</span></div>`);
   let info = { models: [], current_ctx: null };
   try { info = await api("provider_info", { provider: p }); } catch (e) { /* сервер выключен */ }
   if (!box.isConnected || activeProvider()?.id !== id || activeProvider().model !== p.model || activeProvider().base_url !== p.base_url) return;
@@ -4981,7 +5033,7 @@ async function renderCtxBox(id) {
   if (max && rec > max) rec = max;
   const chosen = +p.num_ctx || cur || 8192;
   const opts = [...new Set([...steps, ...(max && !steps.includes(max) ? [max] : [])])].sort((x, y) => x - y);
-  box.innerHTML = `
+  PVI18n.renderHTML(box, () => `
     <div class="small">${cur ? `${checkingText("Сейчас модель", "Current model")} ${p.kind === "lmstudio" ? checkingText("загружена", "loaded") : checkingText("работает", "running")} ${checkingText("с контекстом", "with a context window of")} <b>${fmtN(cur)}</b> ${checkingText("токенов", "tokens")}${max ? `${checkingText(", максимум для этой модели —", ", maximum for this model:")} ${fmtN(max)}` : ""}.` : p.kind === "lmstudio" ? (m ? `${checkingText("Модель не загружена", "Model not loaded")}${max ? `${checkingText(", её максимум —", ", maximum:")} ${fmtN(max)} ${checkingText("токенов", "tokens")}` : ""}.` : checkingText("Не удалось узнать контекст: сервер LM Studio не отвечает или модель не выбрана.", "Couldn’t detect the context window: LM Studio is not responding or no model is selected.")) : p.kind === "ollama" ? checkingText("Ollama берёт размер контекста из настройки ниже при каждом запросе.", "Ollama reads the context window setting below with each request.") : checkingText("Контекст llama.cpp задаётся при запуске: llama-server -c <число>.", "Set the llama.cpp context window at startup: llama-server -c <number>.")}
       ${checkingText("Для одной работы с эталоном нужно примерно", "One submission with an answer key needs about")} <b>${fmtN(need)}</b> ${checkingText("токенов — меньше тоже сработает, приложение сократит запрос.", "tokens. Smaller windows still work; the app shortens the request.")}</div>
     <div class="ctx-chips">${opts.map((n) => {
@@ -4989,7 +5041,7 @@ async function renderCtxBox(id) {
       return `<span class="chip ${n === rec ? "rec" : ""} ${n === chosen ? "on" : ""} ${off ? "off" : ""}" data-ctx="${n}" title="${off ? checkingText("Больше максимума модели", "Above the model’s maximum") : n === rec ? checkingText("Рекомендуется", "Recommended") : ""}">${fmtN(n)}${n === rec ? " ★" : ""}</span>`;
     }).join("")}</div>
     ${p.kind === "lmstudio" ? `<div class="section-actions" style="margin-top:10px"><button class="btn sm" id="ctxApply">${checkingText("Применить в LM Studio", "Apply in LM Studio")}</button><span class="small muted" style="align-self:center">${checkingText("Перезагрузит модель с выбранным контекстом (через утилиту lms). Больше контекст — больше памяти видеокарты.", "Reload the model with the selected context window using lms. Larger windows require more GPU memory.")}</span></div>` : ""}
-    ${(info.models || []).length > 1 ? `<div class="ctx-models">${info.models.map((x) => `<div class="${x.id === p.model ? "cur" : ""}"><span>${esc(x.id)}</span><span class="muted">${x.loaded_ctx ? `${checkingText("загружена:", "loaded:")} ${fmtN(x.loaded_ctx)}` : checkingText("не загружена", "not loaded")}${x.max_ctx ? ` ${checkingText("• макс.", "• max.")} ${fmtN(x.max_ctx)}` : ""}</span></div>`).join("")}</div>` : ""}`;
+    ${(info.models || []).length > 1 ? `<div class="ctx-models">${info.models.map((x) => `<div class="${x.id === p.model ? "cur" : ""}"><span>${esc(x.id)}</span><span class="muted">${x.loaded_ctx ? `${checkingText("загружена:", "loaded:")} ${fmtN(x.loaded_ctx)}` : checkingText("не загружена", "not loaded")}${x.max_ctx ? ` ${checkingText("• макс.", "• max.")} ${fmtN(x.max_ctx)}` : ""}</span></div>`).join("")}</div>` : ""}`);
   $$("#ctxBox [data-ctx]").forEach((c) => (c.onclick = async () => {
     if (c.classList.contains("off")) return;
     const n = +c.dataset.ctx;
@@ -5005,7 +5057,7 @@ async function renderCtxBox(id) {
   if (ap) ap.onclick = async () => {
     const pp = (settings().providers || []).find((x) => x.id === id);
     if (!(await askConfirm(`${checkingText("Перезагрузить модель", "Reload model")} ${pp.model} ${checkingText("в LM Studio с контекстом", "in LM Studio with a context of")} ${fmtN(pp.num_ctx)} ${checkingText("токенов?", "tokens?")}`))) return;
-    ap.disabled = true; ap.innerHTML = `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>${checkingText("Перезагружаю…", "Reloading…")}`;
+    ap.disabled = true; PVI18n.renderHTML(ap, () => `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>${checkingText("Перезагружаю…", "Reloading…")}`);
     try {
       const r = await api("lmstudio_reload", { provider: pp, ctx: pp.num_ctx });
       toast(r.current_ctx ? `${checkingText("Модель загружена с контекстом", "Model loaded with context")} ${fmtN(r.current_ctx)}` : checkingText("Команда выполнена", "Command completed"));
@@ -5045,16 +5097,16 @@ async function addPreset(pr, local) {
 
 function setupModeTabs(mode) {
   const tabs = $("#modeTabs"), knob = $(".knob", tabs);
-  const help = {
+  const help = () => ({
     direct: checkingText("Приложение само вызывает инструменты MCP-сервера (текст работы, условие, эталон, ловушки, автопроверки), собирает всё в один запрос и получает от модели оценку в JSON. Надёжно даже для небольших локальных моделей.", "The app calls MCP tools for the submission, assignment, answer key, traps and automatic checks, then requests a grade in JSON."),
     agent: checkingText("Модель получает список MCP-инструментов и сама решает, что запросить, а в конце сдаёт оценку инструментом submit_grade. Нужна модель с поддержкой tool calling (с поддержкой инструментов, в том числе облачные). Если модель инструменты не умеет — приложение само перейдёт в прямой режим.", "The model chooses which MCP tools to call and submits its final grade via submit_grade. A model with tool calling is required."),
-  };
+  });
   const set = (m) => {
     $$("button", tabs).forEach((b) => b.classList.toggle("on", b.dataset.mode === m));
     const b = $(`[data-mode="${m}"]`, tabs);
     knob.style.left = b.offsetLeft + "px";
     knob.style.width = b.offsetWidth + "px";
-    $("#modeHelp").textContent = help[m];
+    PVI18n.renderHTML($("#modeHelp"),()=>esc(help()[m]));
   };
   requestAnimationFrame(() => set(mode));
   $$("button", tabs).forEach((b) => (b.onclick = () => { set(b.dataset.mode); saveSettings({ mode: b.dataset.mode }); }));
@@ -5079,14 +5131,14 @@ const checkingMcpDescriptions = {
 async function loadMcp() {
   try {
     const m = await api("mcp_info");
-    ($("#mcpBox") || {}).innerHTML = `
+    PVI18n.renderHTML($("#mcpBox"), () => `
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><span class="chip ok">${ICON.check} ${esc(m.server.title || m.server.name)} ${esc(m.server.version)}</span><span class="chip">${checkingText("протокол", "protocol")} ${esc(m.protocol)}</span><span class="chip">${m.tools.length} ${checkingText("инструментов", "tools")}</span></div>
       <p class="small" style="margin:0 0 12px;max-width:80ch">${checkingText("Проверка внутри приложения идёт через этот сервер: каждая работа запрашивается инструментами MCP, оценка сдаётся инструментом submit_grade. Тот же сервер можно подключить к LM Studio, Claude Desktop или Cursor — вставьте в их mcp.json:", "Grading uses this server to request assignment and submission data. The MCP log shows each exchange.")}</p>
       <div style="position:relative"><pre class="code" id="mcpCfg">${esc(m.config)}</pre><button class="btn sm" id="copyCfg" style="position:absolute;right:8px;top:8px">${ICON.copy}${checkingText("Копировать", "Copy")}</button></div>
       <h3 class="sec" style="font-size:16px">${checkingText("Инструменты", "Tools")}</h3>
-      <div class="tool-list">${m.tools.map((t) => `<div class="tool"><code>${esc(t.name)}</code> — ${esc(Object.hasOwn(checkingMcpDescriptions,t.name) ? checkingText(t.description,checkingMcpDescriptions[t.name]) : t.description)}</div>`).join("")}</div>`;
+      <div class="tool-list">${m.tools.map((t) => `<div class="tool"><code>${esc(t.name)}</code> — ${esc(Object.hasOwn(checkingMcpDescriptions,t.name) ? checkingText(t.description,checkingMcpDescriptions[t.name]) : t.description)}</div>`).join("")}</div>`);
     $("#copyCfg").onclick = async () => { if (await copyText(m.config)) toast(checkingText("Скопировано", "Copied")); };
-  } catch (e) { ($("#mcpBox") || {}).innerHTML = `<span class="chip bad">${esc(e)}</span>`; }
+  } catch (e) { PVI18n.renderHTML($("#mcpBox"), () => `<span class="chip bad">${esc(e)}</span>`); }
 }
 
 // ---------------------------------------------------------------- 4. Проверка
@@ -5098,7 +5150,7 @@ VIEWS.check = (v) => {
   const ws = works();
   const done = ws.filter((w) => w.outcome.status === "done").length;
   const p = activeProvider();
-  v.innerHTML = `
+  PVI18n.renderHTML(v, () => `
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Проверка", "Grading")}</h1>
       <p class="page-lead">${checkingText("Нейросеть проверяет работы по заданию и эталону. В режиме «Без задания» она оценивает содержание без эталона и ловушек. Правила ниже применяются поверх её решения.", "The model grades submissions against the assignment and answer key. With no assignment, it grades the content only, without an answer key or traps. The rules below are applied afterward.")}</p>
@@ -5187,7 +5239,7 @@ VIEWS.check = (v) => {
         <div class="queue" id="queue"></div>
         <div class="speed-card" id="speedCard"></div>
       </div>
-    </div>`;
+    </div>`);
   BlindReview.bind(v);
   renderRunBtn();
   renderQueueFilters();
@@ -5320,19 +5372,19 @@ function renderRunBtn() {
   if (!w) return;
   if (S.run.running) {
     if (S.run.stopping) {
-      w.innerHTML = `<button class="run-btn stop stopping" id="runBtn" disabled><span class="pen"><span class="spinner"></span></span>${checkingText("Останавливаю…", "Stopping…")}</button>`;
+      PVI18n.renderHTML(w, () => `<button class="run-btn stop stopping" id="runBtn" disabled><span class="pen"><span class="spinner"></span></span>${checkingText("Останавливаю…", "Stopping…")}</button>`);
       return;
     }
     if (S.run.pausing || (S.state?.run_id === S.run.id && S.state.pausing)) {
-      w.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="run-btn stop stopping" disabled><span class="pen"><span class="spinner"></span></span>${checkingText("Пауза: доделываю начатые работы…", "Pausing: finishing submissions already in progress…")}</button>
-        <span class="small muted">${checkingText("Остальные подождут кнопки «Продолжить» — можно и после перезапуска приложения.", "The others will wait for Resume, even after restarting.")}</span></div>`;
+      PVI18n.renderHTML(w, () => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="run-btn stop stopping" disabled><span class="pen"><span class="spinner"></span></span>${checkingText("Пауза: доделываю начатые работы…", "Pausing: finishing submissions already in progress…")}</button>
+        <span class="small muted">${checkingText("Остальные подождут кнопки «Продолжить» — можно и после перезапуска приложения.", "The others will wait for Resume, even after restarting.")}</span></div>`);
       return;
     }
     if ($("#runPause", w)) return;
-    w.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="run-btn stop" id="runBtn"><span class="pen">${ICON.stop}</span>${checkingText("Остановить", "Stop")}</button>
+    PVI18n.renderHTML(w, () => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="run-btn stop" id="runBtn"><span class="pen">${ICON.stop}</span>${checkingText("Остановить", "Stop")}</button>
       <button class="btn lock-ok" id="runPause" title="${checkingText("Доделать начатые работы и остановиться. Остальные продолжатся по кнопке «Продолжить» — в том числе после перезапуска приложения", "Finish submissions in progress, then pause. Continue the rest later.")}">${checkingText("Пауза", "Pause")}</button>
       ${S.run.batch ? checkingText('<span class="small muted">Новые работы можно запустить после этой пачки.</span>', "<span class=\"small muted\">You can start new submissions after this batch.</span>") : checkingText('<button class="btn lock-ok" id="runPick" title="Добавить загруженные работы в идущую проверку">Выбрать из списка…</button>', "<button class=\"btn lock-ok\" id=\"runPick\" title=\"Add uploaded submissions to the active run\">Choose from list…</button>")}</div>
-      ${S.run.batch ? "" : dropzone("works", checkingText("Добавить в очередь", "Add to queue"), checkingText("Выберите файлы или папку. Повторы будут пропущены.", "Choose files or a folder. Duplicates are skipped."))}`;
+      ${S.run.batch ? "" : dropzone("works", checkingText("Добавить в очередь", "Add to queue"), checkingText("Выберите файлы или папку. Повторы будут пропущены.", "Choose files or a folder. Duplicates are skipped."))}`);
     bindPick(w);
     if ($("#runPick")) $("#runPick").onclick = () => openPickWorks();
     $("#runPause").onclick = async () => {
@@ -5375,13 +5427,13 @@ function renderRunBtn() {
     // проверка на паузе — сначала предлагаем продолжить
     const paused = (S.state?.paused || []).filter((id) => works().some((x) => x.id === id));
     if (CheckSafety.recovery(w,paused)) { syncCheckLaunchButtons(); return; }
-    w.innerHTML = `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    PVI18n.renderHTML(w, () => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
       ${groups.length > 1 ? `<label class="run-group"><span class="small muted">${checkingText("Группа", "Group")}</span><select class="select input" id="runGroup"><option value="">${checkingText("все группы (", "all groups (")}${works().length})</option>${groups.map((x) => `<option value="${esc(x)}" ${x === g ? "selected" : ""}>${esc(x)} (${works().filter((y) => y.group === x).length})</option>`).join("")}</select></label>` : ""}
       ${setsHere.length > 1 || k ? `<label class="run-group"><span class="small muted">${checkingText("Задание", "Assignment")}</span><select class="select input" id="runSet" title="${checkingText("Проверять и показывать в очереди только работы по этому заданию", "Only grade and show submissions for this assignment")}"><option value="">${checkingText("все задания (", "all assignments (")}${inG.length})</option>${setsHere.map((x) => `<option value="${esc(x)}" ${x === k ? "selected" : ""}>${esc(setShort(x))} (${inG.filter(y => scopeMatches(y, x)).length})</option>`).join("")}</select></label>` : ""}
       <button class="run-btn" id="runBtn" ${ws.length ? "" : "disabled"}><span class="pen">${ICON.pen}</span>${left && left < ws.length ? `${checkingText("Проверить оставшиеся (", "Grade remaining (")}${left})` : `${checkingText("Проверить", "Grade")} ${what}`}</button>
       ${left && left < ws.length ? `<button class="btn" id="runAll">${checkingText("Перепроверить", "Regrade")} ${what}</button>` : ""}
       <button class="btn" id="runPick" ${ws.length ? "" : "disabled"}>${checkingText("Выбрать работы…", "Choose submissions…")}</button>
-      ${settings().cache_results !== false && ws.some((x) => x.outcome.status === "done") ? `<button class="btn ghost sm" id="runFresh" title="${checkingText("Работы без изменений обычно не проверяются заново — берётся прошлый результат. Эта кнопка заставит нейросеть проверить всё ещё раз", "Unchanged submissions normally reuse their previous results.")}">${checkingText("Проверить заново без кэша", "Regrade without cache")}</button>` : ""}</div>`;
+      ${settings().cache_results !== false && ws.some((x) => x.outcome.status === "done") ? `<button class="btn ghost sm" id="runFresh" title="${checkingText("Работы без изменений обычно не проверяются заново — берётся прошлый результат. Эта кнопка заставит нейросеть проверить всё ещё раз", "Unchanged submissions normally reuse their previous results.")}">${checkingText("Проверить заново без кэша", "Regrade without cache")}</button>` : ""}</div>`);
     if (ws.length) CheckSafety.show(w, "start_check", { ids: left && left < ws.length ? leftIds : ws.map(x=>x.id) });
     renderReadiness(w, left ? ws.filter((x) => x.outcome.status !== "done") : ws);
     $("#runGroup")?.addEventListener("change", changeCheckGroup);
@@ -5436,10 +5488,10 @@ function renderSpeed() {
   for (const el of [$("#speedCard"), $("#mlSpeed")]) {
     if (!el) continue;
     const st = speedStats();
-    if (!st.length) { el.innerHTML = `<div class="small muted">${checkingText("Скорость модели появится после первого ответа нейросети: сколько токенов в секунду она пишет.", "Model speed will appear after the first response, in generated tokens per second.")}</div>${el.id === "speedCard" ? `<button class="btn sm ghost" data-go-mcp style="margin-top:8px">${checkingText("Журнал MCP →", "MCP log →")}</button>` : ""}`; }
-    else el.innerHTML = `<div class="speed-head"><b>${checkingText("Скорость модели", "Model speed")}</b>${el.id === "speedCard" ? `<button class="btn sm ghost" data-go-mcp>${checkingText("Журнал MCP", "MCP log")}</button>` : ""}</div>
+    if (!st.length) { PVI18n.renderHTML(el, () => `<div class="small muted">${checkingText("Скорость модели появится после первого ответа нейросети: сколько токенов в секунду она пишет.", "Model speed will appear after the first response, in generated tokens per second.")}</div>${el.id === "speedCard" ? `<button class="btn sm ghost" data-go-mcp style="margin-top:8px">${checkingText("Журнал MCP →", "MCP log →")}</button>` : ""}`); }
+    else PVI18n.renderHTML(el, () => `<div class="speed-head"><b>${checkingText("Скорость модели", "Model speed")}</b>${el.id === "speedCard" ? `<button class="btn sm ghost" data-go-mcp>${checkingText("Журнал MCP", "MCP log")}</button>` : ""}</div>
       ${st.map((m) => `<div class="speed-row"><span class="sp-model" title="${esc(m.model)}">${esc(m.model)}</span><span class="sp-now"><b>${fmtTps(m.last)}</b> ${checkingText("ток/с", "tokens/s")}</span><span class="small muted">${checkingText("в среднем", "average")} ${fmtTps(m.avg)} ${checkingText("• ответов", "• responses")} ${m.n}</span></div>`).join("")}
-      <div class="sp-chart">${speedSpark(S.speed.list)}</div>`;
+      <div class="sp-chart">${speedSpark(S.speed.list)}</div>`);
     if (S.perf) el.insertAdjacentHTML("beforeend", perfHtml(S.perf));
     $("[data-go-mcp]", el)?.addEventListener("click", () => go("mcplog"));
   }
@@ -5470,7 +5522,7 @@ const ML = { filter: "all", q: "", work: "", follow: true };
 VIEWS.mcplog = (v) => {
   if (BlindReview.guard(v,checkingText("Журнал MCP", "MCP log"))) return;
   const tags = [...new Set(S.mcpLog.filter((m) => m.tag).map((m) => m.tag))];
-  v.innerHTML = `
+  PVI18n.renderHTML(v, () => `
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Журнал MCP", "MCP log")}</h1>
       <p class="page-lead">${checkingText("Всё, что проверяющая модель запрашивала у приложения и что получала в ответ (JSON-RPC), и служебные сообщения проверки. Пригодится, если оценка кажется странной: видно, какой текст и условие получила модель.", "Requests sent to the app by the grading model, JSON-RPC responses and grading events. Use this log to see how MCP tools were called.")}</p>
@@ -5489,7 +5541,7 @@ VIEWS.mcplog = (v) => {
       ${tags.length > 1 ? `<select class="select input" id="mlTag" style="max-width:200px"><option value="">${checkingText("все потоки", "All streams")}</option>${tags.map((t) => `<option ${ML.work === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>` : ""}
       <label class="switch sm"><input type="checkbox" id="mlFollow" ${ML.follow ? "checked" : ""}><span class="track"></span><span class="lbl">${checkingText("Прокручивать к новым", "Follow new entries")}</span></label>
     </div>
-    <div class="console tall" id="console"></div>`;
+    <div class="console tall" id="console"></div>`);
   renderSpeed();
   renderConsole();
   $$("[data-mlf]").forEach((b) => (b.onclick = () => { ML.filter = b.dataset.mlf; $$("[data-mlf]").forEach((x) => x.classList.toggle("on", x === b)); renderConsole(); }));
@@ -5524,8 +5576,8 @@ function renderMlStats() {
   const tools = {};
   for (const m of calls) { const t = (String(m.msg).match(/"name"\s*:\s*"([a-z_]+)"/) || [])[1]; if (t) tools[t] = (tools[t] || 0) + 1; }
   const top = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  el.innerHTML = `<b>${checkingText("Сводка", "Summary")}</b><div class="ml-nums"><span><b>${calls.length}</b> ${checkingText("запросов", "requests")}</span><span><b>${S.mcpLog.filter(isErrLine).length}</b> ${checkingText("ошибок", "errors")}</span><span><b>${S.mcpLog.filter((m) => m.kind === "log").length}</b> ${checkingText("сообщений", "messages")}</span></div>
-    ${top.length ? `<div class="ml-tools">${top.map(([t, n]) => `<span class="chip"><code>${esc(t)}</code> ×${n}</span>`).join("")}</div>` : ""}`;
+  PVI18n.renderHTML(el, () => `<b>${checkingText("Сводка", "Summary")}</b><div class="ml-nums"><span><b>${calls.length}</b> ${checkingText("запросов", "requests")}</span><span><b>${S.mcpLog.filter(isErrLine).length}</b> ${checkingText("ошибок", "errors")}</span><span><b>${S.mcpLog.filter((m) => m.kind === "log").length}</b> ${checkingText("сообщений", "messages")}</span></div>
+    ${top.length ? `<div class="ml-tools">${top.map(([t, n]) => `<span class="chip"><code>${esc(t)}</code> ×${n}</span>`).join("")}</div>` : ""}`);
 }
 
 function removeByFilter(scope) {
@@ -5724,12 +5776,12 @@ function renderQueueFilters() {
   const setsIn = checkScopes(ws.filter(w => !S.qf.group || w.group === S.qf.group));
   const groupsIn = [...new Set(ws.map((w) => w.group).filter(Boolean))];
   if (!ws.length) { box.innerHTML = ""; return; }
-  box.innerHTML = `${S.qf.issue ? `<button class="btn sm" id="clearIssue">${esc(READY_REASONS()[S.qf.issue])} ✕</button>` : ""}<div class="group-tabs" role="tablist">${QF_ST().map(([k, t]) => `<button data-qst="${k}" class="${S.qf.st === k ? "on" : ""}">${t}</button>`).join("")}</div>
+  PVI18n.renderHTML(box, () => `${S.qf.issue ? `<button class="btn sm" id="clearIssue">${esc(READY_REASONS()[S.qf.issue])} ✕</button>` : ""}<div class="group-tabs" role="tablist">${QF_ST().map(([k, t]) => `<button data-qst="${k}" class="${S.qf.st === k ? "on" : ""}">${t}</button>`).join("")}</div>
     <div class="q-f-row">
       ${setsIn.length > 1 ? `<select class="select input" id="qfSet" aria-label="${checkingText("Работа", "Submission")}"><option value="">${checkingText("все задания", "all assignments")}</option>${setsIn.map((c) => `<option value="${esc(c)}" ${S.qf.set === c ? "selected" : ""}>${esc(c === "__none" ? checkingText("без задания", "no assignment") : setTitle(c))}</option>`).join("")}</select>` : ""}
       ${groupsIn.length > 1 ? `<select class="select input" id="qfGroup" aria-label="${checkingText("Группа", "Group")}"><option value="">${checkingText("все группы", "all groups")}</option>${groupsIn.map((g) => `<option ${S.qf.group === g ? "selected" : ""}>${esc(g)}</option>`).join("")}</select>` : ""}
       <input class="input" id="qfQ" type="search" aria-label="${checkingText("Поиск: фамилия или файл", "Search by name or filename")}" placeholder="${checkingText("Поиск: фамилия или файл", "Search by name or filename")}" value="${esc(S.qf.q)}">
-    </div>${ReviewFilters.queueControls()}<div data-rv-filters></div>`;
+    </div>${ReviewFilters.queueControls()}<div data-rv-filters></div>`);
   ReviewFilters.bindQueue();
   ReviewFilters.bind("check");
   $("#clearIssue", box)?.addEventListener("click", () => { delete S.qf.issue; renderQueueFilters(); renderQueue(); });
@@ -5837,7 +5889,7 @@ function renderQueue() {
   S.qOpen = S.qOpen || {};
   S.qMore = S.qMore || {};
   const one = sorted || (sections.size === 1 && !multiGroup && new Set(ws.map(setKey)).size <= 1);
-  q.innerHTML = !ws.length ? emptyArt(checkingText("Очередь пуста", "Queue is empty"), checkingText("Загрузите работы на шаге 2", "Add submissions in step 2"))
+  PVI18n.renderHTML(q, () => !ws.length ? emptyArt(checkingText("Очередь пуста", "Queue is empty"), checkingText("Загрузите работы на шаге 2", "Add submissions in step 2"))
     : !list.length ? emptyArt(checkingText("Ничего не найдено", "No results"), checkingText("Поменяйте фильтр", "Change the filter"))
     : [...sections.entries()].map(([key, items]) => {
       const [code, grp] = key.split("|");
@@ -5851,7 +5903,7 @@ function renderQueue() {
           <span class="q-sec-n">${active ? `${checkingText("проверяется", "grading")} ${active} • ` : ""}${checkingText("готово", "done")} ${done} ${checkingText("из", "of")} ${all.length}</span><span class="q-sec-arrow">${closed ? "▸" : "▾"}</span></button>`;
       const body = closed ? "" : items.slice(0, lim).map((w) => queueItem(w,old.get(w.id),sorted)).join("") + (items.length > lim ? `<button class="btn sm ghost q-more" data-qmore="${esc(key)}">${checkingText("Показать ещё", "Show more")} ${items.length - lim}</button>` : "");
       return `<div class="q-group">${head}${body}</div>`;
-    }).join("");
+    }).join(""));
   $$("[data-qsec]", q).forEach((b) => (b.onclick = () => { const k = b.dataset.qsec; S.qOpen[k] = S.qOpen[k] === false; renderQueue(); }));
   $$("[data-qmore]", q).forEach((b) => (b.onclick = () => { S.qMore[b.dataset.qmore] = true; renderQueue(); }));
   S.queueOrder = [...sections.values()].flat().map((w) => w.id);
@@ -5949,7 +6001,7 @@ function renderConsole() {
   const c = $("#console");
   if (!c) return;
   const list = mlFiltered();
-  c.innerHTML = list.slice(-400).map(consoleLine).join("") || `<div class="ln tag">${S.mcpLog.length ? checkingText("Ничего не найдено — измените фильтр.", "No results. Try a different filter.") : checkingText("Здесь появятся сообщения MCP во время проверки.", "MCP messages will appear here during grading.")}</div>`;
+  PVI18n.renderHTML(c, () => list.slice(-400).map(consoleLine).join("") || `<div class="ln tag">${S.mcpLog.length ? checkingText("Ничего не найдено — измените фильтр.", "No results. Try a different filter.") : checkingText("Здесь появятся сообщения MCP во время проверки.", "MCP messages will appear here during grading.")}</div>`);
   if (ML.follow) c.scrollTop = c.scrollHeight;
 }
 let mlTimer = null;
@@ -6181,7 +6233,7 @@ function celebrate() {
 // ---------------------------------------------------------------- 5. Ведомость
 VIEWS.report = async (v) => {
   const st = settings();
-  v.innerHTML = `<div class="page-head"><div><h1 class="page-title">${checkingText("Итоговая ведомость", "Final grade report")}</h1>
+  PVI18n.renderHTML(v, () => `<div class="page-head"><div><h1 class="page-title">${checkingText("Итоговая ведомость", "Final grade report")}</h1>
     <p class="page-lead">${checkingText("Оценки с обоснованием. Нажмите на строку, чтобы посмотреть разбор или поставить свою оценку. Ведомость сохраняется в Word, Excel или CSV.", "Grades with explanations. Select a row to review the analysis or enter your own grade. Export to Word, Excel or CSV.")}</p></div>
     <div class="head-actions">
       ${AppModules.full() ? `<button class="btn primary" data-exp="docx">${ICON.down}Word</button>
@@ -6222,12 +6274,12 @@ VIEWS.report = async (v) => {
       })()}</select></label>
       <label class="field"><span>${checkingText("Преподаватель", "Instructor")}</span><input class="input" data-s="teacher" value="${esc(st.teacher || "")}" placeholder="${checkingText("Фамилия И. О.", "Last name and initials")}"></label>
     </div>
-    <div id="repBody"><div class="spinner"></div></div>`;
+    <div id="repBody"><div class="spinner"></div></div>`);
   groupWorkflowActions(v, [
-    [checkingText("Экспорт ведомости", "Export grade report"), "[data-exp]"],
-    [checkingText("Передача результатов", "Transfer results"), "#toJournal, #toMoodle"],
-    [checkingText("Обратная связь", "Feedback"), "#fbAll, #fbPdf, #chatReviewBtn"],
-    [checkingText("Анализ", "Analysis"), "#anBtn, #defBtn"]
+    [() => checkingText("Экспорт ведомости", "Export grade report"), "[data-exp]"],
+    [() => checkingText("Передача результатов", "Transfer results"), "#toJournal, #toMoodle"],
+    [() => checkingText("Обратная связь", "Feedback"), "#fbAll, #fbPdf, #chatReviewBtn"],
+    [() => checkingText("Анализ", "Analysis"), "#anBtn, #defBtn"]
   ]);
   $$("[data-s]", v).forEach((el) => (el.onchange = () => saveSettings({ [el.dataset.s]: trimText(el.value) })));
   $$("[data-exp]", v).forEach((b) => (b.onclick = () => exportReport(b.dataset.exp)));
@@ -6283,7 +6335,7 @@ VIEWS.report = async (v) => {
   const rep = await api("report_preview", { group: rg, set: S.filters.rSet || "" });
   const s = rep.stats;
   if (!rep.rows.length) {
-    ($("#repBody") || {}).innerHTML = emptyArt(checkingText("Ведомость пуста", "The grade report is empty"), checkingText("Загрузите и проверьте работы — строки появятся здесь.", "Import and grade submissions to see results here."));
+    PVI18n.renderHTML($("#repBody"), () => emptyArt(checkingText("Ведомость пуста", "The grade report is empty"), checkingText("Загрузите и проверьте работы — строки появятся здесь.", "Import and grade submissions to see results here.")));
     return;
   }
   const max = Math.max(1, s.g5, s.g4, s.g3, s.g2);
@@ -6296,7 +6348,7 @@ VIEWS.report = async (v) => {
   const integrityCounts=IntegrityLabels.counts([...integrity.values()]);
   const rows = reportScope.filter((r) => IntegrityLabels.keys.includes(f) ? IntegrityLabels.matches(f,integrity.get(r.id)) : f === "all" || (f === "viol" ? (r.violation_kind != null ? !!r.violation_kind : /^(Да|Yes)\b/u.test(r.violation) || String(r.violation).startsWith("Да")) : f === "none" ? r.grade == null : f === "quotes" ? r.hallucinations > 0 : f === "look" ? byId(r.id)?.outcome.manual_review : String(Math.floor(r.grade)) === f));
   const groups = [...new Set(rep.rows.map((r) => r.group))];
-  ($("#repBody") || {}).innerHTML = `
+  PVI18n.renderHTML($("#repBody"), () => `
     <div class="stats">
       <div class="card stat"><div class="dist">${[5, 4, 3, 2].map((g) => `<div class="bar"><i data-h="${(s["g" + g] / max) * 100}" style="background:var(--g${g})"></i><span style="color:var(--g${g})">${g}</span></div>`).join("")}</div><div class="k">${checkingText("Распределение оценок", "Grade distribution")}</div></div>
       <div class="card stat"><div class="v" data-count="${s.avg}" data-dec="2">0</div><div class="k">${checkingText("средний балл", "average grade")}</div></div>
@@ -6329,7 +6381,7 @@ VIEWS.report = async (v) => {
           <td class="integrity-report-cell">${integrity.get(r.id)?.length?IntegrityLabels.badges(integrity.get(r.id),{button:!!w}):`<span class="muted small">${checkingText("Нет отметок", "No flags")}</span>`}${w?.outcome.review?.length ? `<div><span class="chip look" title="${esc(w.outcome.review.join("\n"))}">${w.outcome.manual_review ? checkingText("На ручную проверку", "Needs manual review") : checkingText("Проверено вручную", "Reviewed manually")}</span></div>` : ""}</td>
           <td>${gradeSvg(r.grade, w ? "r" + w.id : null, "sm")}</td>
           <td class="comment">${r.hallucinations ? `<div>${quoteBadge()}</div>` : ""}${esc(r.comment)}</td></tr>`;
-      }).join("")}</tbody></table></div>`;
+      }).join("")}</tbody></table></div>`);
   requestAnimationFrame(() => {
     $$(".dist i").forEach((i) => (i.style.height = Math.max(4, +i.dataset.h) + "%"));
     $$("[data-count]").forEach((el) => countUp(el, +el.dataset.count, 900, +(el.dataset.dec || 0)));
@@ -6407,7 +6459,7 @@ async function renderLlama(refresh = true) {
   const tooBig = vram && mode === "gpu" && sizeSel > vram * 0.85;
   const running = s.running || [];
   const autoInstall = checkingAutoInstall();
-  box.innerHTML = `
+  PVI18n.renderHTML(box, () => `
     <p class="small" style="margin:0 0 12px;max-width:85ch">${autoInstall ? checkingText("Приложение само скачает и запустит llama.cpp. От вас — папка с моделями (.gguf), длина контекста и какие модели запустить. Первая выбранная модель станет основной, остальные будут перепроверять каждую работу.", "The app can download and start llama.cpp. Select a GGUF model folder, context window and models. The first is primary; the others review each submission.") : checkingText("Установите llama.cpp для своей системы и выберите папку с llama-server, затем папку с моделями GGUF.", "Install llama.cpp for your system, choose the folder containing llama-server, then choose your GGUF model folder.")}</p>
     <div class="ll-row"><b>${checkingText("1. Программа llama.cpp", "1. llama.cpp program")}</b>
       <div>${s.bin ? `<span class="chip ok">${checkingText("найдена", "Found")}</span> <span class="small muted">${esc(s.bin)}</span>` : `<span class="chip warn">${checkingText("не установлена", "Not installed")}</span>`}</div>
@@ -6447,7 +6499,7 @@ async function renderLlama(refresh = true) {
       ${running.length || LL.busy ? `<button class="btn ghost danger" id="llStop">${checkingText("Остановить llama.cpp", "Stop llama.cpp")}</button>` : ""}
     </div>
     <div id="llProg" class="small" style="margin-top:10px">${LL.msg ? `${LL.busy ? `<span class="spinner" style="width:14px;height:14px;border-width:2px;vertical-align:-2px;margin-right:6px"></span>` : ""}${esc(LL.msg)}${LL.pct != null ? `<div class="bar" style="margin-top:6px"><i style="width:${LL.pct}%"></i></div>` : ""}` : ""}</div>
-    ${running.length ? `<div class="ll-running">${running.map((r, i) => `<div><span class="dot ok"></span><b>${i ? checkingText("проверяющая", "reviewer") : checkingText("основная", "primary")}</b> ${esc(r.model)} <span class="muted small">${checkingText("порт", "port")} ${r.port} ${checkingText("• контекст", "• context")} ${fmtN(r.ctx)}</span> <a href="#" data-lllog="${esc(r.log)}" class="small">${checkingText("журнал", "log")}</a></div>`).join("")}</div>` : ""}`;
+    ${running.length ? `<div class="ll-running">${running.map((r, i) => `<div><span class="dot ok"></span><b>${i ? checkingText("проверяющая", "reviewer") : checkingText("основная", "primary")}</b> ${esc(r.model)} <span class="muted small">${checkingText("порт", "port")} ${r.port} ${checkingText("• контекст", "• context")} ${fmtN(r.ctx)}</span> <a href="#" data-lllog="${esc(r.log)}" class="small">${checkingText("журнал", "log")}</a></div>`).join("")}</div>` : ""}`);
 
   const saveLl = (patch) => saveSettings({ llama: { ...(settings().llama || {}), ...patch } });
   if (autoInstall) $("#llInstall").onclick = async () => {
@@ -6668,7 +6720,7 @@ function mwsSettingsHtml() {
 function bindMwsSettings() {
   const box = $("#sMws");
   if (!box) return;
-  const rerender = () => { box.innerHTML = mwsSettingsHtml(); bindMwsSettings(); };
+  const rerender = () => { PVI18n.renderHTML(box,()=>mwsSettingsHtml()); bindMwsSettings(); };
   $("#mwsGo")?.addEventListener("click", async (e) => {
     const button = e.currentTarget;
     button.disabled = true;
@@ -7309,11 +7361,11 @@ VIEWS.journal = async (v) => {
   if (BlindReview.guard(v,JText("Журнал группы", "Group gradebook"))) return;
   /* @end */
   if (S.state?.journal_read_error && !S.state.vault_locked) {
-    v.innerHTML = emptyArt(JText("Журнал недоступен", "Gradebook unavailable"), JText("Повторите чтение файла или восстановите журнал из резервной копии в настройках.", "Try opening the file again or restore a gradebook backup."));
+    PVI18n.renderHTML(v, () => emptyArt(JText("Журнал недоступен", "Gradebook unavailable"), JText("Повторите чтение файла или восстановите журнал из резервной копии в настройках.", "Try opening the file again or restore a gradebook backup.")));
     journalWarning(S.state);
     return;
   }
-  v.innerHTML = `<div class="page-head"><div>
+  PVI18n.renderHTML(v, () => `<div class="page-head"><div>
       <h1 class="page-title">${JText("Журнал группы", "Group gradebook")}</h1>
       <p class="page-lead">${JText("Оценки за семестр по работам и тестам, свои столбцы (пропуски, посещения), календарь заданий.", "Semester grades, custom columns and attendance")} ${AppModules.full() ? JText("Оценки проверки попадают сюда кнопкой «Записать текущую проверку».", "Use “Record grades” to add reviewed work to the gradebook.") : JText("Вносите оценки вручную или загружайте из Excel и Moodle.", "Enter grades manually or import them from Excel or Moodle.")}</p>
     </div><div class="head-actions">
@@ -7338,14 +7390,14 @@ VIEWS.journal = async (v) => {
       <button class="btn" data-jexp="xlsx">${ICON.down}Excel</button>
       <button class="btn" data-jexp="docx">${ICON.down}Word</button>
     </div></div>
-    <div id="jBody" aria-busy="true"><div class="thinking" role="status"><div class="spinner" aria-hidden="true"></div>${JText("Загружаю журнал…", "Loading gradebook…")}</div></div>`;
+    <div id="jBody" aria-busy="true"><div class="thinking" role="status"><div class="spinner" aria-hidden="true"></div>${JText("Загружаю журнал…", "Loading gradebook…")}</div></div>`);
   $("#jGroups").onclick = openGroups;
   JournalWorkbench.addTools($("#jGroups"));
   groupWorkflowActions(v, [
-    [JText("Ведение журнала", "Manage gradebook"), "#jAdd, #jGroups, #jwTools, #jAttestation, #jImp, #jMoodle"],
-    [JText("Занятия и сроки", "Schedule and deadlines"), "#jCal, #jSched, #jDates"],
-    [JText("Анализ группы", "Group analysis"), "#jTeacherOverview, #jAn"],
-    [JText("Экспорт", "Export"), "#jTeacherExports, [data-jexp]"]
+    [() => JText("Ведение журнала", "Manage gradebook"), "#jAdd, #jGroups, #jwTools, #jAttestation, #jImp, #jMoodle"],
+    [() => JText("Занятия и сроки", "Schedule and deadlines"), "#jCal, #jSched, #jDates"],
+    [() => JText("Анализ группы", "Group analysis"), "#jTeacherOverview, #jAn"],
+    [() => JText("Экспорт", "Export"), "#jTeacherExports, [data-jexp]"]
   ]);
   /* @edition full */
   $("#jMoodle").onclick = () => openMoodleJournal();
@@ -7557,8 +7609,8 @@ function renderJournal() {
     journalCellKey(focused,S.jGroup,focused.matches("td.acell")?"att":"grades"):null;
   const filt = j.filter || {};
   if (!j.groups.length) {
-    body.innerHTML = emptyArt(JText("Журнал пуст", "Gradebook is empty"), !AppModules.checking() ? JText("Добавьте группу и список студентов или загрузите готовый журнал из Excel.", "Add a group and its roster, or import a gradebook.") : JText("Проверьте работы и запишите оценки кнопкой «Записать текущую проверку», загрузите оценки из Moodle или добавьте список группы.", "Review submissions and use “Record grades” to add the results here.")) +
-      `<div style="text-align:center"><button class="btn primary" id="jNewGroup">${JText("Добавить группу", "Add group")}</button></div>`;
+    PVI18n.renderHTML(body, () => emptyArt(JText("Журнал пуст", "Gradebook is empty"), !AppModules.checking() ? JText("Добавьте группу и список студентов или загрузите готовый журнал из Excel.", "Add a group and its roster, or import a gradebook.") : JText("Проверьте работы и запишите оценки кнопкой «Записать текущую проверку», загрузите оценки из Moodle или добавьте список группы.", "Review submissions and use “Record grades” to add the results here.")) +
+      `<div style="text-align:center"><button class="btn primary" id="jNewGroup">${JText("Добавить группу", "Add group")}</button></div>`);
     $("#jNewGroup").onclick = () => editRoster("");
     JournalWorkbench.attachRoster($("#jNewGroup"),"");
     return;
@@ -7568,7 +7620,7 @@ function renderJournal() {
   const assigned = g.assigned_subjects || [];
   const others = [...new Set([...(j.subjects || []), filt.subject].filter(s => s && !assigned.includes(s)))];
   const options = names => names.map(x => `<option value="${esc(x)}" ${x === filt.subject ? "selected" : ""}>${esc(x)}</option>`).join("");
-  const filterBar = `<div class="j-filter">
+  const filterBar = () => `<div class="j-filter">
       <label>${JText("Семестр", "Semester")} <select class="select input sm" id="jfSem"><option value="">${JText("все", "all")}</option>${[...new Set([...(j.semesters || []), ...(S.state?.works || []).map(w => w.semester), filt.semester].filter(Boolean))].map((x) => `<option ${x === filt.semester ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
       <button class="btn sm" id="jfAverages" title="${JText("Посмотреть средние по работам и тестам за один или несколько выбранных семестров", "View assignment and test averages for one or more semesters.")}">${JText("Средние по семестрам…", "Semester averages…")}</button>
       <button class="btn sm ghost" id="jfSemCal" title="${JText("Когда начинается и заканчивается каждый семестр — общий календарь или свой для группы", "Set each semester’s dates in the shared calendar.")}">${JText("Даты семестров…", "Semester dates…")}</button>
@@ -7610,7 +7662,7 @@ function renderJournal() {
     const gr = x?.grade;
     return `<td class="cell" ${keys} data-s="${esc(s.name)}" data-c="${esc(t.code)}" title="${esc(tip)}">${gr != null ? `<span class="gm g${gradeTone(gr)} ${fmtG(gr).length > 3 ? "long" : ""} ${x.violation ? "v" : ""} ${hasFlag(x, "ai_text") ? "f" : ""} ${hasFlag(x, "copy_text") ? "cp" : ""}">${fmtG(gr)}</span>${hasFlag(x, "no_variant") ? `<sup class="nv" title="${JText("в работе не указан вариант", "no variant specified in the submission")}">${JText("в?", "v?")}</sup>` : ""}${x.comment ? `<i class="cm" aria-label="${JText("есть комментарий", "has a comment")}"></i>` : ""}${x.viol_debt || x.rule_debt ? `<sup class="vdebt" title="${esc(x.rule_debt && !x.viol_debt ? `${JText("долг по правилу: «", "outstanding under rule: “")}${(x.rules || []).join("», «")}»` : JText("не зачтено — долг", "not passed; outstanding"))}">${JText("долг", "outstanding")}</sup>` : ""}` : x?.returned ? "" : `<span class="miss ${t.due ? "due" : ""}">—</span>`}${IntegrityLabels.badges(integrity,{compact:true})}</td>`;
   };
-  body.innerHTML = `${filterBar}
+  PVI18n.renderHTML(body, () => `${filterBar()}
     <div class="group-tabs">${j.groups.map((x) => `<button data-g="${esc(x.name)}" class="${x.name === S.jGroup ? "on" : ""}">${esc(x.name || JText("без группы", "no group"))}${x.program ? ` <span class="tab-prog">${esc(x.program)}</span>` : ""} <span class="muted small">${x.students.length}</span></button>`).join("")}
       <button data-g="__new" title="${JText("Добавить группу", "Add group")}">${ICON.plus}</button></div>
     <div class="j-modebar"><div class="seg" id="jMode" role="tablist"><button data-m="grades" class="${S.jMode !== "att" ? "on" : ""}">${JText("Оценки", "Grades")}</button><button data-m="att" class="${S.jMode === "att" ? "on" : ""}">${JText("Посещаемость", "Attendance")}${(g.lessons || []).length ? ` <span class="muted small">${g.lessons.length}</span>` : ""}</button></div><button class="btn ghost sm${(() => { const n = cmPendingCount(j); return n ? " cm-new" : ""; })()}" id="jComments" title="${JText("Что написано в комментариях к оценкам и как это учитывать: долг, ИИ, списывание или не учитывать", "Review grade comments and decide whether to flag outstanding work, AI use or copying, or ignore them.")}">${JText("Комментарии", "Comments")}${(() => { const n = cmPendingCount(j); return n ? ` <span class="badge-n">${n}</span>` : ""; })()}</button><button class="btn ghost sm" id="jRules" title="${JText("Долг за работы с ИИ или списыванием, свои правила по комментарию («не та работа» — долг), уважительная причина в посещаемости, нулевые баллы за тесты", "Set how AI use, copying and comment rules affect outstanding work.")}">${JText("Как считать…", "Calculation rules…")}</button></div>
@@ -7649,7 +7701,7 @@ function renderJournal() {
         ${hid.missing ? "" : `<td>${s.missing ? `<span class="chip warn">${s.missing}</span>` : `<span class="muted">0</span>`}</td>`}
       </tr>`).join("")}</tbody></table></div>
       <p class="small muted j-legend">${JText("ИИ! / Спис.! — записанная отметка; ИИ? / Спис.? — упоминание в комментарии. Источник старой отметки может быть неизвестен; это не подтверждение преподавателем. Нажмите оценку для подробностей. ","AI! / Copy! indicates a recorded flag; AI? / Copy? indicates a feedback mention. The source of a legacy flag may be unknown; this does not establish instructor confirmation. Select a grade for details. ")}<span class="gm g2 v mini">2</span> ${JText("«2» за ИИ или списывание ·", "2 for AI use or copying ·")} <span class="gm g4 f mini">4</span> ${JText("в отзыве (например, из Moodle) упоминается ИИ ·", "feedback (e.g. from Moodle) mentions AI use ·")} <span class="gm g4 cp mini">4</span> ${JText("в отзыве говорится о списывании или чужой работе · «2» без заливки — работа оценена на «2» или не сдана ·", "feedback mentions copying or someone else’s work; an unshaded 2 is an ordinary grade ·")} <span class="nv-l">${JText("в?", "v?")}</span> ${JText("по отзыву не указан вариант ·", "feedback mentions a missing variant ·")} <i class="cm-l"></i> ${JText("есть комментарий (наведите на оценку) ·", "has a comment (hover over the grade) ·")} <span class="miss due">—</span> ${JText("долг: возврат на доработку, есть оценки у других или прошёл срок · положительный балл за тест ниже 2 считается двойкой", "outstanding: returned for revision, already graded for other students or overdue. A positive score")}${j.opts?.tests_min2 ? JText(" · ноль за обычный тест тоже считается «2»", " · a zero on a regular test also counts as 2") : ""}${vdLegend()}${JText(". Щёлкните по заголовку темы, чтобы задать даты, вид, удалить её или поставить «2» несдавшим.", ". Click a topic heading to change dates or type, delete the topic or grade missing work 2.")}</p>`
-      : emptyArt(JText("В группе пока никого", "No students in this group yet"), AppModules.checking() ? JText("Добавьте список группы, запишите проверку или загрузите оценки из Moodle.", "Add a roster, record a review or import grades from Moodle.") : JText("Добавьте список группы или загрузите журнал из Excel.", "Add a roster or import an Excel gradebook."))}`}`;
+      : emptyArt(JText("В группе пока никого", "No students in this group yet"), AppModules.checking() ? JText("Добавьте список группы, запишите проверку или загрузите оценки из Moodle.", "Add a roster, record a review or import grades from Moodle.") : JText("Добавьте список группы или загрузите журнал из Excel.", "Add a roster or import an Excel gradebook."))}`}`);
   if (S.jMode !== "att" && g.students.length) {
     gradeColumns.periods($(".jt thead", body), !!settings().journal_opts?.hide_semester_year);
   }
@@ -10912,7 +10964,7 @@ const THEMES = [
 // У части стилей свои цвета — цветовая схема к ним не применяется.
 const WORK_UI = ["Segoe UI", "Segoe UI Variable Text", "Inter"];
 const STYLES = [
-  { id:"precision", name:"Precision", get note(){return PVI18n.t("точная типографика, светлая плоскость, ясные кнопки и ультрамариновое выделение","precise typography, clean surfaces, clear controls and ultramarine selection");}, palette:true, theme:"auto", ui:["Golos Text","Inter"], head:["Golos Text","Inter"] },
+  { id:"precision", name:"Precision", get note(){return PVI18n.t("номерные шаги, мягкий контур выбора и ультрамарин","numbered steps, a rounded selection and ultramarine accents");}, palette:true, theme:"auto", ui:["Golos Text","Inter"], head:["Golos Text","Inter"] },
   { id: "notebook", get name(){return PVI18n.t("Тетрадь","Notebook");}, get note(){return PVI18n.t("классическая тема с клеткой и красными полями","classic graph paper with red margins");}, palette: true, ui: WORK_UI, head: ["Lora"] },
   { id: "liquid", name: "Liquid Glass", get note(){return PVI18n.t("прозрачное окно в Windows, сплошной фон оценок и отзывов","transparent window on Windows, solid backgrounds for grades and feedback");}, palette: true, ui: WORK_UI, head: WORK_UI },
   { id: "glass", get name(){return PVI18n.t("Стекло","Glass");}, get note(){return PVI18n.t("матовые полупрозрачные панели на цветном фоне","frosted panels over a coloured background");}, palette: true, theme: "lavender", ui: ["Segoe UI Variable Text", "Inter"], head: ["Segoe UI Variable Text", "Inter"] },
@@ -10921,16 +10973,16 @@ const STYLES = [
   { id: "soft", get name(){return PVI18n.t("Мягкий","Soft");}, get note(){return PVI18n.t("объёмные выпуклые и вдавленные формы без рамок","raised and inset controls without borders");}, palette: true, theme: "nord", ui: ["Inter"], head: ["Inter"] },
   { id: "brutal", get name(){return PVI18n.t("Брутализм","Brutalist");}, get note(){return PVI18n.t("толстые рамки, жёсткие тени, жёлтый и оранжевый","heavy borders, sharp shadows, yellow and orange");}, palette: false, dark: false, ui: ["Bahnschrift", "Inter"], head: ["Bahnschrift", "Inter"] },
   { id: "news", get name(){return PVI18n.t("Газета","Newspaper");}, get note(){return PVI18n.t("сепия, засечки, двойные линейки, без скруглений","sepia, serifs, double rules and square corners");}, palette: false, dark: false, ui: ["Georgia", "Cambria", "Lora"], head: ["Georgia", "Cambria", "Lora"] },
-  { id: "terminal", get name(){return PVI18n.t("Терминал","Terminal");}, get note(){return PVI18n.t("чёрный экран, зелёный моноширинный текст","black screen with green monospace text");}, palette: false, dark: true, ui: ["Cascadia Code", "Consolas"], head: ["Cascadia Code", "Consolas"] },
   { id: "neon", get name(){return PVI18n.t("Неон","Neon");}, get note(){return PVI18n.t("ночь, светящиеся контуры и градиенты","glowing outlines and gradients at night");}, palette: false, dark: true, ui: ["Inter"], head: ["Inter"] },
   { id: "archive", get name(){return PVI18n.t("Архив","Archive");}, get note(){return PVI18n.t("картотека, корешки папок и наборные заголовки","index cards, folder spines and letterpress headings");}, palette: true, theme: "folio", ui: ["Golos Text"], head: ["Bitter"] },
-  { id: "orbit", get name(){return PVI18n.t("Орбита","Orbit");}, get note(){return PVI18n.t("круглые кнопки, плавные контуры и рассеянные тени","round buttons, flowing outlines and soft shadows");}, palette: true, theme: "porcelain", ui: ["Golos Text"], head: ["Golos Text"] },
   { id: "draft", get name(){return PVI18n.t("Кульман","Drafting board");}, get note(){return PVI18n.t("точечная сетка, деления линейки и чертёжный шрифт","dotted grid, ruler markings and drafting type");}, palette: true, theme: "observatory", ui: ["Inter"], head: ["JetBrains Mono"] },
 ];
 /** Свои стили: основа — один из готовых стилей, поверх — скругления, тени, рамки, фон листа, плотность, кнопки. */
-const customStyles = () => (settings().custom_styles || []).filter((x) => x && x.id && STYLES.some((b) => b.id === x.base));
+const activeSkinId = id => id === "orbit" || id === "terminal" ? "precision" : id;
+const canonicalStyle = c => c && activeSkinId(c.base) !== c.base ? {...c, base:activeSkinId(c.base)} : c;
+const customStyles = () => (settings().custom_styles || []).map(canonicalStyle).filter((x) => x && x.id && STYLES.some((b) => b.id === x.base));
 const styleOf = (id) => {
-  const b = STYLES.find((x) => x.id === id);
+  const b = STYLES.find((x) => x.id === activeSkinId(id));
   if (b) return b;
   const c = customStyles().find((x) => x.id === id);
   if (c) { const base = STYLES.find((x) => x.id === c.base); return { ...base, id: c.id, name: c.name, note: `${PVI18n.t("свой стиль на основе «","custom style based on «")}${base.name}»`, custom: c, skin: base.id }; }
@@ -10945,7 +10997,7 @@ function installCustomStyleCss() {
 }
 const firstFont = (list) => list.find((f) => fontAvailable(f)) || list[list.length - 1];
 
-const THEME_AUTO = { id: "auto", get name(){return PVI18n.t("Как в системе","System appearance");}, get note(){return PVI18n.t("светлая днём, тёмная — если в системе тёмный режим","follows the system light or dark setting");} };
+const THEME_AUTO = { id: "auto", get name(){return PVI18n.t("Как в системе","System appearance");}, get note(){return PVI18n.t("следует светлому или тёмному оформлению Windows","follows the Windows light or dark setting");} };
 
 // Встроенные гарнитуры помечены built, системные проверяем через fontAvailable.
 const FONTS = [
@@ -10989,7 +11041,7 @@ const FONT_PAIRS = [
   { get name(){return PVI18n.t("Крупный и чёткий","Large and clear");}, ui: "Verdana", head: "Georgia", get note(){return PVI18n.t("хорошо читается","easy to read");} },
   { get name(){return PVI18n.t("Код","Code");}, ui: "Inter", head: "Cascadia Code", get note(){return PVI18n.t("заголовки моноширинные","monospaced headings");} },
   { get name(){return PVI18n.t("Архив","Archive");}, ui: "Golos Text", head: "Bitter", get note(){return PVI18n.t("Golos Text и книжные засечки Bitter","Golos Text with Bitter serif headings");} },
-  { get name(){return PVI18n.t("Орбита","Orbit");}, ui: "Golos Text", head: "Golos Text", get note(){return PVI18n.t("Golos Text для всего интерфейса","Golos Text throughout the interface");} },
+  { get name(){return PVI18n.t("Единый шрифт","Single typeface");}, ui: "Golos Text", head: "Golos Text", get note(){return PVI18n.t("Golos Text для всего интерфейса","Golos Text throughout the interface");} },
   { get name(){return PVI18n.t("Кульман","Drafting board");}, ui: "Inter", head: "JetBrains Mono", get note(){return PVI18n.t("Inter и моноширинный JetBrains Mono","Inter with monospaced JetBrains Mono");} },
 ];
 const FALLBACK = { sans: '"Segoe UI", system-ui, sans-serif', serif: "Georgia, serif", mono: "Consolas, monospace", hand: "cursive" };
@@ -11195,7 +11247,7 @@ function applyTheme(id, styleId = settings().look_style) {
     try {
       const cs = getComputedStyle($("#app") || root);
       const v = (k) => trimText(cs.getPropertyValue(k));
-      localStorage.setItem("bootLook", JSON.stringify({ skin:skinOf(st), dark: !!dark, vars: { cover: v("--cover"), "cover-ink": v("--cover-ink"), accent: v("--ribbon") || v("--pen"), grid: v("--grid") } }));
+      localStorage.setItem("bootLook", JSON.stringify({ skin:skinOf(st), system:id==="auto", dark: !!dark, vars: { cover: v("--cover"), "cover-ink": v("--cover-ink"), accent: v("--ribbon") || v("--pen"), grid: v("--grid") } }));
     } catch (e) { /* хранилище недоступно */ }
   });
 }
@@ -11468,7 +11520,7 @@ function editStyle(c0, done) {
         <label class="field"><span>${PVI18n.t("Матовое стекло:","Frosted glass:")} <b id="csGv">${mattePercent(c.opts.blur)}</b> %</span><input type="range" data-cs="blur" min="0" max="100" step="1" value="${mattePercent(c.opts.blur)}"></label>
       </div>
       ${swHtml("csCaps", !!c.opts.caps, PVI18n.t("Заголовки прописными буквами","Uppercase headings"), "")}
-      <p class="small muted" style="margin:0">${PVI18n.t("Цвета берутся из выбранной цветовой схемы (у стилей «Брутализм», «Газета», «Терминал», «Неон» — свои цвета основы), шрифты — из раздела «Шрифты».","Colours come from the selected palette. Brutalist, Newspaper, Terminal and Neon have fixed colours. Fonts are set in the Fonts section.")}</p>
+      <p class="small muted" style="margin:0">${PVI18n.t("Цвета берутся из выбранной цветовой схемы (у стилей «Брутализм», «Газета», «Неон» — свои цвета основы), шрифты — из раздела «Шрифты».","Colours come from the selected palette. Brutalist, Newspaper and Neon have fixed colours. Fonts are set in the Fonts section.")}</p>
     </div>
     <div class="modal-foot"><span style="flex:1"></span><button class="btn ghost" id="csNo">${PVI18n.t("Отмена","Cancel")}</button><button class="btn primary" id="csOk">${isNew ? PVI18n.t("Создать","Create") : PVI18n.t("Сохранить","Save")}</button></div></div>`;
   document.body.appendChild(m);
@@ -11582,10 +11634,10 @@ async function importLook() {
       patch.theme = t.id;
     }
   } else if (j.theme === THEME_AUTO.id || THEMES.some((t) => t.id === j.theme)) patch.theme = j.theme;
-  if (j.style && STYLES.some((x) => x.id === j.style)) patch.look_style = j.style;
+  if (j.style && STYLES.some((x) => x.id === activeSkinId(j.style))) patch.look_style = activeSkinId(j.style);
   if (Number.isFinite(j.glass_percent)) patch.ui = { glass_percent: glassAmount(j.glass_percent) };
   // свой стиль (из «Экспорт оформления» или «Экспорт стиля»)
-  const cs = j.custom_style;
+  const cs = canonicalStyle(j.custom_style);
   if (cs && typeof cs === "object" && STYLES.some((x) => x.id === cs.base)) {
     const mine = settings().custom_styles || [];
     const same = mine.find((x) => x.name === cs.name && x.base === cs.base && JSON.stringify(x.opts || {}) === JSON.stringify(cs.opts || {}));
@@ -12437,7 +12489,7 @@ function bindPerf(box) {
     const saved=!Object.keys(changes).length || await saveSettings(changes);
     applyPerfUi();
     const open = $("#pfMore")?.open;
-    box.innerHTML = perfHtml2();
+    PVI18n.renderHTML(box, () => perfHtml2());
     if (open) $("#pfMore").open = true;
     bindPerf(box);
     if (saved && toastText) toast(toastText);
@@ -12471,13 +12523,13 @@ function vaultEnabledModal(code, after, withPassword = false) {
 async function renderVault(box) {
   if (!box) return;
   let v;
-  try { v = await api("vault_status"); } catch (e) { box.innerHTML = `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3><p class="small muted">${esc(uiBackendText(e))}</p>`; return; }
+  try { v = await api("vault_status"); } catch (e) { PVI18n.renderHTML(box, () => `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3><p class="small muted">${esc(uiBackendText(e))}</p>`); return; }
   const file = v.mode === "file";
   S.vault = v;
   if (!v.on && !v.locked) {
-    box.innerHTML = `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3>
+    PVI18n.renderHTML(box, () => `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3>
       <div class="ev"><span class="w weak"></span><div><b>${PVI18n.t("Шифрование выключено.","Encryption is off.")}</b> ${PVI18n.t("Работы, журнал и результаты проверки хранятся обычными файлами. Включите шифрование, если за компьютером работают другие люди или посторонние могут получить к нему доступ.","Submissions, gradebooks and results are stored as ordinary files. Enable encryption if other people use this computer or might gain access to it.")}</div></div>
-      <div class="section-actions"><button class="btn sm" id="vOn">${PVI18n.t("Включить шифрование…","Enable encryption…")}</button></div>`;
+      <div class="section-actions"><button class="btn sm" id="vOn">${PVI18n.t("Включить шифрование…","Enable encryption…")}</button></div>`);
     $("#vOn", box).onclick = async () => {
       if (!(await askConfirm(PVI18n.t("Файлы студентов в папке приложения будут зашифрованы. Сохраните код восстановления отдельно: он понадобится, например, на новом компьютере или после переустановки системы. Выключить шифрование можно в этом разделе.","The app will encrypt the student data in its folder. Keep the recovery code shown after enabling encryption separately from this device. You can turn encryption off here later."), { ok: PVI18n.t("Включить","Enable") }))) return;
       try {
@@ -12490,7 +12542,7 @@ async function renderVault(box) {
     };
     return;
   }
-  box.innerHTML = `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3>
+  PVI18n.renderHTML(box, () => `<h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3>
     ${v.locked ? `<div class="ev"><span class="w strong"></span><div><b>${PVI18n.t("Данные зашифрованы и не открыты.","The data is encrypted and locked.")}</b> ${PVI18n.t("Работы, журнал и результаты не видны, пока вы не откроете их файлом ключа или кодом восстановления.","Submissions, the gradebook and results are hidden until you unlock them with a key file or recovery code.")}</div></div><button class="btn primary sm" id="vUnlock" style="justify-self:start">${PVI18n.t("Открыть данные…","Unlock data…")}</button>` : `
     <div class="ev"><span class="w ok"></span><div><b>${PVI18n.t("Персональные данные хранятся зашифрованными","Personal data is encrypted")}</b> ${PVI18n.t("(AES-256-GCM для новых хранилищ, ChaCha20-Poly1305 для прежних): работы и их файлы из Moodle, результаты проверки, журнал групп, архив, кэш, страницы-картинки, резервные копии. Зашифровано файлов:","(AES-256-GCM for new vaults, ChaCha20-Poly1305 for older vaults). This includes submissions and Moodle files, grades, gradebooks, archives, caches, page images and backups. Encrypted files:")} ${v.encrypted}${v.plain ? `${PVI18n.t(", ещё не зашифровано:",", not yet encrypted:")} ${v.plain} <button class="btn sm ghost" id="vNow">${PVI18n.t("Зашифровать сейчас","Encrypt now")}</button>` : ""}${PVI18n.t(". Файл, открытый в Word из приложения, — временная расшифрованная копия; она удаляется при выходе.",". Opening a file in Word creates a temporary decrypted copy, which is deleted when the app exits.")}</div></div>
     ${v.password ? `<div class="ev"><span class="w ok"></span><div><b>${PVI18n.t("Пароль входа включён.","A sign-in password is enabled.")}</b> ${PVI18n.t("Данные открываются только после пароля — при запуске и после блокировки (кнопка «Заблокировать» внизу слева, Ctrl+L).","Enter your password on startup and after locking the app (Lock at the bottom left, Ctrl+L).")}${v.key_file_plain ? ` <b>${PVI18n.t("Внимание:","Warning:")}</b> ${PVI18n.t("файл ключа «","key file «")}${esc(v.key_file)}${PVI18n.t("» — без пароля; смените ключ шифрования (кнопка «Сменить пароль…» → «Сменить ключ»).","» has no password. Rotate the encryption key under Change password → Change encryption key.")}` : ""}</div></div>
@@ -12504,7 +12556,7 @@ async function renderVault(box) {
     <p class="small muted" style="margin:0">${file ? PVI18n.t("Приложение ищет файл ключа там, куда вы его сохранили, и в корне каждой флешки. Нет файла — данные не открываются (работы, журнал не видны), пока вы не вставите флешку или не укажете файл.","The app checks the saved key path and supported removable drives. If the file is unavailable, the data stays locked until you reconnect the drive or select the file.") : v.password ? PVI18n.t("Ключ хранится в папке данных, зашифрованный паролем. Без пароля его не открыть ни на этом, ни на другом компьютере.","The key is protected by your password in the data folder. It cannot be used without the password on any computer.") : PVI18n.t("Автоматическая разблокировка использует защищённое хранилище вашей системы. Для другого пользователя, устройства или после переустановки системы нужен файл ключа или код восстановления.","Automatic unlock uses your system key store. Other accounts, computers and system reinstalls need the key file or recovery code.")}</p>
     <div class="ev"><span class="w ${v.key_file_ok ? "ok" : "medium"}"></span><div>${PVI18n.t("Файл ключа:","Key file:")} ${v.key_file ? `<a href="#" id="vKeyShow">${esc(v.key_file)}</a>${v.key_file_ok ? "" : ` — <b>${PVI18n.t("не найден","not found")}</b>`}` : `<b>${PVI18n.t("ещё не сохранён","not yet saved")}</b>`}${PVI18n.t(". Им открываются данные на новом компьютере, резервные копии и файлы переноса. Храните его отдельно от компьютера (флешка, сейф) и никому не передавайте.",". This key unlocks data on another computer, backups and transfer files. Keep it away from this computer and never share it.")}</div></div>
     <div class="section-actions"><button class="btn sm" id="vSave">${ICON.down}${PVI18n.t("Сохранить файл ключа…","Save key file…")}</button><button class="btn sm ghost" id="vCode">${PVI18n.t("Показать код восстановления","Show recovery code")}</button></div>
-    <div class="section-actions"><button class="btn sm ghost danger" id="vOff">${PVI18n.t("Выключить шифрование…","Disable encryption…")}</button></div>`}`;
+    <div class="section-actions"><button class="btn sm ghost danger" id="vOff">${PVI18n.t("Выключить шифрование…","Disable encryption…")}</button></div>`}`);
   $("#vUnlock", box)?.addEventListener("click", () => (v.password ? showLockScreen() : openVaultUnlock()));
   $("#vOff", box)?.addEventListener("click", async () => {
     if (!(await askConfirm(PVI18n.t("Все зашифрованные файлы в папке приложения станут обычными, ключ, пароль входа и блокировка отключатся. Прежние файл ключа и код восстановления больше не понадобятся.","Encrypted application files will become ordinary files. The key, sign-in password and locking will be disabled. You will no longer need the old key file or recovery code."), { ok: PVI18n.t("Выключить шифрование","Disable encryption") }))) return;
@@ -12832,8 +12884,7 @@ async function takeSubjectRequest() {
 }
 /* @end */
 
-// Render chrome and newly opened screens in the selected language. Do not reload the
-// webview or replace a live editing surface: it may contain an unsaved review or chat.
+// Смена языка обновляет подписанные узлы на месте: не входим в раздел повторно.
 function uiBackendText(value){
   return typeof PVBackendMessages==="undefined"?String(value):PVBackendMessages.translate(value);
 }
@@ -12841,9 +12892,16 @@ async function saveUiLanguage(lang) {
   if(lang!=="ru" && lang!=="en")return false;
   if(!await saveSettings({ui_language:lang},true,false))return false;
   PVI18n.setLanguage(lang);
-  updateRail();renderSetState();
   return true;
 }
+window.addEventListener("pv-languagechange",()=>{
+  if(!S.state)return;
+  updateRail();renderSetState();
+  $$(".step").forEach(step=>{const label=$(".step-t",step)?.textContent;if(label)step.title=label;});
+  moveRibbon();
+  $("#sSectionJump")?.refreshLanguage?.();
+  const picker=$("#sLanguage");if(picker)picker.value=PVI18n.getLanguage();
+});
 // Request a password before the first write on platforms without Windows account protection.
 function getVaultEnableArgs(){
   if(!portablePasswordVault())return Promise.resolve({});
@@ -12868,23 +12926,20 @@ function portablePasswordVault(){
 }
 function languageSettingsHtml(){
   const en=PVI18n.getLanguage()==="en";
-  return `<section class="set-sec"><label class="field"><b>Язык / Language</b><select class="select input" id="sLanguage"><option value="ru" lang="ru" ${en?"":"selected"}>Русский</option><option value="en" lang="en" ${en?"selected":""}>English</option></select></label><p class="small muted">${PVI18n.t("Язык интерфейса. Открытая работа не перезагрузится: её подписи сменятся при следующем открытии. Текст работ и оценки не изменятся.","Interface language. The current workspace will not reload; reopen it to update its labels. Submission text and grades stay unchanged.")}</p></section>`;
+  return `<section class="set-sec"><label class="field"><b>Язык / Language</b><select class="select input" id="sLanguage"><option value="ru" lang="ru" ${en?"":"selected"}>Русский</option><option value="en" lang="en" ${en?"selected":""}>English</option></select></label><p class="small muted">${PVI18n.t("Подписи меняются сразу. Открытая работа, введённый текст и оценки сохраняются.","Labels change immediately. Your open submission, unsaved text and grades stay in place.")}</p></section>`;
 }
 function openSettings(options) {
   return withPendingAction("settings", PVI18n.t("Открываю настройки…","Opening settings…"), () => loadSettings(options));
 }
-async function loadSettings({ installSubject = false, languageOpener = null } = {}) {
+async function loadSettings({ installSubject = false } = {}) {
   const st = settings();
   const tray = st.tray || {};
   const desk = !!TAURI;
   let auto = { supported: false, enabled: false, minimized: true };
   let info = {};
   try { [auto, info] = await Promise.all([api("autostart", { action: "get" }), appInfoRequest()]); } catch (e) { /* не страшно */ }
-  if(languageOpener && (!languageOpener.isConnected || !$("#drawer").classList.contains("on")))return;
-  // Preserve settings search/input drafts rather than saving unfinished edits on locale change.
-  const drafts=languageOpener?Array.from($("#drawerBody").querySelectorAll('input:not([type]),input[type=text],textarea')).filter(e=>e.id).map(e=>[e.id,e.value]):[];
   const sw = (id, on, title, small, dis = false) => `<label class="switch ${dis ? "dis" : ""}"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${dis ? "disabled" : ""}><span class="track"></span><span class="lbl"><b>${title}</b>${small ? `<small>${small}</small>` : ""}</span></label>`;
-  openDrawer(`
+  openDrawer(() => `
     <h2>${PVI18n.t("Настройки","Settings")}</h2>
     ${languageSettingsHtml()}
     ${st.enterprise_policy?.managed || st.enterprise_policy?.portable ? `<div class="set-sec" id="sEnterprise"><h3>${PVI18n.t("Управление развёртыванием","Deployment management")}</h3>
@@ -12906,6 +12961,10 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
     </div>
     <div class="set-sec" id="sVault"><h3>${PVI18n.t("Приватность и шифрование","Privacy and encryption")}</h3><p class="small muted">${PVI18n.t("Загрузка…","Loading…")}</p></div>
     <div class="set-sec"><h3>${PVI18n.t("Внешний вид","Appearance")}</h3>
+      ${skinOf(styleOf(st.look_style))==="precision" ? `<label class="field"><span>${PVI18n.t("Тема приложения","App theme")}</span><select class="select" id="sPrecisionTheme">
+        ${[["auto",PVI18n.t("Как в системе","Use system setting")],["precision-light",PVI18n.t("Светлая","Light")],["precision-dark",PVI18n.t("Тёмная","Dark")],
+          ...(!["auto","precision-light","precision-dark"].includes(st.theme)?[[st.theme,allThemes().find(t=>t.id===st.theme)?.name || PVI18n.t("Выбранная палитра","Selected palette")]]:[])]
+          .map(([value,label])=>`<option value="${esc(value)}" ${value===st.theme?"selected":""}>${esc(label)}</option>`).join("")}</select></label>` : ""}
       <button class="btn sm" id="sLook" style="justify-self:start">${PVI18n.t("Темы и шрифты…","Themes and fonts…")}</button>
       ${sw("sAnim", st.animations !== false, PVI18n.t("Анимации","Animations"), PVI18n.t("Переходы учитывают системную настройку анимаций.","Transitions follow the system's animation preference."))}
     </div>
@@ -13017,6 +13076,11 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
     selector.id = "sSectionJump"; selector.className = "select input";
     selector.add(new Option(PVI18n.t("Выберите раздел…", "Choose a section…"), ""));
     sections.forEach((section, i)=>selector.add(new Option(headingOf(section).textContent.trim(), String(i))));
+    selector.refreshLanguage = () => {
+      caption.textContent=PVI18n.t("Перейти к разделу","Jump to section");
+      selector.options[0].textContent=PVI18n.t("Выберите раздел…","Choose a section…");
+      sections.forEach((section,i)=>{selector.options[i+1].textContent=headingOf(section)?.textContent.trim()||"";});
+    };
     selector.onchange = () => {
       if (selector.value === "") return;
       const section = sections[Number(selector.value)];
@@ -13025,13 +13089,11 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
       if (!heading?.isConnected) return;
       heading.tabIndex = -1;
       heading.focus({preventScroll:true});
-      const offset = heading.getBoundingClientRect().top - body.getBoundingClientRect().top;
-      body.scrollTop += offset - jump.offsetHeight - 14;
+      heading.scrollIntoView({block:"start", inline:"nearest", behavior:"instant"});
     };
     jump.append(caption, selector);
-    body.querySelector("h2")?.after(jump);
+    mountSettingsFrame(body, jump);
   }
-  for(const [id,value] of drafts){const el=document.getElementById(id);if(el && $("#drawerBody").contains(el))el.value=value;}
   if(st.enterprise_policy?.allow_updates===false){for(const id of ["#sUpd","#sUpdNow"])if($(id))$(id).disabled=true;}
   if(st.enterprise_policy?.allow_enable_autostart===false){if($("#sAuto")&&!auto.enabled)$("#sAuto").disabled=true;if($("#sAutoMin"))$("#sAutoMin").disabled=true;}
   if(st.enterprise_policy?.allow_diagnostics===false&&$("#diagnosticOpen"))$("#diagnosticOpen").disabled=true;
@@ -13041,14 +13103,15 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
     try{await api("enterprise_audit_clear",{confirmed:true});toast(PVI18n.t("Административный журнал очищен","Admin log cleared"));}catch(e){toast(uiBackendText(e),"err");}
   });
   const picker=$("#sLanguage");
-  if(languageOpener)picker.focus({preventScroll:true});
   picker.onchange=async()=>{
-    picker.disabled=true;
-    try{
-      if(await saveUiLanguage(picker.value))await loadSettings({languageOpener:picker});
-      else picker.value=PVI18n.getLanguage();
-    }finally{if(picker.isConnected)picker.disabled=false;}
+    if(picker.dataset.saving){picker.value=picker.dataset.saving;return;}
+    const lang=picker.value;
+    picker.dataset.saving=lang;picker.setAttribute("aria-busy","true");
+    try{await saveUiLanguage(lang);}
+    finally{delete picker.dataset.saving;picker.removeAttribute("aria-busy");picker.value=PVI18n.getLanguage();}
   };
+  const systemTheme = $("#sPrecisionTheme");
+  if(systemTheme) systemTheme.onchange = () => setTheme(systemTheme.value);
   $("#sLook").onclick = () => { closeDrawer(); openLook(); };
   /* @edition checking */
   $("#sChatLayout")?.addEventListener("change",async e=>{const el=e.currentTarget;if(!await saveSettings({chat_layout:el.value}))el.value=settings().chat_layout==="window"?"window":"docked";});
@@ -13133,7 +13196,7 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
     try{
       const data=await api("workspace_backup_list");
       if(!list.isConnected)return;
-      list.innerHTML=data.list.length?data.list.map(v=>`<div class="bk-row"><b>${esc(new Date(v.at*1000).toLocaleString(PVI18n.getLanguage()==="en"?"en-US":"ru-RU"))}</b><span class="small muted" style="overflow-wrap:anywhere">${esc(v.name)} · ${(Number(v.bytes)/1048576).toFixed(2)} MiB</span></div>`).join(""):`<p class="small muted">${PVI18n.t("Автокопий пока нет.","No automatic backups yet.")}</p>`;
+      PVI18n.renderHTML(list, () => data.list.length?data.list.map(v=>`<div class="bk-row"><b>${esc(new Date(v.at*1000).toLocaleString(PVI18n.getLanguage()==="en"?"en-US":"ru-RU"))}</b><span class="small muted" style="overflow-wrap:anywhere">${esc(v.name)} · ${(Number(v.bytes)/1048576).toFixed(2)} MiB</span></div>`).join(""):`<p class="small muted">${PVI18n.t("Автокопий пока нет.","No automatic backups yet.")}</p>`);
       button.disabled=!data.dir;button.onclick=()=>api("open_path",{path:data.dir}).catch(e=>toast(String(e),"err"));
     }catch(e){if(list.isConnected)list.textContent=uiBackendText(e);}
   });
@@ -13143,9 +13206,9 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
   const bkRender = (list) => {
     if (!backupBox.isConnected) return;
     const fmtDay = (n) => n.split("-").reverse().join(".");
-    backupBox.innerHTML = list.length ? list.map((b) => b.error
+    PVI18n.renderHTML(backupBox, () => list.length ? list.map((b) => b.error
       ? `<div class="bk-row"><b>${esc(fmtDay(b.name))}</b><span class="small">${PVI18n.t("Копия недоступна:","Backup unavailable:")} ${esc(b.error)}</span></div>`
-      : `<div class="bk-row"><b>${esc(fmtDay(b.name))}</b><span class="small muted">${PVI18n.t("работ:","submissions:")} ${b.works}${PVI18n.t(", оценок в журнале:",", gradebook grades:")} ${b.journal}</span><button class="btn sm ghost" data-bk="${esc(b.name)}">${PVI18n.t("Восстановить","Restore")}</button></div>`).join("") : `<p class="small muted">${PVI18n.t("Копий пока нет.","No backups yet.")}</p>`;
+      : `<div class="bk-row"><b>${esc(fmtDay(b.name))}</b><span class="small muted">${PVI18n.t("работ:","submissions:")} ${b.works}${PVI18n.t(", оценок в журнале:",", gradebook grades:")} ${b.journal}</span><button class="btn sm ghost" data-bk="${esc(b.name)}">${PVI18n.t("Восстановить","Restore")}</button></div>`).join("") : `<p class="small muted">${PVI18n.t("Копий пока нет.","No backups yet.")}</p>`);
     $$("[data-bk]",backupBox).forEach((x) => (x.onclick = async () => {
       if(backupBusy || pendingActions.has("backup-restore") || pendingActions.has("backup-now")) return;
       backupBusy=true;x.disabled=true;
@@ -13164,7 +13227,7 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
   let bkDir = "";
   Batch.history();
   api("backups").then((r) => { bkDir = r.dir; bkRender(r.list); }).catch(e => {
-    if(backupBox.isConnected) backupBox.innerHTML = `<p class="small" role="status">${PVI18n.t("Не удалось загрузить список копий:","Could not load backup list:")} ${esc(uiBackendText(e))}</p>`;
+    if(backupBox.isConnected) PVI18n.renderHTML(backupBox, () => `<p class="small" role="status">${PVI18n.t("Не удалось загрузить список копий:","Could not load backup list:")} ${esc(uiBackendText(e))}</p>`);
   });
   const manualBackup = async () => {
     if(backupBusy || pendingActions.has("backup-now") || pendingActions.has("backup-restore")) return;
@@ -13248,19 +13311,19 @@ async function loadSettings({ installSubject = false, languageOpener = null } = 
   });
   api("portable_info").then((pi) => {
     if (!pi.standard && !pi.portable && $("#sDataStd")) {
-      ($("#sDataStd") || {}).innerHTML = `<button class="btn sm ghost" id="sDataBack">${PVI18n.t("Вернуть стандартную","Restore default")}</button>`;
+      PVI18n.renderHTML($("#sDataStd"), () => `<button class="btn sm ghost" id="sDataBack">${PVI18n.t("Вернуть стандартную","Restore default")}</button>`);
       $("#sDataBack").onclick = async () => { if (await askConfirm(PVI18n.t("Вернуть данные в стандартную папку приложения? Текущие данные скопируются туда.","Copy the current data back to the default application data folder?"))) moveData("", true); };
     }
     const box = $("#sPortable");
     if (!box) return;
-    box.innerHTML = pi.portable
+    PVI18n.renderHTML(box, () => pi.portable
       ? `<div class="ev"><span class="w ok"></span><div><b>${PVI18n.t("Переносной режим включён","Portable mode enabled")}</b>${PVI18n.t(": данные лежат рядом с программой —",": data is stored next to the application:")} ${esc(pi.data_dir)}<small>${PVI18n.t("Скопируйте программу вместе с папкой «Данные» на флешку — и работайте на любом компьютере.","Copy the program and its data folder onto a USB drive to use a compatible computer.")}</small></div></div>`
-      : `<p class="small muted" style="margin:8px 0 4px"><b>${PVI18n.t("Переносной режим","Portable mode")}</b> ${PVI18n.t("— программа и все данные в одной папке, например на флешке: работа в колледже и дома без экспорта и импорта.","keeps the application and its data in one folder, for example on a USB drive, so you can switch between compatible computers without exporting and importing.")}</p><button class="btn sm" id="sPortGo">${PVI18n.t("Сделать переносной…","Make portable…")}</button>`;
-    if(st.enterprise_policy?.portable){box.innerHTML=`<p class="small muted">${PVI18n.t("Изолированный portable-профиль. Смените путь только после закрытия программы.","Isolated portable profile. Change the path only after closing the application.")}</p>`;}
+      : `<p class="small muted" style="margin:8px 0 4px"><b>${PVI18n.t("Переносной режим","Portable mode")}</b> ${PVI18n.t("— программа и все данные в одной папке, например на флешке: работа в колледже и дома без экспорта и импорта.","keeps the application and its data in one folder, for example on a USB drive, so you can switch between compatible computers without exporting and importing.")}</p><button class="btn sm" id="sPortGo">${PVI18n.t("Сделать переносной…","Make portable…")}</button>`);
+    if(st.enterprise_policy?.portable){PVI18n.renderHTML(box, () => `<p class="small muted">${PVI18n.t("Изолированный portable-профиль. Смените путь только после закрытия программы.","Isolated portable profile. Change the path only after closing the application.")}</p>`);}
     if(st.enterprise_policy?.allow_portable===false&&$("#sPortGo"))$("#sPortGo").disabled=true;
     $("#sPortGo")?.addEventListener("click", async () => {
       if (!(await askConfirm(`${PVI18n.t("Скопировать данные в папку «Данные» рядом с программой (","Copy the data into the data folder next to the program (")}${pi.exe_dir}${PVI18n.t(")? После перезапуска приложение будет работать с ними. Затем скопируйте программу вместе с папкой «Данные» на флешку. Работы студентов, лежащие вне папки данных, на другом компьютере откроются, только если взять их с собой (экспорт с файлами).",")? The app will use it after restart. Copy the program and the data folder to the USB drive together. For submissions outside the data folder, include their source files when exporting.")}`))) return;
-      try { const r = await uiRequest(PVI18n.t("Создаю переносную папку данных…","Creating portable data folder…"),"portable_enable"); toast(`${PVI18n.t("Готово: скопировано файлов","Done. Files copied:")} ${r.files}${PVI18n.t(". Перезапустите приложение.",". Restart the application.")}`); box.innerHTML = `<div class="ev"><span class="w ok"></span><div>${PVI18n.t("Данные скопированы в","Data copied to")} ${esc(r.dir)}${PVI18n.t(". Перезапустите приложение — оно начнёт работать с ними.",". Restart the application to use it.")}</div></div>`; } catch (e) { toast(uiBackendText(e), "err"); }
+      try { const r = await uiRequest(PVI18n.t("Создаю переносную папку данных…","Creating portable data folder…"),"portable_enable"); toast(`${PVI18n.t("Готово: скопировано файлов","Done. Files copied:")} ${r.files}${PVI18n.t(". Перезапустите приложение.",". Restart the application.")}`); PVI18n.renderHTML(box, () => `<div class="ev"><span class="w ok"></span><div>${PVI18n.t("Данные скопированы в","Data copied to")} ${esc(r.dir)}${PVI18n.t(". Перезапустите приложение — оно начнёт работать с ними.",". Restart the application to use it.")}</div></div>`); } catch (e) { toast(uiBackendText(e), "err"); }
     });
   }).catch(() => {});
   const bkSet = (patch) => saveSettings({ backup: { ...(settings().backup || {}), ...patch } });
@@ -13371,9 +13434,8 @@ async function startApp(features) {
   const startView = settings().first_run_route;
   go(["tasks", "journal"].includes(startView) && AppModules.allowed(startView) ? startView : AppModules.home());
   splashDone();
-  /* @edition checking */
-  if (AppModules.checking()) extractPdfs();
-  /* @end */
+  // Открытие профиля восстанавливает очередь, но не запускает проверку.
+  // PDF и фотографии готовим при явном импорте или проверке.
   // данные зашифрованы, а ключ не открылся (другой компьютер, нет флешки с ключом)
   $("#lockBtn")?.addEventListener("click", () => lockNow());
   document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && (e.key === "l" || e.key === "д" || e.code === "KeyL") && (S.state?.vault_pw || S.vault?.mode === "file")) { e.preventDefault(); lockNow(); } });

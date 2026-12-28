@@ -24,6 +24,57 @@ public static class EditionWindow {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder text, int count);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out Rect r);
+    [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref Point p);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out Rect r);
+    [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr h, Visit visit, IntPtr param);
+    [DllImport("user32.dll")] static extern IntPtr GetParent(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int height, uint flags);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    // Проверяем границы самого HWND, а не только доступность кнопок в DOM.
+    // Сравниваем с клиентской областью текущего окна в физических пикселях.
+    public static void ExpectFit(IntPtr host) {
+        IntPtr prev=SetThreadDpiAwarenessContext(new IntPtr(-4)); // per-monitor aware v2
+        if(prev==IntPtr.Zero) throw new InvalidOperationException("Failed to enable physical-pixel measurements");
+        try {
+            var timer=System.Diagnostics.Stopwatch.StartNew();
+            string last="";
+            do {
+                Rect client; Point origin=new Point();
+                if(!GetClientRect(host,out client) || !ClientToScreen(host,ref origin))
+                    throw new InvalidOperationException("Cannot measure host client");
+                int shown=0; bool fits=false; string actual="none";
+                EnumChildWindows(host,(h,_)=>{
+                    if(GetParent(h)!=host || !IsWindowVisible(h)) return true;
+                    var cls=new StringBuilder(128); GetClassName(h,cls,cls.Capacity);
+                    if(cls.ToString()!="WRY_WEBVIEW") return true;
+                    shown++; Rect view;
+                    if(GetWindowRect(h,out view)) {
+                        int dx=view.L-origin.X, dy=view.T-origin.Y;
+                        int dw=view.R-view.L-client.R, dh=view.B-view.T-client.B;
+                        actual=String.Format("offset=({0},{1}) size delta=({2},{3})",dx,dy,dw,dh);
+                        fits=Math.Abs(dx)<=1 && Math.Abs(dy)<=1 && Math.Abs(dw)<=1 && Math.Abs(dh)<=1;
+                    }
+                    return true;
+                },IntPtr.Zero);
+                if(shown==1 && fits && client.R>0 && client.B>0) return;
+                last=String.Format("client={0}x{1} visible WebViews={2} {3}",client.R,client.B,shown,actual);
+                System.Threading.Thread.Sleep(60);
+            } while(timer.Elapsed.TotalSeconds<8);
+            throw new InvalidOperationException("WebView does not cover its host: "+last);
+        } finally { SetThreadDpiAwarenessContext(prev); }
+    }
+    public static void MoveFloating(IntPtr h) {
+        // Разносим окна, даже если на маленьком экране их исходные позиции совпали.
+        if(!SetWindowPos(h,IntPtr.Zero,141,93,0,0,0x15)) throw new InvalidOperationException("Could not move floating host");
+    }
+    public static void Maximize(IntPtr h) {
+        ShowWindowAsync(h,3);
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        while(!IsZoomed(h) && timer.Elapsed.TotalSeconds<10) System.Threading.Thread.Sleep(50);
+        if(!IsZoomed(h)) throw new InvalidOperationException("Host did not maximize");
+    }
     public static string Candidates { get; private set; }
     [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr h,int command);
     [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
@@ -41,6 +92,12 @@ public static class EditionWindow {
     }
     public static void Minimize(IntPtr h) { ShowWindowAsync(h,6); WaitState(h,true); }
     public static void Restore(IntPtr h) { ShowWindowAsync(h,9); WaitState(h,false); }
+    public static void Unmaximize(IntPtr h) {
+        Restore(h);
+        var timer=System.Diagnostics.Stopwatch.StartNew();
+        while(IsZoomed(h) && timer.Elapsed.TotalSeconds<10) System.Threading.Thread.Sleep(50);
+        if(IsZoomed(h)) throw new InvalidOperationException("Host did not leave maximized state");
+    }
     public static void ExpectRestored(IntPtr h) { WaitState(h,false); }
     public static void MinimizeRestore(IntPtr h) { Minimize(h); Restore(h); }
     public static int VisibleCount(uint pid, string title) {
@@ -222,8 +279,14 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                 } else {
                     if (!$assistantButton) { throw 'Кнопка ИИ отсутствует в checking-only' }
                     $floatingTitle='Evalvium — Диалог с ИИ'
+                    [EditionWindow]::Maximize($hwnd)
                     Open-Assistant $hwnd
                     [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
+                    [EditionWindow]::ExpectFit($hwnd)
+                    [EditionWindow]::Unmaximize($hwnd)
+                    [EditionWindow]::ExpectFit($hwnd)
+                    [EditionWindow]::Maximize($hwnd)
+                    [EditionWindow]::ExpectFit($hwnd)
                     if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 0){throw 'Открылось второе окно вместо встроенного чата'}
                     $field=Wait-Control $hwnd 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
@@ -231,6 +294,8 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                     Press-Control (Wait-Control $hwnd 'dockChat' 'Открыть в отдельном окне')
                     $chat=Wait-Assistant $p.Id
                     [void](Wait-Control $chat 'chatIsolation' 'Изоляция подтверждена: window')
+                    [EditionWindow]::MoveFloating($chat)
+                    [EditionWindow]::ExpectFit($chat)
                     [EditionWindow]::ExpectRestored($hwnd)
                     # Confirm actual HWND states, not a timed pair of queued commands.
                     [EditionWindow]::MinimizeRestore($hwnd)
@@ -247,6 +312,7 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                     Press-Control (Wait-Control $chat 'dockChat' 'Прикрепить к основному окну')
                     [EditionWindow]::ExpectRestored($hwnd)
                     [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
+                    [EditionWindow]::ExpectFit($hwnd)
                     $field=Wait-Control $hwnd 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'При прикреплении потерян черновик'}
@@ -257,12 +323,14 @@ function Test-Screen([string] $Mode, [string] $File, [string] $Title) {
                     [EditionWindow]::MinimizeRestore($hwnd)
                     $stressChat=Wait-Assistant $p.Id
                     [void](Wait-Control $stressChat 'chatIsolation' 'Изоляция подтверждена: window')
+                    [EditionWindow]::ExpectFit($stressChat)
                     if([EditionWindow]::VisibleCount($p.Id,$floatingTitle) -ne 1){throw 'Гонка сворачивания создала несколько окон чата'}
                     $field=Wait-Control $stressChat 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'Гонка сворачивания потеряла черновик'}
                     Press-Control (Wait-Control $stressChat 'dockChat' 'Прикрепить к основному окну')
                     [void](Wait-Control $hwnd 'chatIsolation' 'Изоляция подтверждена: docked')
+                    [EditionWindow]::ExpectFit($hwnd)
                     $field=Wait-Control $hwnd 'composer'
                     $value=[System.Windows.Automation.ValuePattern]$field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
                     if ($value.Current.Value -ne 'Черновик нативного теста'){throw 'Повторное прикрепление потеряло черновик'}

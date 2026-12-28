@@ -77,6 +77,8 @@ The built-in PPTX view preserves table grids, text and explicitly stored formatt
 
 [![Class gradebook with assignment grades and semester results](docs/screenshots/evalvium-precision-journal.png)](docs/screenshots/evalvium-precision-journal.png)
 
+Under **Settings → Appearance**, Precision offers **Use system setting**, **Light**, and **Dark**. System mode follows Windows in the app and open AI chat; a manual choice stays fixed.
+
 [Dark theme](docs/screenshots/evalvium-precision-dark.png) · [First-run setup](docs/screenshots/evalvium-precision-onboarding.png) · [Appearance settings](docs/screenshots/evalvium-precision-styles.png)
 
 *The screenshots show Evalvium's real Russian interface with fictional class data. Open either image to see it at full size.*

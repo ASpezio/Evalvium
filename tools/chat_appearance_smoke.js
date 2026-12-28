@@ -27,9 +27,13 @@ const until=async(page,fn,arg)=>{for(let i=0;i<100;i++){if(await page.evaluate(f
       const after=await chat.evaluate(()=>{const root=document.documentElement,field=document.getElementById("composer"),cs=getComputedStyle(field),panel=getComputedStyle(document.getElementById("composerPanel"));return{field:cs.color,bg:cs.backgroundColor,font:cs.fontFamily,fs:cs.fontSize,muted:getComputedStyle(document.querySelector(".chat-empty p")).color,head:getComputedStyle(document.querySelector(".chat-empty h1")).fontFamily,h:field.scrollHeight,radius:getComputedStyle(document.getElementById("presetsToggle")).borderRadius,panel:panel.backgroundColor};
       });
       assert.equal(after.bg,before.panel,theme+"/"+skin+" composer background");assert.equal(after.field,before.field,theme+"/"+skin+" composer text");assert.equal(after.font,before.font);assert.equal(after.fs,"18px");assert.match(after.head,/Bitter/);
-      if(skin==="terminal"){assert.notEqual(after.panel,"rgb(255, 255, 255)");assert.equal(after.radius,"0px");assert.equal(after.muted,"rgb(43, 210, 87)");}
       await chat.evaluate(async()=>document.fonts.ready);if(shots) await chat.screenshot({path:path.join(shots,theme+"-"+skin+".png")});
       report.push({theme,skin,...after});
+    }
+    await main.evaluate(async()=>{await saveSettings({look_style:"precision",theme:"auto"});applyTheme("auto","precision");});
+    for(const mode of ["dark","light"]){
+      await main.emulateMedia({colorScheme:mode});
+      await until(chat,dark=>document.documentElement.dataset.skin==="precision"&&document.documentElement.hasAttribute("data-dark")===dark,mode==="dark");
     }
     const imported=await api("font_save",{file:"appearance-test.woff",b64:fs.readFileSync("ui/fonts/Inter-Regular.woff").toString("base64")});
     await main.evaluate(async f=>{await saveSettings({font_ui:"Шрифт проверки",custom_fonts:[{id:"Шрифт проверки",file:f,kind:"sans"}]});await loadCustomFonts();applyFonts();},imported.file);
@@ -42,14 +46,14 @@ const until=async(page,fn,arg)=>{for(let i=0;i<100;i++){if(await page.evaluate(f
     await until(chat,()=>document.documentElement.hasAttribute("data-glass")&&getComputedStyle(document.body).getPropertyValue("--glass-clear").trim()==="17");
     assert.ok(!(await chat.locator("html").getAttribute("data-cstyle")));
     await main.evaluate(()=>syncGlass(0));await until(chat,()=>!document.documentElement.hasAttribute("data-glass")&&getComputedStyle(document.body).getPropertyValue("--glass-clear").trim()==="0");
-    await main.evaluate(()=>applyTheme("midnight","terminal"));await until(chat,()=>document.documentElement.dataset.skin==="terminal");await chat.setViewportSize({width:420,height:440});await chat.locator("#historyToggle").click();
+    await main.evaluate(()=>applyTheme("precision-dark","precision"));await until(chat,()=>document.documentElement.dataset.skin==="precision");await chat.setViewportSize({width:420,height:440});await chat.locator("#historyToggle").click();
     assert.ok(await chat.locator("#historyClose").isVisible());await chat.locator("#historyClose").click();
     assert.ok(await chat.locator("#send").isVisible());assert.ok(await chat.locator("#composer").isVisible());assert.ok(await chat.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await chat.locator("#sttSettings").click();await chat.locator("#modal[open]").waitFor();
-    assert.equal(await chat.locator("#modal").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(6, 16, 6)");
-    assert.equal(await chat.locator("#dictationMode").evaluate(el=>getComputedStyle(el).color),"rgb(57, 255, 106)");
+    assert.equal(await chat.locator("#modal").evaluate(el=>getComputedStyle(el).backgroundColor),"rgb(23, 29, 47)");
+    assert.equal(await chat.locator("#dictationMode").evaluate(el=>getComputedStyle(el).color),"rgb(244, 246, 252)");
     assert.ok(await chat.locator("#modalCancel").isVisible());await chat.locator("#modalCancel").click();
-    if(shots){await chat.screenshot({path:path.join(shots,"terminal-small.png")});fs.writeFileSync(path.join(shots,"computed.json"),JSON.stringify(report,null,2));}
-    console.log("OK: 14 real skins × 2 palettes; live popup body, controls, heading and 18px text, custom imported font, custom shape, glass 17→0, effects disabled, small window, dictation modal.");
+    if(shots){await chat.screenshot({path:path.join(shots,"precision-dark-small.png")});fs.writeFileSync(path.join(shots,"computed.json"),JSON.stringify(report,null,2));}
+    console.log("OK: 12 real skins × 2 palettes; live popup body, controls, heading and 18px text, custom imported font, custom shape, glass 17→0, effects disabled, small window, dictation modal.");
   }finally{if(browser)await browser.close();await servers.close();fs.rmSync(tmp,{recursive:true,force:true});}
 })().catch(e=>{console.error(e);process.exitCode=1;});

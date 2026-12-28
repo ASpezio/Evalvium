@@ -2,7 +2,7 @@
 
 Version 3.0.0 is a Windows 10/11 x64 desktop application and requires WebView2.
 
-Precision is the new 14th style, with matching light and dark palettes. Existing explicit appearance choices are preserved. Navigation uses icons and grouped actions; filters can be focused by keyboard and settings sections can be opened directly. The documentation landing page contains current local captures; detailed earlier screenshots are identified separately.
+In **Settings → Appearance**, Precision can follow the Windows setting or stay light or dark. Numbered steps mark the current section, and the docked or separate AI chat follows the same theme. Existing Orbit and Terminal profiles move to Precision without resetting fonts or palettes.
 
 1. Choose **Русский** or **English** on the first screen. Change the language later in Settings without reinstalling.
 2. Select your workspace and storage. SQLite suits frequent edits and large gradebooks; JSON is easy to inspect and move. Never move individual database files from a running application. Use the built-in backup for transfers.

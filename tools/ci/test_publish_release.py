@@ -114,6 +114,60 @@ class PublisherTests(unittest.TestCase):
         pub.publish(self.dist, self.notes)
         self.assertEqual(self.events, ["download"] * 6)
 
+    def test_new_draft_becomes_visible_after_two_empty_reads(self):
+        with mock.patch.object(
+            pub, "by_tag", wraps=pub.by_tag, side_effect=[None, None, None, mock.DEFAULT]
+        ) as reads, mock.patch.object(pub.time, "sleep") as sleep:
+            pub.publish(self.dist, self.notes)
+        self.assertEqual(reads.call_count, 4)  # исходное чтение и три после создания
+        self.assertEqual(sleep.call_args_list, [mock.call(1), mock.call(2)])
+        self.assertEqual(self.events, ["create"] + ["upload"] * 6 + ["download"] * 6 + ["edit"])
+
+    def test_created_draft_visibility_timeout_does_not_modify_or_recreate(self):
+        with mock.patch.object(pub, "by_tag", return_value=None) as reads, mock.patch.object(
+            pub.time, "sleep"
+        ) as sleep, self.assertRaisesRegex(ValueError, "черновик пока не виден"):
+            pub.publish(self.dist, self.notes)
+        self.assertEqual(reads.call_count, 6)
+        self.assertEqual(sleep.call_args_list, [mock.call(n) for n in (1, 2, 4, 8)])
+        self.assertEqual(self.events, ["create"])
+        self.assertTrue(self.record["draft"])
+
+    def test_postcreate_conflict_never_retried_or_modified(self):
+        for changed in (
+            {"target_commitish": "2" * 40},
+            {"draft": False},
+            {"prerelease": True},
+            {"tag_name": "v9.9.9"},
+        ):
+            with self.subTest(changed=changed):
+                self.events.clear()
+                record = {
+                    "tag_name": self.tag,
+                    "target_commitish": self.commit,
+                    "draft": True,
+                    "prerelease": False,
+                    **changed,
+                }
+                with mock.patch.object(
+                    pub, "by_tag", side_effect=[None, record]
+                ), mock.patch.object(pub.time, "sleep") as sleep, self.assertRaisesRegex(
+                    ValueError, "другой сборке"
+                ):
+                    pub.publish(self.dist, self.notes)
+                sleep.assert_not_called()
+                self.assertEqual(self.events, ["create"])
+
+    def test_postcreate_api_error_propagates_without_retry(self):
+        fault = sp.CalledProcessError(1, "gh api", stderr="HTTP 403")
+        with mock.patch.object(pub, "by_tag", side_effect=[None, fault]), mock.patch.object(
+            pub.time, "sleep"
+        ) as sleep, self.assertRaises(sp.CalledProcessError) as caught:
+            pub.publish(self.dist, self.notes)
+        self.assertIs(caught.exception, fault)
+        sleep.assert_not_called()
+        self.assertEqual(self.events, ["create"])
+
     def test_resume_exact_partial_draft(self):
         self.cli("gh", "release", "create", self.tag, "--draft")
         name = next(iter(self.data))

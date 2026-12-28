@@ -94,9 +94,15 @@ fn place_ui(chat: &Webview, dock: bool, shell: &Shell) -> Result<(), PlacementEr
         if !same_host {
             chat.reparent(&host)?;
         }
-        chat.set_position(PhysicalPosition::new(0, 0))?;
-        chat.set_size(size)?;
+        // После reparent Wry 0.57 в Windows может вернуть координаты дочернего
+        // окна относительно прежнего родителя. set_size() применил бы их уже в
+        // новом окне. set_bounds() явно задаёт положение и размер и обновляет
+        // пропорции для последующего изменения размеров окна.
         chat.set_auto_resize(true)?;
+        chat.set_bounds(tauri::Rect {
+            position: PhysicalPosition::new(0, 0).into(),
+            size: size.into(),
+        })?;
         if dock {
             main.hide()?;
             floating.hide()?;

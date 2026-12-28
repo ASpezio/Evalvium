@@ -63,6 +63,8 @@ async function contrast(page,sel){
       await page.locator("html[data-theme=precision-dark]").waitFor({state:"attached"});
       await page.setViewportSize({width:420,height:720});
       await page.locator("#lookBtn").click();await page.locator(".look-modal").waitFor();
+      assert.equal(await page.locator("[data-st=orbit],[data-st=terminal]").count(),0);
+      assert.equal(await page.locator(".st-grid").first().locator("[data-st]").count(),12);
       assert.equal(await page.locator("[data-st=precision]").getAttribute("aria-pressed"),"true");
       assert.equal(await page.locator("[data-th=auto]").getAttribute("aria-pressed"),"true");
       await modalSpill(".look-modal");
@@ -84,6 +86,18 @@ async function contrast(page,sel){
       await page.locator('.step[data-view="'+view+'"]').click();
       assert.equal(await page.locator("#view").evaluate(el=>getComputedStyle(el).animationName),"precision-page-in");
       await page.locator("#setBtn").click();await page.locator("#drawer.on").waitFor();
+      const mode=page.locator("#sPrecisionTheme");
+      assert.deepEqual(await mode.locator("option").allTextContents(),["Use system setting","Light","Dark"]);
+      await mode.selectOption("precision-light");
+      await page.waitForFunction(()=>settings().theme==="precision-light");
+      await page.emulateMedia({colorScheme:"dark"});
+      assert.equal(await page.locator("html").getAttribute("data-theme"),"precision-light");
+      await mode.selectOption("auto");await page.waitForFunction(()=>settings().theme==="auto");
+      for(const scheme of ["light","dark"]){
+        await page.emulateMedia({colorScheme:scheme});
+        await page.locator("html[data-theme=precision-"+scheme+"]").waitFor({state:"attached"});
+      }
+      await mode.selectOption("precision-dark");await page.waitForFunction(()=>settings().theme==="precision-dark");
       await shot("settings-en-420");
       // Settings toggle (not a synthetic class) really removes transitions.
       if(await page.locator("#sAnim").isChecked())await page.locator("label:has(#sAnim) .track").click();
@@ -121,6 +135,27 @@ async function contrast(page,sel){
       await page.locator('.step[data-view="'+view+'"][aria-current=page]').waitFor();
       await shot("dark-ru-320");
       assert.equal((await state()).settings.theme,"precision-dark");
+      await page.setViewportSize({width:1366,height:900});
+      const rail=page.locator("#app > .rail"), active=rail.locator(".step.active > .step-n");
+      for(const mode of ["precision-light","precision-dark"]){
+        await page.locator("#setBtn").click();await page.locator("#drawer.on #sPrecisionTheme").selectOption(mode);
+        await page.waitForFunction(t=>settings().theme===t,mode);await page.locator("#drawerClose").click();
+        await page.locator("#drawer:not(.on)").waitFor({state:"attached"});
+        assert.equal(await active.evaluate(el=>getComputedStyle(el).borderRadius),"50%");
+        assert.notEqual(await active.evaluate(el=>getComputedStyle(el).boxShadow),"none");
+        assert.ok(await contrast(page,".step.active > .step-n")>=4.5);
+        assert.ok(await contrast(page,".step.active")>=4.5);
+        assert.match(await rail.evaluate(el=>getComputedStyle(el).backgroundImage),/radial-gradient/);
+        const numbers=await rail.locator(".step:visible > .step-n:visible").allTextContents();
+        assert.deepEqual(numbers,numbers.map((_,i)=>String(i+1)));
+        for(const button of await rail.locator(".step:visible").all()){
+          assert.ok(await button.getAttribute("title"));
+        }
+        if(evidence)await rail.screenshot({path:path.join(evidence,edition+"-rail-"+mode+".png"),animations:"disabled"});
+      }
+      await page.emulateMedia({forcedColors:"active"});
+      assert.equal(await rail.evaluate(el=>getComputedStyle(el).backgroundImage),"none");
+      await page.emulateMedia({forcedColors:"none"});
       await page.close();await stop();
     }
     assert.deepEqual(problems,[]);

@@ -341,10 +341,7 @@ fn transact<T: Send>(
         });
         let output = scope.spawn(move || read(&mut receiver));
         // Дождаться до дедлайна даже при застрявшей записи запроса или ответа.
-        let result = wait(&mut child, started);
-        if result.is_err() {
-            child.terminate();
-        }
+        let result = wait_or_terminate(&mut child, started, TIME);
         let sent = input.join();
         let out = output.join();
         result?;
@@ -405,27 +402,42 @@ fn exchange(op: Op, ext: &str, bytes: &[u8]) -> Result<Json, String> {
     json::parse(value).map_err(|_| BAD.to_owned())
 }
 
-fn wait(child: &mut Child, started: Instant) -> Result<(), String> {
-    loop {
+fn wait_or_terminate(child: &mut Child, started: Instant, budget: Duration) -> Result<(), String> {
+    let result = wait(child, started, budget);
+    if result.is_err() {
+        child.terminate();
+    }
+    result
+}
+
+fn wait(child: &mut Child, started: Instant, budget: Duration) -> Result<(), String> {
+    // Лимиты памяти и процессора обеспечивает Job Object. Ждём сигнал
+    // завершения процесса, не добавляя короткому разбору целый такт sleep.
+    #[cfg(windows)]
+    let status = child
+        .wait_status(budget.saturating_sub(started.elapsed()))
+        .map_err(|_| ENV)?;
+    #[cfg(not(windows))]
+    let status = loop {
         if let Some(ok) = child.status().map_err(|_| ENV)? {
-            return if ok {
-                Ok(())
-            } else {
-                let message = "Защищённое чтение остановлено: изоляция недоступна, превышен лимит или файл не читается. Остальные работы не изменены.";
-                #[cfg(windows)]
-                {
-                    Err(format!("{message} {}", child.failure_reason()))
-                }
-                #[cfg(not(windows))]
-                {
-                    Err(message.into())
-                }
-            };
-        };
-        if started.elapsed() >= TIME {
-            return Err("Время чтения документа истекло. Остальные работы не изменены.".into());
+            break Some(ok);
         }
+        if started.elapsed() >= budget {
+            break None;
+        }
+        // На Darwin функция status также проверяет фактический расход памяти.
         std::thread::sleep(Duration::from_millis(8));
+    };
+    match status {
+        Some(true) => Ok(()),
+        None => Err("Время чтения документа истекло. Остальные работы не изменены.".into()),
+        Some(false) => {
+            let message = "Защищённое чтение остановлено: изоляция недоступна, превышен лимит или файл не читается. Остальные работы не изменены.";
+            #[cfg(windows)]
+            return Err(format!("{message} {}", child.failure_reason()));
+            #[cfg(not(windows))]
+            Err(message.into())
+        }
     }
 }
 
@@ -507,6 +519,29 @@ pub(super) fn word_facts(bytes: &[u8]) -> Result<Json, String> {
     reason = "devserver-only cross-platform self-test entry point shared with desktop"
 )]
 pub fn synthetic_self_test() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // Настоящий изолированный ридер ожидает заголовок в открытом пустом
+        // канале. Дедлайн должен завершить его даже при ожидающем вводе.
+        let (mut child, _input, _output) = spawn(false).map_err(|_| ENV)?;
+        let result = wait_or_terminate(&mut child, Instant::now(), Duration::from_millis(100));
+        if !matches!(result, Err(ref e) if e.starts_with("Время чтения документа истекло"))
+            || child.wait_status(Duration::ZERO).map_err(|_| ENV)? != Some(false)
+        {
+            return Err("Document reader: timeout did not terminate the child".into());
+        }
+        // Досрочный выход с ошибкой не должен превращаться в таймаут.
+        let (mut child, input, _output) = spawn(false).map_err(|_| ENV)?;
+        drop(input);
+        let reason = wait_or_terminate(&mut child, Instant::now(), TIME)
+            .err()
+            .ok_or("Document reader unexpectedly accepted EOF")?;
+        if !reason.contains("0x0000002E") {
+            return Err(format!(
+                "Document reader: unexpected early-exit reason: {reason}"
+            ));
+        }
+    }
     let marker = "Visible course example";
     let hidden = "SYNTHETIC_ANNOTATION";
     let comment = "User metadata sample";

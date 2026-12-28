@@ -14,7 +14,7 @@ Starting with 3.0.0, Evalvium ships only for **Windows 10 and 11, x64, with WebV
 
 ## Release qualification
 
-The public release requires the three matching pairs above, not a Linux or macOS build. Check the version, edition, exact file names and SHA-256 digests on the uploaded draft; never substitute a renamed application for another edition. Existing published versions are not overwritten. Source archives provided automatically by GitHub are not application packages.
+The public release requires the three matching pairs above, not a Linux or macOS build. Check the version, edition, exact file names and SHA-256 digests on the uploaded draft; never substitute a renamed application for another edition. After creating a draft, the publisher rechecks an empty release listing up to four times (15 seconds of backoff in total). If the draft still is not visible, rerun only the failed publication job; do not delete the draft or rebuild the packages. Conflicting drafts and API errors stop publication without retry. Existing published versions are not overwritten. Source archives provided automatically by GitHub are not application packages.
 
 Only independently verified standalone EXEs from an attested, merged owner PR with the same source tree can be reused. Rebuild the NSIS installers on the release branch; a cache hit is not release evidence.
 

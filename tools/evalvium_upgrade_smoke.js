@@ -69,6 +69,31 @@ async function matrix(page,pairs){
    return {catalog,combos,data};
  },pairs);
 }
+const retired=new Set(["orbit","terminal"]);
+async function retiredProfileUpgrades(browser) {
+ for(const oldId of retired){
+  const dir=path.join(tmp,"retired-"+oldId),old=await server(dir,true);
+  const oldStyle={...customStyle,base:oldId};
+  const before=await seed(old.api,{look_style:oldId,theme:customTheme.id,custom_styles:[oldStyle]});
+  assert.equal(before.settings.look_style,oldId);assert.deepEqual(before.settings.custom_styles,[oldStyle]);
+  const pack=path.join(tmp,oldId+".proverka");await old.api("export_all",{path:pack,parts});await old.stop();
+  const expected={...before,settings:{...before.settings,look_style:"precision",custom_styles:[{...oldStyle,base:"precision"}]}};
+  const next=await server(dir);
+  assert.deepEqual(await snapshot(next.api),expected,"profile migration changes only the retired skin IDs");
+  const modern=await ui(browser,next.base);
+  await assertFont(modern.page);assert.equal(await modern.page.locator("#app").getAttribute("data-style"),"precision");
+  assert.equal(await modern.page.locator("html").getAttribute("data-theme"),customTheme.id);
+  await modern.page.locator("#lookBtn").click();assert.equal(await modern.page.locator("[data-st=orbit],[data-st=terminal]").count(),0);
+  await modern.page.locator('[data-st="'+customStyle.id+'"]').click();await modern.page.waitForFunction(()=>settings().look_style==="qa-style");
+  assert.equal(await modern.page.locator("html").getAttribute("data-cstyle"),customStyle.id);
+  assert.equal(await modern.page.locator("#app").getAttribute("data-style"),"precision");
+  assert.deepEqual(modern.errors,[]);await modern.context.close();await next.stop();
+  const imported=await server(path.join(tmp,"import-retired-"+oldId));await imported.api("import_all",{path:pack,parts});
+  assert.deepEqual(await snapshot(imported.api),expected,"old portable profile changes only the retired skin IDs");
+  await imported.stop();
+ }
+ console.log("OK: old Orbit and Terminal profiles and portable backups migrate to Precision, including custom bases, while all unrelated settings, fonts and academic records match.");
+}
 async function assertFont(page){
  await page.waitForFunction(()=>getComputedStyle(document.documentElement).getPropertyValue("--font-ui").includes("QA Local Font"));
  await page.evaluate(()=>document.fonts.ready);
@@ -106,7 +131,9 @@ async function journalUi(page,api){
 (async()=>{
  let browser;try{
   assert.ok(OLD&&NEW,"PV_BASELINE_SERVER and PV_REDESIGN_SERVER are required");
-  browser=await chromium.launch();
+  browser=await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
+  await retiredProfileUpgrades(browser);
+  if(process.env.PV_ONLY_RETIRED_LOOKS==="1")return;
   const data=path.join(tmp,"old-custom"),old=await server(data,true);
   const oldSnapshot=await seed(old.api,{theme:customTheme.id,look_style:customStyle.id});
   const oldView=await ui(browser,old.base);await assertFont(oldView.page);
@@ -119,11 +146,17 @@ async function journalUi(page,api){
   const nextView=await ui(browser,next.base);await assertFont(nextView.page);
   assert.match(await nextView.page.title(),/Evalvium/);
   const actual=await matrix(nextView.page,expected.combos);
-  assert.ok(expected.catalog.styles.every(x=>actual.catalog.styles.includes(x)));
+  for(const id of retired)assert.ok(expected.catalog.styles.includes(id),"baseline must actually contain "+id);
+  assert.deepEqual([...actual.catalog.styles].sort(),[...new Set([...expected.catalog.styles.filter(id=>!retired.has(id)),"precision"])].sort());
   assert.ok(expected.catalog.themes.every(x=>actual.catalog.themes.includes(x)));
   assert.ok(expected.catalog.fonts.every(x=>actual.catalog.fonts.includes(x)));
   assert.ok(actual.catalog.styles.includes("precision"));
-  assert.deepEqual(actual.data,expected.data,"prior skin/palette pairs resolve to unchanged old colors, shapes, font and mode");
+  const themes=[...new Set(expected.combos.map(pair=>pair[1]))];
+  const precision=await matrix(nextView.page,themes.map(t=>["precision",t]));
+  for(const [skin,theme] of expected.combos){
+   const key=skin+"/"+theme;
+   assert.deepEqual(actual.data[key],retired.has(skin)?precision.data["precision/"+theme]:expected.data[key],key+": only the two retired skins may change");
+  }
   for(const mode of ["checking","journal","full"]){
     await nextView.page.locator("#setBtn").click();await nextView.page.locator("#sMode").selectOption(mode);
     const changed=nextView.page.waitForResponse(r=>r.url().endsWith("/api/set_app_mode")&&r.ok());

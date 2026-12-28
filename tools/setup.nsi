@@ -231,6 +231,93 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Compare directory identities, including directories not created yet. NSIS
+; GetFullPathName performs an extra filesystem lookup: two missing leaves can
+; both become "". Do not create the directories just to perform this check.
+; Input and result on the stack; $0..$5 are scratch. No write handles.
+Function SetupDirectoryKey
+  Pop $0
+  System::Call 'kernel32::GetFullPathNameW(w r0, i ${NSIS_MAX_STRLEN}, w .r1, p 0) i .r2'
+  ${If} $2 < 4
+  ${OrIf} $2 >= ${NSIS_MAX_STRLEN}
+    Goto path_key_invalid
+  ${EndIf}
+  ; Drop trailing separators and refuse normalized drive roots.
+  ${Do}
+    StrLen $2 $1
+    ${If} $2 < 4
+      Goto path_key_invalid
+    ${EndIf}
+    StrCpy $4 $1 1 -1
+    ${If} $4 != "\"
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $1 $1 -1
+  ${Loop}
+  StrCpy $3 ""
+  ${Do}
+    System::Call 'kernel32::GetFileAttributesW(w r1) i .r4 ?e'
+    Pop $2
+    ${If} $4 <> -1
+      IntOp $4 $4 & 0x10 ; FILE_ATTRIBUTE_DIRECTORY
+      ${If} $4 == 0
+        Goto path_key_invalid
+      ${EndIf}
+      ${ExitDo}
+    ${EndIf}
+    ; Only a missing file/path is a prospective directory. Access denied or
+    ; a missing drive is not evidence that two paths are distinct.
+    ${If} $2 != 2
+    ${AndIf} $2 != 3
+      Goto path_key_invalid
+    ${EndIf}
+    StrLen $2 $1
+    ${If} $2 < 4
+      Goto path_key_invalid
+    ${EndIf}
+    ${GetFileName} "$1" $0
+    StrCpy $4 $0 1 -1
+    ${If} $0 == ""
+    ${OrIf} $4 == "."
+    ${OrIf} $4 == " "
+      Goto path_key_invalid
+    ${EndIf}
+    StrCpy $3 "\$0$3"
+    ${GetParent} "$1" $1
+    StrLen $2 $1
+    ${If} $2 == 2
+      StrCpy $1 "$1\"
+    ${EndIf}
+  ${Loop}
+  ; Resolve the nearest existing directory (including 8.3 and junction aliases)
+  ; then append the missing components. Compare without changing the user path.
+  System::Call 'kernel32::CreateFileW(w r1, i 0, i 7, p 0, i 3, i 0x02000000, p 0) p .r0'
+  ${If} $0 P= -1
+    Goto path_key_invalid
+  ${EndIf}
+  System::Call 'kernel32::GetFinalPathNameByHandleW(p r0, w .r1, i ${NSIS_MAX_STRLEN}, i 0) i .r2'
+  System::Call 'kernel32::CloseHandle(p r0)'
+  ${If} $2 <= 0
+  ${OrIf} $2 >= ${NSIS_MAX_STRLEN}
+    Goto path_key_invalid
+  ${EndIf}
+  StrCpy $4 $1 1 -1
+  ${If} $4 == "\"
+    StrCpy $1 $1 -1
+    IntOp $2 $2 - 1
+  ${EndIf}
+  StrLen $4 $3
+  IntOp $5 $2 + $4
+  ${If} $5 >= ${NSIS_MAX_STRLEN}
+    Goto path_key_invalid
+  ${EndIf}
+  Push "$1$3"
+  Return
+  path_key_invalid:
+    SetErrorLevel 87
+    Abort "Не удалось безопасно определить полный путь к отдельной папке."
+FunctionEnd
+
 Function .onInit
   ; установщик 32-битный: без этого записи HKLM уходят в WOW6432Node
   SetRegView 64
@@ -837,8 +924,12 @@ Section "!Приложение" SecMain
   ${EndIf}
   Call DetectExisting
   ${If} $DataCustom == 1
-    GetFullPathName $R4 "$DataDir"
-    GetFullPathName $R5 "$INSTDIR"
+    Push "$DataDir"
+    Call SetupDirectoryKey
+    Pop $R4
+    Push "$INSTDIR"
+    Call SetupDirectoryKey
+    Pop $R5
     ${If} $R4 == $R5
       SetErrorLevel 87
       Abort "Папка данных должна отличаться от папки программы."

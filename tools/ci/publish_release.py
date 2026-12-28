@@ -110,7 +110,7 @@ def publish(directory, notes):
             require(re.fullmatch("sha256:[0-9a-f]{64}", digest) and a["size"] > 0, n)
             actual[n] = (a["size"], digest[7:])
         download_verify(original, actual)
-        print(f"{tag} уже опубликован; {len(original)} файлов сверены, замены нет.")
+        print(f"{tag} already published; verified {len(original)} files, no replacements.")
         return
     refs = github("git/matching-refs/tags/" + tag)
     if any(x["ref"] == "refs/tags/" + tag for x in refs):
@@ -168,7 +168,7 @@ def publish(directory, notes):
         "Файлы релиза изменились",
     )
     print(
-        f"Опубликован {live['html_url']}; сверены {len(complete)} файлов неизменяемого комплекта."
+        f"Published {live['html_url']}; verified {len(complete)} files in the immutable release."
     )
 
 

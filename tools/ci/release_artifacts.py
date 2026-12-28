@@ -32,7 +32,8 @@ def require(value, message):
 
 
 def out(*args, timeout=300):
-    return sp.check_output(args, text=True, cwd=ROOT, timeout=timeout).strip()
+    # GitHub CLI returns UTF-8 JSON, regardless of the runner console code page.
+    return sp.check_output(args, encoding="utf-8", cwd=ROOT, timeout=timeout).strip()
 
 
 def sha(path):
@@ -196,7 +197,7 @@ def stage(platform, dest):
         json.dumps(manifest, sort_keys=True, indent=2) + "\n", encoding="utf-8"
     )
     print(
-        f'{platform}: {len(files)} файлов, {sum(x["size"] for x in files.values()):,} байт; манифест сохранён'
+        f'{platform}: {len(files)} files, {sum(x["size"] for x in files.values()):,} bytes; manifest saved'
     )
 
 
@@ -510,7 +511,7 @@ def plan():
                     row.update(reuse=int(artifact["id"]), run=run["id"], attempt=attempt)
                     break
     except (ValueError, KeyError, TypeError, OSError, sp.SubprocessError, zipfile.BadZipFile) as e:
-        print(f"Кандидат не подтверждён ({type(e).__name__}); компилируем заново.")
+        print(f"Candidate not verified ({type(e).__name__}); rebuilding.")
     payload = json.dumps(row, separators=(",", ":"))
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
         f.write(f"tree={tree}\ncandidate={payload}\nreuse={row['reuse']}\n")

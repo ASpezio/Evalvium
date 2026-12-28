@@ -16,6 +16,12 @@ class Graph(unittest.TestCase):
             for i, m in enumerate(marks)
         }
 
+    def test_windows_console_encoding_and_regression(self):
+        workflow_env = self.text.split("\njobs:\n", 1)[0]
+        self.assertIn("PYTHONUTF8: '1'", workflow_env)
+        self.assertIn("PYTHONIOENCODING: utf-8", workflow_env)
+        self.assertIn("PYTHONIOENCODING: cp1252:strict", self.jobs["plan"])
+
     def test_no_posix_product_jobs_or_platform_artifacts(self):
         self.assertNotIn("desktop-packages", self.jobs)
         b = self.jobs["windows-packages"]

@@ -105,9 +105,15 @@ const {chromium} = require("playwright");
       assert.match(await page.textContent("#testRes"), /не вернула текст/);
       await page.click('.prov[data-id="lmstudio"]');
       await page.waitForFunction(() => document.querySelector('#provEdit [data-f="name"]')?.value === "Первый");
-      await page.click("#loadModels");
+      // Список beta уже может быть видимым из обнаружения. Удерживаем именно
+      // ответ нового поиска, чтобы тестировать реальное окно гонки.
+      const finishLoad = await require("./hold_smoke_response")(page,"#loadModels","list_models");
+      assert.equal(await page.locator("#testProv").isDisabled(),true,"Test connection must wait for model discovery on the same form");
+      await finishLoad();
       await page.locator('[data-pickm="beta"]').waitFor();
-      await page.click("#testProv");
+      const finishTest = await require("./hold_smoke_response")(page,"#testProv","test_provider");
+      assert.equal(await page.locator("#loadModels").isDisabled(),true,"Discovery must not replace the form during a connection test");
+      await finishTest();
       await page.locator("#testRes .ok").waitFor();
       assert.equal(await page.inputValue('#provEdit [data-f="num_ctx"]'), "32768");
 

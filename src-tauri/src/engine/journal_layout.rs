@@ -1436,15 +1436,27 @@ mod tests {
             let p = params.clone().with("exclude_submitted_twos",skip);
             let preview = handle(&core,"journal_debtors",&p.clone().with("preview",true)).unwrap();
             assert_eq!(preview.get("students").i64_or(-1),1);
+            let heads = preview.get("heads").as_arr();
+            let columns = if skip { 5 } else { 6 };
+            assert_eq!(heads.len(), columns);
+            assert_eq!(heads[3].as_str(), Some(if skip { "Задолженности" } else { "Не сдано" }));
+            assert_eq!(heads[columns - 1].as_str(), Some("Всего"));
+            let low_head = "Балл ниже 2,5 (пересдать)";
+            assert_eq!(heads.iter().any(|h| h.as_str() == Some(low_head)), !skip);
             let row = preview.get("rows").idx(0);
+            assert_eq!(row.as_arr().len(), columns);
             let debts = row.idx(3).as_str().unwrap();
-            let low = row.idx(4).as_str().unwrap();
+            let retakes = if skip {
+                debts.split_once("Пересдать: ").expect("не потерять пересдачи").1
+            } else {
+                row.idx(4).as_str().unwrap()
+            };
             for name in ["Возврат", "Подстановка", "Пусто", "Нарушение (ИИ)", "Правило («переделать»)"] {
                 assert!(debts.contains(name),"{debts}");
             }
-            assert_eq!(low.contains("Сдано («2»)"), !skip);
-            assert!(low.contains("Ноль тест («0»)") && low.contains("Дробная («2,25»)"));
-            assert_eq!(row.idx(5).as_str(),Some(if skip {"7"} else {"8"}));
+            assert_eq!(retakes.contains("Сдано («2»)"), !skip);
+            assert!(retakes.contains("Ноль тест («0»)") && retakes.contains("Дробная («2,25»)"));
+            assert_eq!(row.idx(columns - 1).as_str(),Some(if skip {"7"} else {"8"}));
             for name in ["Потом", "Необязательное", "Чужой семестр", "Вне предмета"] {
                 assert!(!row.to_string().contains(name));
             }
@@ -1456,8 +1468,19 @@ mod tests {
                 assert_eq!(result.get("students").as_f64(),Some(1.));
                 let bytes = std::fs::read(path).unwrap();
                 let xml = ZipArchive::open(&bytes).unwrap().read_string(entry).unwrap();
-                assert!(xml.contains(debts) && xml.contains(low));
+                assert!(xml.contains(debts) && xml.contains(retakes));
+                assert_eq!(xml.contains(low_head),!skip);
                 assert_eq!(xml.contains("Сдано («2»)"),!skip);
+                for h in heads { assert!(xml.contains(h.as_str().unwrap())); }
+                if ext == "docx" {
+                    assert_eq!(xml.matches("<w:gridCol ").count(), columns);
+                    assert_eq!(xml.contains(r#"<w:gridCol w:w="8400"/>"#), skip);
+                } else {
+                    assert_eq!(xml.matches("<col min=").count(), columns);
+                    assert_eq!(xml.contains(r#"<col min="4" max="4" width="80""#), skip);
+                    assert!(xml.contains(if skip {r#"ref="A1:E1""#} else {r#"ref="A1:F1""#}));
+                    assert!(xml.contains(if skip {r#"<c r="E3" s="3"><v>7</v>"#} else {r#"<c r="F3" s="3"><v>8</v>"#}));
+                }
             }
         }
         // После реальной сдачи с ручной оценкой 2 источник «не сдано» больше не действует.

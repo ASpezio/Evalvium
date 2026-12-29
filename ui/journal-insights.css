@@ -68,6 +68,12 @@
 .ta label { display:grid; gap:.22rem; font-size:.86rem; max-width:100%; }
 .ta select { width:auto; min-width:7rem; max-width:min(100%,36rem); }
 .ta section .ji-scroll { max-height:28rem; overflow:auto; }
+/* Столбцы основания и срока не сжимаем до отдельных букв.
+   На узкой панели остаётся горизонтальная прокрутка таблицы. */
+.ta [data-ta-debts] .tp-table { min-width:540px; }
+.ta [data-ta-debts] .tp-table :is(th,td):last-child { white-space:nowrap; min-width:7rem; }
+.ta [data-ta-debts] .tp-table thead th { white-space:nowrap; }
+.ta [data-ta-debts] .tp-table :is(th,td):nth-child(3) { min-width:7rem; }
 .ta-panels { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,17rem),1fr)); gap:.8rem; }
 .ta-panels section { min-width:0; margin-bottom:0; }
 .ta-bar { display:grid; grid-template-columns:3rem 1fr 3rem; align-items:center; gap:.5rem; margin:.4rem 0; }

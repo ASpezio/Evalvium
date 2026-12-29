@@ -885,8 +885,17 @@ body:has(> #drawer.on) #view { overflow:hidden; }
 /* ссылки в карточке работы */
 .link-list { display: grid; gap: 8px; margin-bottom: 8px; }
 .link-row { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--paper-2); }
-.link-row a { color: var(--uv); text-decoration: none; word-break: break-all; font-size: 13px; }
-.link-row a:hover { text-decoration: underline; }
+/* Ссылки в документах и настройках отличаются не только цветом. */
+.link-row a[href], .set-sec a[href] {
+  color:var(--uv); text-decoration:underline; text-decoration-thickness:1px;
+  text-decoration-color:color-mix(in srgb,currentColor 70%,transparent);
+  text-underline-offset:.18em; overflow-wrap:anywhere; word-break:normal;
+}
+.link-row a[href]:is(:hover,:focus-visible), .set-sec a[href]:is(:hover,:focus-visible) {
+  text-decoration-color:currentColor; text-decoration-thickness:2px;
+}
+:root[data-skin="precision"] #drawerBody :is(.link-row,.set-sec) a[href] {color:var(--pc-focus);}
+
 .link-row .ok-t { color: var(--ok, #1e7a45); }
 .link-row .bad-t { color: var(--pen); }
 
@@ -2878,7 +2887,7 @@ img.dv-sh { object-fit: fill; }
 }
 #app[data-style="precision"] .step:hover,.pv[data-style="precision"] .step:hover {background:var(--pc-selection);color:var(--ink);}
 #app[data-style="precision"] .step.active,.pv[data-style="precision"] .step.active {
-  background:var(--pc-selection);color:var(--pc-focus);border-color:color-mix(in srgb,var(--pc-focus) 33%,transparent);font-weight:650;
+  background:var(--pc-selection);color:var(--pc-focus);border-color:color-mix(in srgb,var(--pc-focus) 33%,transparent);
 }
 #app[data-style="precision"] .step-badge {color:var(--pc-muted);}
 #app[data-style="precision"] .step.active .step-badge {color:inherit;}

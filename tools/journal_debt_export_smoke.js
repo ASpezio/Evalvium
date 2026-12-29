@@ -10,7 +10,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), os = requ
     const params = {group,names:[student]};
     const plan = await api("operation_preview",{target:"journal_roster",params});
     await api("operation_apply",{target:"journal_roster",params,revision:plan.revision});
-    for (const [code,grade] of [["Сдано",2],["Возврат",0]]) {
+    for (const [code,grade] of [["Сдано",2],["Возврат",0],["Практика",2.25]]) {
       await api("journal_topic",{group,code,topic:{kind:"work"}});
       await api("journal_set",{group,student,code,grade});
     }
@@ -23,15 +23,24 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), os = requ
     for (const [index,ext] of ["docx","xlsx"].entries()) {
       await page.locator("#jDebt").click();
       const dlg = page.getByRole("dialog",{name:"Выгрузка долгов"});
-      await dlg.getByText("Возврат",{exact:true}).waitFor();
       const skip = dlg.getByRole("checkbox",{name:/Не включать сданные/});
+      const preview = async excluded => {
+        const heads = dlg.locator("#jdRows th"), cells = dlg.locator("#jdRows tbody tr").first().locator("td");
+        const expected = ["№","Группа","Студент",...(excluded ? ["Задолженности"] : ["Не сдано","Балл ниже 2,5 (пересдать)"]),"Всего"];
+        await dlg.getByRole("columnheader",{name:expected[3],exact:true}).waitFor();
+        assert.deepEqual(await heads.allTextContents(),expected);
+        const row = await cells.allTextContents();
+        assert.equal(row.length, expected.length);
+        assert.ok(row[3].includes("Возврат"));
+        assert.equal(row.join("|").includes("Сдано («2»)"),!excluded);
+        assert.ok(excluded ? row[3].includes("Пересдать: Практика («2,25»)") : row[4].includes("Практика («2,25»)"));
+        assert.equal(row.at(-1),excluded ? "2" : "3");
+      };
       assert.equal(await skip.isChecked(),index !== 0);
-      if (index === 0) {
-        await dlg.getByText("Сдано («2»)",{exact:true}).waitFor();
-        await dlg.getByText("Не включать сданные на «2»",{exact:true}).click();
-        await dlg.getByText("Сдано («2»)",{exact:true}).waitFor({state:"detached"});
-        await dlg.getByText("Возврат",{exact:true}).waitFor();
-      }
+      await preview(index !== 0);
+      const toggle = dlg.getByText("Не включать сданные на «2»",{exact:true});
+      if (index === 0) { await toggle.click(); await preview(true); }
+      else { await toggle.click(); await preview(false); await toggle.click(); await preview(true); }
       const file = path.join(dir,"example."+ext);
       await dlg.locator("#jdFormat").selectOption(ext);
       page.once("dialog", d => d.accept(file));

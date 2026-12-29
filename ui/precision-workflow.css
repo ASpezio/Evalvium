@@ -25,6 +25,12 @@
   #app[data-style="precision"] .step.active > .step-n {border:2px solid Highlight;}
 }
 #app[data-style="precision"] .step > .step-t { min-width:0; overflow-wrap:anywhere; }
+/* Не меняем метрики текста при активации шага. При крупном шрифте
+   расширяем только полноразмерную боковую панель, сохраняя компактный режим. */
+@media (min-width:851px) {
+  #app[data-style="precision"] {--rail-width:clamp(252px,17em,340px);}
+  #app[data-style="precision"] .step {grid-template-columns:max(24px,1.5em) minmax(0,1fr) auto;}
+}
 #app[data-style="precision"] .step[data-view="journal"]:not(:first-of-type) {
   margin-top:10px;
 }

@@ -14,7 +14,7 @@ Evalvium is an open-source desktop application for teachers at universities, col
 
 It is designed for both individual submissions and batches of work from multiple classes. Teachers can assess content, formatting, calculations and document structure against their own rubric. With an AI model connected, the application produces a suggested grade, an explanation, feedback and references to supporting excerpts when they can be located. Teachers can compare these against the original file, adjust the grade and transfer the confirmed result to the gradebook.
 
-**AI is optional.** Every submission can be reviewed manually. Data is stored on the teacher's computer. For AI-assisted review, teachers can connect a local Ollama model or choose a cloud model provider. Cloud review sends assessment materials to the selected provider.
+**AI is optional.** Every submission can be reviewed manually. Data is stored on the teacher's computer. For AI-assisted review, teachers can connect a local model via Ollama, LM Studio, llama.cpp or Basalt, or choose a cloud model provider. Cloud review sends assessment materials to the selected provider.
 
 ## How assessment works
 
@@ -34,7 +34,7 @@ It is designed for both individual submissions and batches of work from multiple
 - **Batch review.** Submission queue, filters by name, review time, grade and status, grouped attachments, recovery and review of disputed results.
 - **Review history and reproducibility.** Review records contain rubric revisions, hashes, model parameters and actual requests; compare results and edit draft feedback. Set request and reserve limits for external queues.
 - **Similarity and AI indicators.** Look for potentially similar answers or signs of AI-generated text. These are review signals, not proof of copying or authorship.
-- **Models.** Local processing with Ollama, supported cloud providers, a library of rubrics and prompts, model comparison and conversations about assessment results.
+- **Models.** Local processing with Ollama, LM Studio, llama.cpp and Basalt, supported cloud providers, a library of rubrics and prompts, model comparison and conversations about assessment results.
 
 [Review guide (RU)](https://aspezio.github.io/Evalvium/checking.html) · [LMS imports (RU)](docs/LMS-IMPORT.md) · [Extended teacher tools (RU)](docs/TEACHER-TOOLS.md)
 

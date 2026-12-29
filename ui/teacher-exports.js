@@ -3,7 +3,7 @@
 window.TeacherExports=(()=>{
  const T=(ru,en)=>PVI18n.t(ru,en);
  const fields=()=>[["student",T("Студент","Student")],["record_book",T("Номер зачётки","Record book number")],["group",T("Группа","Group")],["assignment",T("Шифр задания","Assignment code")],["title",T("Название задания","Assignment title")],["semester",T("Семестр","Semester")],["subject",T("Предмет","Subject")],["grade",T("Оценка","Grade")],["status",T("Статус","Status")],["issued",T("Дата выдачи","Issue date")],["deadline",T("Срок","Due date")]];
- const kind=k=>({фактическая:T("Фактическая","Factual"),логическая:T("Логическая","Logical"),вычислительная:T("Вычислительная","Calculation"),оформление:T("Оформление","Formatting"),"неполный ответ":T("Неполный ответ","Incomplete")})[k]||k;
+ const kind=k=>({фактическая:T("Фактическая","Factual"),логическая:T("Логическая","Logical"),вычислительная:T("Вычислительная","Calculation"),оформление:T("Оформление","Formatting"),"неполный ответ":T("Неполный ответ","Incomplete answer"),"неточный термин":T("Неточный термин","Terminology issue"),"ошибка в расчётах":T("Ошибка в расчётах","Calculation error"),"нарушение требований":T("Нарушение требований","Requirement mismatch")})[k]||k;
  const fmt=v=>v==null?"—":typeof v==="number"?v.toLocaleString(PVI18n.locale(),{maximumFractionDigits:2}):v;
  const labels=()=>({map:T("Ведомость для деканата / 1С","Gradebook for administration"),group:T("Отчёт по группе","Group report"),brief:T("Методическая сводка для кафедры","Department teaching brief"),comments:T("Комментарии модели для LMS","Model comments for LMS"),individual:T("Индивидуальные отчёты (ZIP)","Individual reports (ZIP)"),formative:T("Формирующая обратная связь без оценок (ZIP)","Formative feedback without grades (ZIP)")});
  const formats=m=>m==="map"?["csv","xlsx"]:m==="comments"?["json","csv","md"]:m==="individual"||m==="formative"?["zip"]:["pdf","md","html"];
@@ -88,6 +88,29 @@ window.TeacherExports=(()=>{
     invalid();const revision=revs,scope=args(sample);e("preview").textContent=T("Собираю данные…","Preparing report…");
     try{const data=await api(method,{...scope,action:"preview"});if(!open()||revision!==revs)return;current={scope,data};show(data);e("verified").disabled=false;e("template").disabled=false;return current;}catch(err){if(open()&&revision===revs)e("preview").textContent=typeof PVBackendMessages!=="undefined"?PVBackendMessages.translate(String(err)):String(err);}
   }
+  // Только разрешённые поля именно того предпросмотра, который подтвердил преподаватель.
+  // Особенно важно не загружать работы, если нужен лишь обезличенный итог.
+  function pdfOverview(data,scope){
+    const brief=data.mode==="brief",details=!brief&&scope.group_details&&data.mode==="group";
+    const signals=(brief||scope.group_signals)&&Array.isArray(data.stats.frequency);
+    const allFreq=signals?data.stats.frequency:[],frequency=allFreq.slice(0,brief?5:64);
+    const notes=details?data.lines.slice(0,-(data.rows.length+1)):data.lines;
+    const prefix=T("Предложение для занятия — ","Next-lesson suggestion — ");
+    const columns=[T("Студент","Student"),T("Задание","Assignment"),T("Балл","Grade"),T("Статус","Status")];
+    if(signals)columns.push(T("Сигналы анализа","Analysis signals"));
+    const records=details?data.rows.map(r=>{
+      const task=[r.assignment,r.title!==r.assignment?r.title:"",r.semester!==scope.semester?r.semester:""].filter(Boolean).join(" · ");
+      const cells=[r.student,task||"—",fmt(r.grade),stateHelp(r.status)];
+      if(signals)cells.push(r.analyzed?((r.issues||[]).map(kind).join(", ")||T("Не отмечены","None recorded")):T("Нет данных","No data"));
+      return cells;
+    }):[];
+    const scopeCaption=[T("Группа: ","Group: ")+(scope.group||T("без группы","unassigned")),scope.semester?T("Семестр: ","Semester: ")+scope.semester:"",scope.subject].filter(Boolean).join("     ·     ");
+    return {heading:brief?T("Методическая сводка","Teaching brief"):T("Отчёт по группе","Group report"),
+      scopeCaption,journal,singlePage:brief,stats:data.stats,signals,columns,records,
+      frequency:frequency.map(a=>({label:kind(a.kind),count:a.count,students:a.students})),
+      limited:frequency.length<allFreq.length,
+      suggestions:signals?notes.filter(n=>n.startsWith(prefix)||n.startsWith(T("Недостаточно сохранённых сигналов","Not enough stored signals"))).map(n=>n.startsWith(prefix)?n.slice(prefix.length):n):[]};
+  }
   async function save(sample=false){
     if(!current||busy||!e("verified").checked)return;
     const expected=current;busy=true;e("save").disabled=true;e("template").disabled=true;
@@ -98,7 +121,7 @@ window.TeacherExports=(()=>{
        const path=await pickSave((sample?T("Шаблон","Template"):labelsMap[scope.mode]).replace(/[\\/:*?"<>|]/g,"_")+"."+scope.format,scope.format);
        if(!path||!open()||current!==expected||!e("verified").checked)return;
        await withProgress(T("Сохраняю отчёт","Saving report"),async()=>{
-         const pdf=scope.format==="pdf"?await JournalInsights.renderPdf(null,{title:data.title,lines:data.lines,singlePage:scope.mode==="brief"}):undefined;
+         const pdf=scope.format==="pdf"?await JournalInsights.renderPdf(null,pdfOverview(data,scope)):undefined;
          return api(method,{...scope,action:"write",token:data.token,confirmed:true,path,pdf});
        },path);
     }catch(err){toast(String(err),"err");}finally{busy=false;if(open()){e("verified").checked=false;e("save").disabled=true;e("template").disabled=true;}}

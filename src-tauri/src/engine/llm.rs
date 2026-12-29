@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Debug)]
 pub struct Provider {
     pub id: String,
-    pub kind: String, // ollama | llamacpp | lmstudio | openai | anthropic
+    pub kind: String, // ollama | llamacpp | lmstudio | basalt | openai | anthropic
     pub name: String,
     pub base_url: String,
     pub api_key: String,
@@ -105,11 +105,12 @@ impl Provider {
         let def_url = match kind.as_str() {
             "ollama" => "http://localhost:11434",
             "llamacpp" => "http://localhost:8080/v1",
+            "basalt" => "http://127.0.0.1:8080/v1",
             "lmstudio" => "http://localhost:1234/v1",
             "anthropic" => "https://api.anthropic.com",
             _ => "https://api.openai.com/v1",
         };
-        let local = matches!(kind.as_str(), "ollama" | "llamacpp" | "lmstudio");
+        let local = matches!(kind.as_str(), "ollama" | "llamacpp" | "lmstudio" | "basalt");
         Provider {
             id: j.get("id").str_or(&kind),
             name: j.get("name").str_or(&kind),
@@ -159,10 +160,29 @@ impl Provider {
         self.private_endpoint() && !self.model.to_ascii_lowercase().contains("cloud")
     }
     pub fn private_endpoint(&self) -> bool {
+        if self.kind == "basalt" {
+            return self.validate_endpoint().is_ok();
+        }
         self.is_local() && local_http_address(&self.base_url)
     }
+    /// Basalt is an explicitly selected on-device runtime, never an arbitrary
+    /// OpenAI proxy. Accept only numeric loopback and its documented /v1 API.
+    pub fn validate_endpoint(&self) -> Result<(), String> {
+        if self.kind != "basalt" {
+            return Ok(());
+        }
+        let authority = self.base_url.strip_prefix("http://")
+            .and_then(|u| u.strip_suffix("/v1"));
+        let valid = authority.and_then(|a| a.strip_prefix("127.0.0.1:")
+            .or_else(|| a.strip_prefix("[::1]:")))
+            .is_some_and(|port| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u16>().is_ok_and(|n| n > 0));
+        if valid { Ok(()) } else {
+            Err("Basalt: укажите локальный HTTP-адрес / use a local HTTP address: http://127.0.0.1:8080/v1 (or [::1]).".into())
+        }
+    }
     pub fn is_local(&self) -> bool {
-        matches!(self.kind.as_str(), "ollama" | "llamacpp" | "lmstudio")
+        matches!(self.kind.as_str(), "ollama" | "llamacpp" | "lmstudio" | "basalt")
     }
     pub(super) fn headers(&self) -> Vec<(String, String)> {
         let mut h = vec![("Content-Type".to_string(), "application/json".to_string())];
@@ -258,6 +278,7 @@ fn credential_error(text: &str, secret: &str) -> String {
 
 /// Список доступных моделей.
 pub fn list_models(http: &dyn HttpClient, p: &Provider) -> Result<Vec<String>, String> {
+    p.validate_endpoint()?;
     if !p.api_key.trim().is_empty() {
         check_credential_transport(&p.base_url)?;
     }
@@ -454,6 +475,7 @@ pub(super) fn chat_dialog_once(http: &dyn HttpClient, p: &Provider, msgs: &[Msg]
 }
 
 fn chat_once(transport: &ChatTransport<'_>, p: &Provider, msgs: &[Msg], tools: &[ToolDef], schema: Option<&Json>) -> Result<ChatResult, LlmError> {
+    p.validate_endpoint().map_err(LlmError::Other)?;
     // «/no_think» в системной инструкции отключает длинные рассуждения у Qwen3, Nemotron и др.
     let patched: Vec<Msg>;
     let msgs = if p.no_think {
@@ -942,7 +964,7 @@ mod tests {
                 })
             }
         }
-        let mut p = Provider::from_json(&Json::obj().with("kind", "lmstudio").with("model", "mock").with("max_tokens", 95984));
+        let mut p = Provider::from_json(&Json::obj().with("kind", "basalt").with("model", "mock").with("max_tokens", 95984));
         for finish in ["stop", "failed", "length", "max_tokens", ""] {
             let client = Basalt(Default::default(), finish);
             let result = chat(&client, &p, &[Msg::User("Задача".into())], &[], None);
@@ -992,6 +1014,23 @@ mod tests {
 mod privacy_tests {
     use super::*;
 
+    #[test]
+    fn basalt_accepts_only_explicit_numeric_loopback_v1() {
+        let p = |url: &str, name: &str| Provider::from_json(&Json::obj()
+            .with("kind", "basalt").with("base_url", url).with("model", name));
+        for address in ["http://127.0.0.1:8080/v1", "http://[::1]:8008/v1", "http://127.0.0.1:8080/v1/"] {
+            assert!(p(address, "qwen4").is_private(), "{address}");
+        }
+        for address in ["http://localhost:8080/v1", "https://127.0.0.1:8080/v1",
+            "http://192.168.10.11:8080/v1", "https://remote.test/v1",
+            "http://127.0.0.1:8080@remote.test/v1", "http://127.0.0.1:0/v1",
+            "http://127.0.0.1:65536/v1", "http://127.0.0.1:8080/v1?x=y",
+            "http://127.0.0.1:8080/v1/../v1", "http://127.0.0.1:8080/v1#x"] {
+            assert!(p(address, "qwen4").validate_endpoint().is_err(), "{address}");
+            assert!(!p(address, "qwen4").is_private(), "{address}");
+        }
+        assert!(!p("http://127.0.0.1:8080/v1", "model-cloud").is_private());
+    }
     #[test]
     fn only_explicit_local_addresses_allow_unmasked_requests() {
         let model = |address: &str| Provider::from_json(&Json::obj().with("kind", "ollama").with("base_url", address));

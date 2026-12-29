@@ -805,27 +805,37 @@ pub(super) fn journal_debtors(core: &Arc<Core>, p: &Json) -> Result<Json, String
     } else {
         format!("Задолженности студентов — {}", only)
     };
-    let show_low = twos && (!skip_twos || rows_all.iter().any(|r| !r.3.is_empty()));
-    let heads: Vec<String> = vec![
+    // Состав колонок задаёт выбор преподавателя, а не случайный набор оценок в группе.
+    let show_low = twos && !skip_twos;
+    let mut heads: Vec<String> = vec![
         "№".into(),
         "Группа".into(),
         "Студент".into(),
-        "Не сдано".into(),
-        if show_low {
-            "Балл ниже 2,5 (пересдать)".into()
+        if skip_twos {
+            "Задолженности"
         } else {
-            String::new()
-        },
-        "Всего".into(),
-    ]
-    .into_iter()
-    .filter(|x: &String| !x.is_empty())
-    .collect();
+            "Не сдано"
+        }
+        .into(),
+    ];
+    if show_low {
+        heads.push("Балл ниже 2,5 (пересдать)".into());
+    }
+    heads.push("Всего".into());
     let rows: Vec<Vec<String>> = rows_all
         .iter()
         .enumerate()
         .map(|(i, (g, n, d, l))| {
-            let mut r = vec![(i + 1).to_string(), g.clone(), n.clone(), d.join(", ")];
+            let mut reasons = d.join(", ");
+            if !show_low && !l.is_empty() {
+                // «Не учитывать 2» не отменяет пересдачу за 0 или дробный балл.
+                if !reasons.is_empty() {
+                    reasons.push_str("; ");
+                }
+                reasons.push_str("Пересдать: ");
+                reasons.push_str(&l.join(", "));
+            }
+            let mut r = vec![(i + 1).to_string(), g.clone(), n.clone(), reasons];
             if show_low {
                 r.push(l.join(", "));
             }
@@ -862,6 +872,7 @@ pub(super) fn journal_debtors(core: &Arc<Core>, p: &Json) -> Result<Json, String
                 "Группа" => 12,
                 "Студент" => 30,
                 "Всего" => 8,
+                "Задолженности" => 80,
                 _ => 40,
             })
             .collect();
@@ -886,6 +897,7 @@ pub(super) fn journal_debtors(core: &Arc<Core>, p: &Json) -> Result<Json, String
                 "Группа" => 1200,
                 "Студент" => 3000,
                 "Всего" => 800,
+                "Задолженности" => 8400,
                 _ => 4200,
             })
             .collect();

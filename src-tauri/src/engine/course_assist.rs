@@ -904,8 +904,8 @@ fn advisory_plan(core: &Core, p: &Json) -> Result<(Provider, Json, String), Stri
         .ok_or_else(|| {
             advisory_error(
                 core,
-                "Выберите установленную локальную модель на 127.0.0.1 или ::1.",
-                "Select an installed loopback model on 127.0.0.1 or ::1.",
+                "Выберите активную локальную модель (LM Studio, Ollama, llama.cpp или Basalt) на 127.0.0.1 или ::1.",
+                "Select an active local model (LM Studio, Ollama, llama.cpp or Basalt) on 127.0.0.1 or ::1.",
             )
         })?;
     let kind = p.get("kind").str_or("");
@@ -1116,6 +1116,38 @@ pub(super) fn ask_ai(core: &Core, p: &Json) -> Result<Json, String> {
                 "Could not verify an installed local Ollama model.",
             )
         })?;
+        if model.kind == "basalt" {
+            // Validate the selected alias against the explicitly configured
+            // local API before sending the previewed prompt. No discovery POST,
+            // no redirection and no inference when the alias is absent.
+            let available = (|| {
+                model.validate_endpoint().ok()?;
+                let r = super::http::StdHttp::bounded_request(
+                    "GET",
+                    &format!("{}/models", model.base_url),
+                    &model.headers(),
+                    None,
+                    5,
+                    cancel,
+                    1024 * 1024,
+                )
+                .ok()?;
+                if r.status != 200 {
+                    return None;
+                }
+                let j = json::parse(&r.body).ok()?;
+                j.get("data")
+                    .as_arr()
+                    .iter()
+                    .any(|m| m.get("id").as_str() == Some(model.model.as_str()))
+                    .then_some(())
+            })();
+            if available.is_none() {
+                return Err(advisory_error(core,
+                    "Модель Basalt отсутствует в локальном списке. Запустите Basalt, нажмите «Найти модели» и выберите загруженную модель.",
+                    "The Basalt model is missing from the local list. Start Basalt, choose Find models and select a loaded model."));
+            }
+        }
         // Never include a provider's saved system prompt or stop tokens.
         model.system_extra.clear();
         model.stop.clear();

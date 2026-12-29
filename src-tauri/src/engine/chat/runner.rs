@@ -640,6 +640,7 @@ fn stream(
     cancel: &AtomicBool,
     cb: &dyn Fn(&str),
 ) -> Result<ChatResult, String> {
+    p.validate_endpoint()?;
     let (url, body) = streaming_body(p, msgs, defs);
     let mut dec = Decode::default();
     let status = http.request_stream(

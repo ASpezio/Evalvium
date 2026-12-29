@@ -8262,21 +8262,23 @@ async function editTopics(group) {
   $("#tpsSave").onclick = async event => {
     const button = event.currentTarget;
     if (button.disabled) return;
-    const sems = {}, changes = [];
+    const semesters = [], edits = [];
     for (const t of topics) {
-      const kind = $(`[data-tk="${CSS.escape(t.code)}"]`).value, subject = trimText($(`[data-ts="${CSS.escape(t.code)}"]`).value);
-      const sem = trimText($(`[data-tsem="${CSS.escape(t.code)}"]`).value);
-      if (sem !== (t.semester_set || "")) sems[t.code] = sem;
-      const n2 = $(`[data-tn2="${CSS.escape(t.code)}"]`)?.checked ?? !!t.no_two;
-      const nd = $(`[data-tnd="${CSS.escape(t.code)}"]`)?.checked ?? !!t.no_debt;
-      if (kind === (t.kind_set || "") && subject === (t.subject || "") && n2 === !!t.no_two && nd === !!t.no_debt) continue;
-      changes.push({ group, code: t.code, action: "set", topic: { kind, title: t.title, subject, semester: t.semester_set || "", issued: t.issued_set, deadline: t.deadline, note: t.note, unit: t.unit, no_two: n2, no_debt: nd } });
+      const field = name => $(`[data-${name}="${CSS.escape(t.code)}"]`);
+      const semester = trimText(field("tsem").value);
+      if (semester !== (t.semester_set || "")) semesters.push([t.code, semester]);
+      const values = {kind:field("tk").value, subject:trimText(field("ts").value),
+        no_two:field("tn2")?.checked ?? !!t.no_two, no_debt:field("tnd")?.checked ?? !!t.no_debt};
+      const previous = {kind:t.kind_set || "", subject:t.subject || "", no_two:!!t.no_two, no_debt:!!t.no_debt};
+      const changed = Object.entries(values).filter(([key, value]) => value !== previous[key]);
+      if (changed.length) edits.push([t.code, Object.fromEntries(changed)]);
     }
     button.disabled = true;
     try {
       const saved = await withPendingAction("journal-topics-save", JText("Сохраняю темы и пересчитываю журнал…", "Saving topics and recalculating the gradebook…"), async () => {
-        for (const change of changes) await api("journal_topic", change);
-        if (Object.keys(sems).length) await api("journal_semesters", { group, set: sems, numbered_by_date:true });
+        if (semesters.length || edits.length) await api("journal_semesters", {
+          group, set:Object.fromEntries(semesters), topic_edits:Object.fromEntries(edits), numbered_by_date:true
+        });
         await loadJournal();
         return true;
       });

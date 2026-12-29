@@ -1749,68 +1749,84 @@ pub(super) fn journal_semesters(core: &Arc<Core>, p: &Json) -> Result<Json, Stri
         let mut j = core.journal.lock().unwrap_or_else(|e| e.into_inner());
         let rules = crate::engine::attestation::effective_rules(&global, &j, &g);
         let updates = p.get("set").as_obj();
+        let edits = p.get("topic_edits");
         let tz = report::TZ_MIN.load(Ordering::Relaxed) * 60;
         let codes = j.codes_of(&g);
+        let invalid = "Список столбцов изменился. Откройте распределение заново.";
         if updates
             .iter()
             .any(|(code, term)| !codes.contains(code) || term.as_str().is_none())
+            || !matches!(edits, Json::Null | Json::Obj(_))
+            || edits
+                .as_obj()
+                .iter()
+                .any(|(code, fields)| !codes.contains(code) || !matches!(fields, Json::Obj(_)))
         {
-            return Err("Список столбцов изменился. Откройте распределение заново.".into());
+            return Err(invalid.into());
         }
-        let updates: std::collections::BTreeMap<_, _> = updates
-            .iter()
-            .map(|(code, term)| {
-                let topic = j.topic(&g, code);
-                let name = term.as_str().unwrap_or("").trim();
-                let exact = if p.get("numbered_by_date").bool_or(false) && name != topic.semester {
-                    selected_topic_term(&j, &g, code, &topic, name, tz)
+        // Готовим итоговое состояние целиком: предмет и семестр образуют одну
+        // область. Не меняем ни одного поля и ни одной оценки при отказе.
+        let mut next = j.clone();
+        let mut scopes = std::collections::BTreeMap::new();
+        for code in &codes {
+            let old = j.topic(&g, code);
+            let mut t = old.clone();
+            for (key, value) in edits.get(code).as_obj() {
+                match (key.as_str(), value) {
+                    ("subject", Json::Str(v)) => t.subject = v.trim().to_owned(),
+                    ("kind", Json::Str(v))
+                        if matches!(v.as_str(), "" | "work" | "test" | "exam" | "custom") =>
+                    {
+                        t.kind = v.clone()
+                    }
+                    ("no_two", Json::Bool(v)) => t.no_two = *v,
+                    ("no_debt", Json::Bool(v)) => t.no_debt = *v,
+                    _ => return Err(invalid.into()),
+                }
+            }
+            let sem = p.get("set").get(code).as_str();
+            if let Some(name) = sem.map(str::trim) {
+                t.semester = if p.get("numbered_by_date").bool_or(false) && name != old.semester {
+                    selected_topic_term(&j, &g, code, &old, name, tz)
                 } else {
                     name.to_owned()
                 };
-                (code.clone(), exact)
-            })
-            .collect();
-        // Сверяем будущие значения целиком: перестановка двух семестров
-        // допустима, а объединение двух одноимённых тем — только явно.
-        let mut scopes = std::collections::BTreeMap::new();
-        for code in &codes {
-            let mut t = j.topic(&g, code);
-            if let Some(sem) = updates.get(code) {
-                let was = j.topic_dates(&g, code, &t, tz).1;
-                t.semester = sem.clone();
-                if j.topic_dates(&g, code, &t, tz).1 != was
-                    && rules
-                        .get(&t.subject)
-                        .get("semesters")
-                        .as_arr()
-                        .iter()
-                        .any(|term| {
-                            term.get("semester").as_str() == Some(&was)
-                                && term.get("test_code").as_str().is_some_and(|key| {
-                                    !key.is_empty()
-                                        && (key == code
-                                            || key == crate::engine::journal::topic_label(code))
-                                })
-                        })
-                {
-                    return Err(format!("«{}» выбран итоговым тестом семестра «{was}». Сначала измените выбор в правилах аттестации; оценки не перенесены.",crate::engine::journal::topic_label(code)));
-                }
+            }
+            let was = j.topic_dates(&g, code, &old, tz).1;
+            let term = j.topic_dates(&g, code, &t, tz).1;
+            let subject_changed = old.subject != t.subject;
+            if (subject_changed || term != was)
+                && rules
+                    .get(&old.subject)
+                    .get("semesters")
+                    .as_arr()
+                    .iter()
+                    .any(|rule| {
+                        rule.get("semester").as_str() == Some(&was)
+                            && rule.get("test_code").as_str().is_some_and(|key| {
+                                !key.is_empty()
+                                    && (key == code
+                                        || key == crate::engine::journal::topic_label(code))
+                            })
+                    })
+            {
+                return Err(format!("«{}» выбран итоговым тестом семестра «{was}». Сначала измените выбор в правилах аттестации; оценки не перенесены.",crate::engine::journal::topic_label(code)));
             }
             let label = crate::engine::journal::topic_label(code);
-            let term = j.topic_dates(&g, code, &t, tz).1;
-            if let Some(old) = scopes.insert((label, t.subject, term), code) {
-                if updates.contains_key(old) || updates.contains_key(code) {
+            let touched = sem.is_some() || subject_changed;
+            if let Some(other_touched) = scopes.insert((label, t.subject.clone(), term), touched) {
+                if touched || other_touched {
                     return Err(format!(
                         "«{label}» уже есть в этом предмете и семестре; оценки не перенесены."
                     ));
                 }
             }
-        }
-        let mut next = j.clone();
-        for (code, sem) in updates {
-            let mut t = next.topic(&g, &code);
-            t.semester = sem;
-            next.set_topic(&g, &code, t);
+            if t != old {
+                if t.is_empty() && !j.entries.iter().any(|e| e.group == g && e.code == *code) {
+                    t.kind = crate::engine::journal::auto_kind(label, "").into();
+                }
+                next.set_topic(&g, code, t);
+            }
         }
         next.save()?;
         *j = next;

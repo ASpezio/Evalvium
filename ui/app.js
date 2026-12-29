@@ -4963,8 +4963,11 @@ function editProvider(id) {
   // Запрос может закончиться после смены сервера, модели или вкладки.
   // Поздний результат не должен менять чужой контекст или открывать старую карточку.
   $("#loadModels").onclick = async (e) => {
-    const btn = e.currentTarget, at = revision;
-    btn.disabled = true;
+    const btn = e.currentTarget, peer = $("#testProv", form), at = revision;
+    // Поиск заменяет карточку. Не запускаем проверку связи на старой карточке,
+    // пока не закончен запрос списка моделей; другие профили остаются доступны.
+    if (!currentForm() || btn.disabled || peer.disabled) return;
+    btn.disabled = peer.disabled = true;
     PVI18n.renderHTML(btn, () => `<span class="spinner" style="width:16px;height:16px;border-width:2px"></span>${checkingText("Ищу…", "Searching…")}`);
     try {
       if (!await upd() || !currentForm() || at !== revision) return;
@@ -4977,13 +4980,14 @@ function editProvider(id) {
     } catch (e) {
       if (currentForm() && at === revision) toast(checkingText("Не удалось получить модели: ", "Couldn’t load models: ") + e, "err");
     } finally {
-      btn.disabled = false;
+      btn.disabled = peer.disabled = false;
       PVI18n.renderHTML(btn, () => `${ICON.refresh}${checkingText("Найти модели", "Find models")}`);
     }
   };
   $("#testProv").onclick = async (e) => {
-    const btn = e.currentTarget, out = $("#testRes", form), at = revision;
-    btn.disabled = true;
+    const btn = e.currentTarget, peer = $("#loadModels", form), out = $("#testRes", form), at = revision;
+    if (!currentForm() || btn.disabled || peer.disabled) return;
+    btn.disabled = peer.disabled = true;
     try {
       if (!await upd() || !currentForm() || at !== revision) return;
       PVI18n.renderHTML(out, () => `<div class="thinking"><div class="spinner"></div><span>${checkingText("Отправляю короткий вопрос модели…", "Sending a short test question…")}</span></div>`);
@@ -5004,7 +5008,7 @@ function editProvider(id) {
     } catch (e) {
       if (currentForm() && at === revision) out.textContent = checkDisplayError(String(e));
     } finally {
-      btn.disabled = false;
+      btn.disabled = peer.disabled = false;
     }
   };
   $("#delProv").onclick = () => deleteProvider(id);

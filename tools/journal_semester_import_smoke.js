@@ -100,7 +100,22 @@ with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
  await target.api("set_settings",{settings:{attestation_rules:{[subject]:{kind:"credit",academic_year:"2026/2027",semesters:[{semester:first},{semester:second}]}}}});
  const readTarget=async()=> (await target.api("journal")).groups.find(x=>x.name===group).students[0].attestations[0].semesters;
  let tt=await readTarget();assert.deepEqual(tt.map(t=>t.result),["+","-"]);assert.equal(tt[0].auto_test_grade,5);assert.equal(tt[0].test_raw,null);assert.equal(tt[1].test_raw,5);
- await tab.reload();await tab.locator('[data-view="journal"]').click();await tab.locator('[data-jexp="xlsx"]').click();
+ // Force the reload window to remain open while the toolbar is already visible.
+ // The saved template must not turn into the browser's first available mode
+ // simply because the period list has not arrived yet.
+ let releaseRead;
+ const gate=new Promise(resolve=>{releaseRead=resolve;});
+ const journalRoute=route=>gate.then(()=>route.continue());
+ await tab.route("**/api/journal",journalRoute);
+ const exportButton=tab.locator('[data-jexp="xlsx"]');
+ try {
+   await tab.reload();await tab.locator('[data-view="journal"]').click();
+   await exportButton.waitFor();await tab.locator("#jBody[aria-busy=true]").waitFor();
+   assert.ok(await exportButton.isDisabled(),"Export must wait for the journal's period list");
+ } finally {releaseRead();}
+ await tab.locator("#jBody .jt").waitFor();
+ await tab.unroute("**/api/journal",journalRoute);
+ await exportButton.click();
  for(const [selector,val] of [["#jeSkills",false],["#jeRoundAvg",true],["#jeAttendanceResult",true],['[data-jm="violation"]',false],['[data-jc="num"]',false],["#jeHideExportYear",true]])
    assert.equal(await tab.locator(selector).isChecked(),val,selector);
  assert.equal(await tab.locator("#jeRound").inputValue(),"0.7");assert.equal(await tab.locator('[data-al="н"]').inputValue(),"Пропуск");
@@ -133,6 +148,18 @@ a,b=map(comparison,sys.argv[1:]); assert a==b,(a,b); assert ("5","FFFF00") in a 
  await op("journal_import_xlsx",{...cmd,dry:false});assert.equal((await readTarget())[1].manual_credit,true);
  await op("journal_import_xlsx",{...cmd,dry:false,replace_credits:true});assert.equal((await readTarget())[1].manual_minus,true);
  await edit("");assert.equal((await readTarget())[1].manual_minus,false);assert.equal((await readTarget())[1].test_raw,5);
+ // The same presentation can outlive the journal contents. When there truly
+ // are no periods, the valid fallback is all dates, not "one" without any date.
+ const persisted=await tab.evaluate(()=>localStorage.getItem("jexpCols"));
+ assert.equal(JSON.parse(persisted).__sem,"template");
+ const empty=await servers.server(path.join(dir,"empty"));
+ await empty.api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"}}});
+ await tab.goto(empty.base);
+ await tab.evaluate(value=>localStorage.setItem("jexpCols",value),persisted);
+ await tab.locator('[data-view="journal"]').click();
+ await tab.locator("#jNewGroup").waitFor();
+ await tab.locator('[data-jexp="xlsx"]').click();
+ assert.equal(await tab.locator("#jeSemMode").inputValue(),"all");
  console.log("PASS: real import dialog; manual +/−, blank, conflict preservation; yellow five not a raw score; real XLSX and settings round trip into new profile; scoped terms and collision rollback");
  }finally{await browser?.close();await servers.close();fs.rmSync(dir,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1;});

@@ -7465,9 +7465,13 @@ VIEWS.journal = async (v) => {
     toast(`${JText("Записано оценок", "Grades recorded")}${only ? ` (${only})` : ""}: ${r.added}${skippedGrades(r)}`); SND.play("add"); renderJournal();
   };
   /* @end */
-  $$("[data-jexp]", v).forEach((b) => (b.onclick = () => exportJournal(b.dataset.jexp)));
+  const exportButtons = $$("[data-jexp]", v);
+  exportButtons.forEach((b) => (b.onclick = () => exportJournal(b.dataset.jexp)));
   const body = $("#jBody");
   const read = async () => {
+    // The toolbar exists before the asynchronous gradebook read. Export needs
+    // the period list, including any historical keys restored from an XLSX preset.
+    for (const button of exportButtons) button.disabled = true;
     body.setAttribute("aria-busy","true");
     body.innerHTML = journalWaitHtml(JText("Загружаю журнал…", "Loading gradebook…"));
     try {
@@ -7475,6 +7479,7 @@ VIEWS.journal = async (v) => {
       if ($("#jBody") !== body) return;
       body.removeAttribute("aria-busy");
       renderJournal();
+      for (const button of exportButtons) button.disabled = false;
     } catch (e) {
       if ($("#jBody") !== body) return;
       body.removeAttribute("aria-busy");
@@ -10797,6 +10802,7 @@ async function exportJournal(fmt) {
   const preferred = averages ? (!available.length ? "all" : S.jFilter.semester || available.length === 1 ? "one" : "pooled") :
     cols.__sem && !(isTemplate(cols.__sem) && fmt === "docx") ? cols.__sem :
     fmt !== "docx" && available.length && initially ? "template" : S.jFilter.semester ? "one" : "all";
+  const mode = !available.length && (preferred === "one" || multisem(preferred)) ? "all" : preferred;
   const m = document.createElement("div");
   m.className = "modal-veil";
   m.dataset.format = fmt;
@@ -10814,7 +10820,7 @@ async function exportJournal(fmt) {
           ["all", JText("Все периоды без отбора (включая темы без семестра)", "All dates, including topics without a semester")],
           ["each", JText("Блоки семестров с дополнительной сводкой", "Semester blocks with an additional summary")],
           ["summary", JText("Только итоги по семестрам — средний, долги, посещаемость, итоговые оценки", "Semester summaries only: average, outstanding work, attendance and final grades")],
-        ].map(([v, t]) => `<option value="${v}" ${v === preferred ? "selected" : ""}>${t}</option>`).join("")}</select>
+        ].map(([v, t]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${t}</option>`).join("")}</select>
         <select class="select input sm" id="jeOne" style="margin-top:6px">${journalPeriodOptions(S.journal?.semesters || [], presentation.f_semester||S.jFilter.semester) || `<option value="">${JText("семестров нет", "no semesters")}</option>`}</select>
         <div class="snd-ev" id="jeSems" style="margin-top:6px">${(S.journal?.semesters || []).map((x) => `<label class="idea"><input type="checkbox" class="cbx" data-jsem="${esc(x)}" checked><span>${esc(semesterChoiceLabel(x,S.journal.semesters,JText))}</span></label>`).join("")}</div>
         <label class="idea" id="jeSumL"><input type="checkbox" class="cbx" id="jeSum" ${cols.__sum !== false ? "checked" : ""}><span>${JText("И раздел «Итоги по семестрам»: средний, долги, посещаемость и итог за каждый семестр и за год", "Choose semesters to include in the export.")}</span></label>

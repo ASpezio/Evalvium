@@ -43,8 +43,17 @@ const {chromium}=require("playwright");
         assert.equal((await cell.innerText()).trim(),label);
       }
       await page.locator('#jMode [data-m="grades"]').click();
-      await page.click("#jSemesterMap"); await page.locator("[data-jm-code]").first().waitFor(); const term=page.locator("[data-jm-code] option").filter({hasText:text("1 семестр","Semester 1")});
-      assert.ok(await term.count()>0); await page.click("#jmCancel");
+      assert.deepEqual(await page.locator("#jfSem option").evaluateAll(options=>options.map(o=>[o.value,o.textContent])),
+        [["",text("все","all")],["1 семестр 2026/27",text("1 семестр","Semester 1")]]);
+      await page.click("#jSemesterMap");
+      const map=page.locator("[data-jm-code]").first(); await map.waitFor();
+      assert.equal(await map.inputValue(),"1 семестр 2026/27");
+      assert.deepEqual(await map.locator("option").evaluateAll(options=>options.slice(1).map(o=>[o.value,o.textContent])),[
+        ["1 семестр",text("1 семестр","Semester 1")],
+        ["2 семестр",text("2 семестр","Semester 2")],
+        ["1 семестр 2026/27",text("1 семестр 2026/27","Semester 1 2026/27")]
+      ]);
+      await page.click("#jmCancel");
       await page.click("#jCols"); assert.equal(await page.locator(".modal-veil.on h2").last().innerText(),text("Столбцы журнала","Gradebook columns"));
       await page.locator("[data-close2]").click();
       await page.click("#jAn");await page.locator(".js-kpi").first().waitFor();
@@ -63,8 +72,8 @@ const {chromium}=require("playwright");
       await page.click("#jpClose");await page.locator("#jpClose").waitFor({state:"detached"});
       await page.click("#jSched");await page.locator("#scTabs [data-t]").nth(1).click();
       if(en){
-        const result=await page.evaluate(()=>({kind:scKindOf("Lecture 1. Data\nPractical 2. Joins\nFinal test"),nums:scNums("Practical 2. Joins"),plan:scDistribute("Section 1. Data\nLecture 1. Data\nPractical 2. Joins\nFinal test",3,"one",true),semester:semesterOf(new Date(2026,9,15)),pr:calcPresets({topics:[]})[0][1]}));
-        assert.equal(result.kind,"Лекция\nПрактика\nТест");assert.equal(result.nums,"2");assert.equal(result.plan.days.flat().at(-1),"Final test");assert.equal(result.semester,"1 семестр 2026/27");assert.equal(result.pr,"сред(работы; тесты)");
+        const result=await page.evaluate(()=>({kind:scKindOf("Lecture 1. Data\nPractical 2. Joins\nFinal test"),nums:scNums("Practical 2. Joins"),plan:scDistribute("Section 1. Data\nLecture 1. Data\nPractical 2. Joins\nFinal test",3,"one",true),pr:calcPresets({topics:[]})[0][1]}));
+        assert.equal(result.kind,"Лекция\nПрактика\nТест");assert.equal(result.nums,"2");assert.equal(result.plan.days.flat().at(-1),"Final test");assert.equal(result.pr,"сред(работы; тесты)");
       }
       await page.keyboard.press("Escape");await page.locator("#scTabs").waitFor({state:"detached"});
     }

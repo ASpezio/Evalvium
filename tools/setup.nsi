@@ -79,6 +79,7 @@ VIAddVersionKey "LegalCopyright" "Spezio"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
 !include "x64.nsh"
+!include "setup-folder-picker.nsh"
 !if "${EDITION}" != "journal"
   !include "..\src-tauri\nsis\subject-runtime.nsh"
 !endif
@@ -115,6 +116,8 @@ Var UserData        ; %APPDATA% пользователя даже при SetShel
 ; элементы страниц
 Var hModeMe
 Var hModeAll
+Var hInstallPath
+Var hInstallBrowse
 Var hDataStd
 Var hDataOwn
 Var hDataPath
@@ -131,7 +134,6 @@ Var BackupPath
 !define MUI_WELCOMEPAGE_TITLE "Установка «${TITLE}» ${VERSION}"
 !define MUI_WELCOMEPAGE_TEXT "${INTRO}$\r$\n$\r$\n${DETAILS}"
 !define MUI_COMPONENTSPAGE_SMALLDESC
-!define MUI_DIRECTORYPAGE_TEXT_TOP "Папка для самой программы (данные хранятся отдельно — их место выбирается на следующем шаге)."
 !define MUI_INSTFILESPAGE_FINISHHEADER_TEXT "Готово"
 !define MUI_INSTFILESPAGE_FINISHHEADER_SUBTEXT "Приложение установлено."
 !define MUI_INSTFILESPAGE_ABORTHEADER_TEXT "Установка не завершена"
@@ -151,9 +153,7 @@ Var BackupPath
 Page custom ModePage ModeLeave
 !define MUI_PAGE_CUSTOMFUNCTION_PRE SkipBridge
 !insertmacro MUI_PAGE_COMPONENTS
-!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
-!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirLeave
-!insertmacro MUI_PAGE_DIRECTORY
+Page custom DirectoryPage DirLeave
 Page custom DataPage DataLeave
 !if "${EDITION}" == "full"
   Page custom EditionPage EditionLeave
@@ -490,7 +490,57 @@ Function ModeLeave
 FunctionEnd
 
 ; ---------------------------------------------------------------- папка программы
+Function DirectoryPage
+  Call DirectoryPre
+  !insertmacro MUI_HEADER_TEXT "Папка установки" "Папка для самой программы; данные хранятся отдельно."
+  nsDialogs::Create 1018
+  Pop $0
+  ${If} $0 == "error"
+    Abort
+  ${EndIf}
+  ${NSD_CreateLabel} 0 0 100% 30u "Выберите папку программы. Можно указать путь вручную или нажать «Обзор»."
+  Pop $0
+  ${NSD_CreateDirRequest} 0 38u -70u 13u "$INSTDIR"
+  Pop $hInstallPath
+  ${NSD_CreateBrowseButton} -60u 37u 60u 15u "Обзор…"
+  Pop $hInstallBrowse
+  ${NSD_OnClick} $hInstallBrowse InstallBrowse
+  nsDialogs::Show
+FunctionEnd
+
+Function InstallBrowse
+  Pop $0
+  ${NSD_GetText} $hInstallPath $0
+  Push "Папка программы «${APP}»"
+  Push "$0"
+  Call SetupPickFolder
+  Pop $0
+  ${If} $0 != ""
+    ; If a drive itself is selected, keep program files in their own folder.
+    StrLen $1 $0
+    ${If} $1 == 3
+      StrCpy $0 "$0${APP}"
+    ${EndIf}
+    ${NSD_SetText} $hInstallPath "$0"
+  ${EndIf}
+FunctionEnd
+
 Function DirLeave
+  ${NSD_GetText} $hInstallPath $INSTDIR
+  StrCpy $1 $INSTDIR 2 1
+  StrLen $2 $INSTDIR
+  ${If} $1 != ":\"
+  ${OrIf} $2 < 4
+    MessageBox MB_ICONEXCLAMATION "Укажите отдельную папку программы, например D:\Evalvium."
+    Abort
+  ${EndIf}
+  System::Call 'kernel32::GetFullPathNameW(w "$INSTDIR", i ${NSIS_MAX_STRLEN}, w .r0, p 0) i .r2'
+  ${If} $2 < 4
+  ${OrIf} $2 >= ${NSIS_MAX_STRLEN}
+    MessageBox MB_ICONEXCLAMATION "Укажите полный путь к отдельной папке программы."
+    Abort
+  ${EndIf}
+  StrCpy $INSTDIR $0
   ; проверка записи: без неё установка «прошла», а файлов нет
   ClearErrors
   CreateDirectory "$INSTDIR"
@@ -688,6 +738,7 @@ Function DataPage
   ${EndIf}
   ${NSD_CreateDirRequest} 12u 36u -70u 13u "$DataDir"
   Pop $hDataPath
+  ${NSD_OnChange} $hDataPath DataPathChanged
   ${NSD_CreateBrowseButton} -54u 35u 54u 15u "Обзор…"
   Pop $hDataBrowse
   ${NSD_OnClick} $hDataBrowse DataBrowse
@@ -705,12 +756,24 @@ Function DataPage
   nsDialogs::Show
 FunctionEnd
 
-Function DataBrowse
-  ${NSD_GetText} $hDataPath $0
-  nsDialogs::SelectFolderDialog "Папка для данных «${APP}»" "$0"
+Function DataPathChanged
   Pop $0
-  ${If} $0 != "error"
-  ${AndIf} $0 != ""
+  ${NSD_Check} $hDataOwn
+  ${NSD_Uncheck} $hDataStd
+FunctionEnd
+
+Function DataBrowse
+  Pop $0
+  ${NSD_GetText} $hDataPath $0
+  Push "Папка для данных «${APP}»"
+  Push "$0"
+  Call SetupPickFolder
+  Pop $0
+  ${If} $0 != ""
+    StrLen $1 $0
+    ${If} $1 == 3
+      StrCpy $0 "$0${APP} — данные"
+    ${EndIf}
     ${NSD_SetText} $hDataPath "$0"
     ${NSD_Check} $hDataOwn
     ${NSD_Uncheck} $hDataStd
@@ -726,7 +789,8 @@ Function DataLeave
     ${EndIf}
     ${NSD_GetText} $hDataPath $DataDir
     StrCpy $1 $DataDir 2 1
-    ${If} $DataDir == ""
+    StrLen $2 $DataDir
+    ${If} $2 < 4
     ${OrIf} $1 != ":\"
       MessageBox MB_ICONEXCLAMATION "Укажите полный путь к папке, например D:\Evalvium — данные"
       Abort

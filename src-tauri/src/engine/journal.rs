@@ -566,6 +566,42 @@ impl Journal {
             .unwrap_or_else(|| semester_of_date(d))
     }
 
+    /// Номер из нового выбора — не ключ исторического журнала. Учебный год
+    /// определяем по дате выдачи/сдачи, не по моменту открытия профиля.
+    pub fn dated_numbered_term(&self, group: &str, semester: &str, ymd: &str) -> String {
+        let n = match semester { "1 семестр" => 1, "2 семестр" => 2, _ => return semester.into() };
+        let Some(day) = ymd.get(..10) else { return semester.into() };
+        let b = day.as_bytes();
+        if b[4] != b'-' || b[7] != b'-' || !b.iter().enumerate().all(|(i,c)| i == 4 || i == 7 || c.is_ascii_digit()) {
+            return semester.into();
+        }
+        let (Ok(y), Ok(m), Ok(d)) = (day[..4].parse::<i32>(), day[5..7].parse::<u32>(), day[8..].parse::<u32>()) else { return semester.into() };
+        let max_day = match m { 2 => 28 + u32::from(y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)), 4|6|9|11 => 30, _ => 31 };
+        if !(1001..=9998).contains(&y) || !(1..=12).contains(&m) || !(1..=max_day).contains(&d) { return semester.into(); }
+        let calendar = self.sem_periods.iter().find(|p| p.groups.iter().any(|g| g == group) && p.has(day))
+            .or_else(|| self.sem_periods.iter().find(|p| p.groups.is_empty() && p.has(day)));
+        let dated_calendar = calendar.and_then(|p| numbered_period(&p.name).filter(|(_,a)| !a.is_empty()).map(|key| (&p.name,key)));
+        let year = if let Some((name,(number, academic))) = dated_calendar {
+            if number == n { return name.clone(); }
+            academic[..4].parse().unwrap_or(y)
+        } else if m >= 9 { y } else { y - 1 };
+        let year_short = format!("{year}/{:02}", (year + 1) % 100);
+        let canonical = format!("{n} семестр {year_short}");
+        let full = format!("{year}/{}", year + 1);
+        // Старый профиль мог хранить полное написание года. Если оно однозначно
+        // в группе, продолжаем тот же период, не создавая второй столбец для /27 и /2027.
+        let mut alias: Option<&str> = None;
+        for term in self.topics.get(group).into_iter().flat_map(|m| m.values()).map(|t| t.semester.as_str()) {
+            if term == canonical { return canonical; }
+            if Some(term) == alias || !(term.ends_with(&year_short) || term.ends_with(&full)) { continue; }
+            if numbered_period(term).is_some_and(|(k,y)| k == n && y == full) {
+                if alias.is_some() { return canonical; } // разные ключи нельзя самовольно объединить
+                alias = Some(term);
+            }
+        }
+        alias.map(str::to_owned).unwrap_or(canonical)
+    }
+
     /// Порядок семестров: по началу из календаря, остальные — по названию
     /// («1 семестр 2026/27» → учебный год и номер).
     pub fn semester_order(&self, name: &str) -> String {
@@ -1582,6 +1618,33 @@ pub fn surname_from_file(file_name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn yearless_number_is_scoped_by_stable_operation_date() {
+        let mut j = Journal::default();
+        for (requested, date, expected) in [
+            ("1 семестр","2025-09-01","1 семестр 2025/26"),
+            ("1 семестр","2026-09-01","1 семестр 2026/27"),
+            ("1 семестр","2027-01-30","1 семестр 2026/27"),
+            ("2 семестр","2027-01-30","2 семестр 2026/27"),
+            ("2 семестр","2027-02-01T10:00","2 семестр 2026/27"),
+            ("2 семестр","2028-02-29","2 семестр 2027/28"),
+            ("2 семестр","2027-02-29","2 семестр"),
+            ("1 семестр","","1 семестр"),
+            ("1 семестр","2027-13-01","1 семестр"),
+            ("2 семестр 2021/22","2027-02-01","2 семестр 2021/22"),
+            ("Практика","2027-02-01","Практика"),
+        ] { assert_eq!(j.dated_numbered_term("А",requested,date), expected); }
+        j.set_topic("Б","ПР1",Topic { semester:"1-й семестр 2026/2027".into(), ..Default::default() });
+        assert_eq!(j.dated_numbered_term("Б","1 семестр","2026-11-12"),"1-й семестр 2026/2027");
+        assert_eq!(j.dated_numbered_term("А","1 семестр","2026-11-12"),"1 семестр 2026/27");
+        j.set_topic("Б","ПР2",Topic { semester:"1 семестр 2026/27".into(), ..Default::default() });
+        assert_eq!(j.dated_numbered_term("Б","1 семестр","2026-11-12"),"1 семестр 2026/27");
+        j.sem_periods = vec![SemPeriod { name:"2-й семестр 2026/2027".into(), start:"2027-01-12".into(),
+            end:"2027-06-30".into(), groups:vec!["А".into()] }];
+        assert_eq!(j.dated_numbered_term("А","2 семестр","2027-01-16"),"2-й семестр 2026/2027");
+        assert_eq!(j.dated_numbered_term("Б","2 семестр","2027-01-16"),"2 семестр 2026/27");
+    }
 
     #[test]
     fn damaged_journal_is_never_overwritten() {

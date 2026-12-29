@@ -1449,8 +1449,17 @@ impl Core {
     // -------------------------------------------------------------- снимки для интерфейса
 
     pub fn work_json(&self, ws: &Workspace, w: &Work, with_text: bool) -> Json {
+        self.work_json_indexed(ws, w, with_text, None)
+    }
+
+    fn work_json_indexed(&self, ws: &Workspace, w: &Work, with_text: bool, posted: Option<&journal::PostedColumns>) -> Json {
         let set = self.set_for_work(ws, w);
         let scan = self.scan(ws, w);
+        let outcome = ws.outcomes.get(&w.id);
+        let want_period = crate::engine::edition::FULL && matches!(w.semester.as_str(), "1 семестр" | "2 семестр")
+            && outcome.is_some_and(|o| o.journal_grade().is_some())
+            && self.app_mode() == crate::engine::app_mode::Mode::Full;
+        let (period, deadline) = self.work_period_and_deadline(w, set, want_period, posted);
         let mut o = Json::obj()
             .with("id", w.id.as_str())
             .with("name", w.name.as_str())
@@ -1470,9 +1479,9 @@ impl Core {
             .with("assignment_manual", w.assignment.clone())
             .with("confirmed_student", w.confirmed_student)
             .with("deadline", w.deadline)
-            .with("deadline_plan", if w.deadline == 0 { self.deadline_of(ws, w) } else { 0 })
+            .with("deadline_plan", if w.deadline == 0 { deadline } else { 0 })
             .with("submitted_at", w.submitted_at(&self.data_dir))
-            .with("late", { let mut w2 = w.clone(); w2.deadline = self.deadline_of(ws, w); w2.late(&self.data_dir).is_some() })
+            .with("late", { let mut w2 = w.clone(); w2.deadline = deadline; w2.late(&self.data_dir).is_some() })
             .with("variant", scan.variant_shown())
             .with("variant_checked", scan.variant_used.clone())
             .with("variant_source", scan.variant_source.as_str())
@@ -1553,7 +1562,7 @@ impl Core {
             "archive_hits",
             Json::Arr(ws.archive_hits.get(&w.id).map(|v| v.iter().map(|(l, sc)| Json::obj().with("who", l.as_str()).with("score", *sc)).collect()).unwrap_or_default()),
         );
-        let outcome = ws.outcomes.get(&w.id);
+        if let Some(term) = period { o.set("journal_semester", term); }
         let finished = match ws.run_originals.get(&w.id) {
             Some(original) => original.as_ref(),
             None => outcome,
@@ -1619,7 +1628,10 @@ impl Core {
             );
         }
         let sets = Json::Arr(ws.sets.iter().map(|s| s.to_json(false)).collect());
-        let works = Json::Arr(ws.works.iter().map(|w| self.work_json(&ws, w, false)).collect());
+        let posted = (crate::engine::edition::FULL && ws.works.iter().any(|w| matches!(w.semester.as_str(), "1 семестр" | "2 семестр"))
+            && self.app_mode() == crate::engine::app_mode::Mode::Full)
+            .then(|| Self::posted_columns(&self.journal.lock().unwrap_or_else(|e| e.into_inner())));
+        let works = Json::Arr(ws.works.iter().map(|w| self.work_json_indexed(&ws, w, false, posted.as_ref())).collect());
         let plag = Json::Arr(
             ws.plag
                 .iter()

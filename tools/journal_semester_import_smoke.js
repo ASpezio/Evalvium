@@ -35,10 +35,34 @@ with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
  await api('set_settings',{settings:{attestation_rules:{[subject]:{kind:"credit",academic_year:"2026/2027",semesters:[{semester:first},{semester:second}]}}}});
  browser=await chromium.launch();const page=await browser.newPage({viewport:{width:1350,height:910},reducedMotion:"reduce"});page.setDefaultTimeout(7500);let errors=[];page.on('pageerror',e=>errors.push(e.message));
  await page.goto(base);await page.locator('[data-view="journal"]').click();await page.locator('#jTopics').waitFor();
+ // The filter displays a short semester but still sends the exact historical key.
+ const labels=async()=>page.locator('#jfSem option').evaluateAll(os=>os.map(o=>[o.value,o.textContent]));
+ assert.ok((await labels()).some(([v,l])=>v===first && l==='1 семестр'));
+ const extra='Стабильная ПР';
+ async function addDated(date) {
+   await page.locator('#jTopics').click(); await page.locator('#tpsNew').click();
+   assert.deepEqual((await page.locator('#tpSems option').evaluateAll(os=>os.map(o=>o.value))).slice(0,2),['1 семестр','2 семестр']);
+   await page.locator('#tpCode').fill(extra); await page.locator('#tpIssued').fill(date);
+   await page.locator('#tpSem').fill('1 семестр'); await page.locator('#tpSubj').fill(subject);
+   await page.locator('#tpSave').click(); await page.locator('#drawer.on').waitFor({state:'detached'});
+ }
+ await addDated('2026-10-10'); await addDated('2025-10-10');
+ const old='1 семестр 2025/26', dated=(await api('journal')).groups.find(g=>g.name===group).topics.filter(t=>(t.code_label||t.code)===extra);
+ assert.equal(dated.length,2); assert.equal(new Set(dated.map(t=>t.code)).size,2);
+ assert.deepEqual(dated.map(t=>t.semester).sort(),[old,first]);
+ // Both real academic years now need distinguishable labels. Same task code, separate grades.
+ assert.ok((await labels()).some(([v,l])=>v===old && l===old));
+ assert.ok((await labels()).some(([v,l])=>v===first && l===first));
+ for(const t of dated) await api('journal_set',{group,student,code:t.code,grade:t.semester===old?3:5});
+ for(const key of [old,first]) {
+   const scoped=(await api('journal',{f_semester:key})).groups.find(g=>g.name===group);
+   assert.equal(scoped.topics.filter(t=>(t.code_label||t.code)===extra).length,1);
+   const id=dated.find(t=>t.semester===key).code; assert.equal(scoped.students[0].cells[id].grade,key===old?3:5);
+ }
  page.once('dialog',d=>d.accept(file));await page.locator('#jImp').click();
  await page.locator('#jiSubject').selectOption(subject);
- const sem=page.locator('[data-ji-sem="Журнал!H2"]');await sem.waitFor();assert.equal(await sem.inputValue(),second);await sem.selectOption(first);
- await page.waitForFunction(()=>document.querySelector('[data-ji-sem="Журнал!H2"]')?.value==='1 семестр 2026/27');
+ const sem=page.locator('[data-ji-sem="Журнал!H2"]');await sem.waitFor();assert.equal(await sem.inputValue(),second);await sem.selectOption('1 семестр');
+ await page.waitForFunction(()=>document.querySelector('[data-ji-sem="Журнал!H2"]')?.value==='1 семестр');
  await page.locator('#jiOk').click();await page.locator('.ask-veil.on [data-a="1"]').click();await page.locator('#jiOk').waitFor({state:'detached'});
  const read=async()=> (await api('journal')).groups.find(g=>g.name===group);let g=await read();
  const grade=(g,s,term)=>{const t=g.topics.find(t=>(t.code_label||t.code)===s && t.semester===term);return t?g.students[0].cells[t.code]?.grade:undefined};
@@ -76,7 +100,22 @@ with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
  await target.api("set_settings",{settings:{attestation_rules:{[subject]:{kind:"credit",academic_year:"2026/2027",semesters:[{semester:first},{semester:second}]}}}});
  const readTarget=async()=> (await target.api("journal")).groups.find(x=>x.name===group).students[0].attestations[0].semesters;
  let tt=await readTarget();assert.deepEqual(tt.map(t=>t.result),["+","-"]);assert.equal(tt[0].auto_test_grade,5);assert.equal(tt[0].test_raw,null);assert.equal(tt[1].test_raw,5);
- await tab.reload();await tab.locator('[data-view="journal"]').click();await tab.locator('[data-jexp="xlsx"]').click();
+ // Force the reload window to remain open while the toolbar is already visible.
+ // The saved template must not turn into the browser's first available mode
+ // simply because the period list has not arrived yet.
+ let releaseRead;
+ const gate=new Promise(resolve=>{releaseRead=resolve;});
+ const journalRoute=route=>gate.then(()=>route.continue());
+ await tab.route("**/api/journal",journalRoute);
+ const exportButton=tab.locator('[data-jexp="xlsx"]');
+ try {
+   await tab.reload();await tab.locator('[data-view="journal"]').click();
+   await exportButton.waitFor();await tab.locator("#jBody[aria-busy=true]").waitFor();
+   assert.ok(await exportButton.isDisabled(),"Export must wait for the journal's period list");
+ } finally {releaseRead();}
+ await tab.locator("#jBody .jt").waitFor();
+ await tab.unroute("**/api/journal",journalRoute);
+ await exportButton.click();
  for(const [selector,val] of [["#jeSkills",false],["#jeRoundAvg",true],["#jeAttendanceResult",true],['[data-jm="violation"]',false],['[data-jc="num"]',false],["#jeHideExportYear",true]])
    assert.equal(await tab.locator(selector).isChecked(),val,selector);
  assert.equal(await tab.locator("#jeRound").inputValue(),"0.7");assert.equal(await tab.locator('[data-al="н"]').inputValue(),"Пропуск");
@@ -109,6 +148,18 @@ a,b=map(comparison,sys.argv[1:]); assert a==b,(a,b); assert ("5","FFFF00") in a 
  await op("journal_import_xlsx",{...cmd,dry:false});assert.equal((await readTarget())[1].manual_credit,true);
  await op("journal_import_xlsx",{...cmd,dry:false,replace_credits:true});assert.equal((await readTarget())[1].manual_minus,true);
  await edit("");assert.equal((await readTarget())[1].manual_minus,false);assert.equal((await readTarget())[1].test_raw,5);
+ // The same presentation can outlive the journal contents. When there truly
+ // are no periods, the valid fallback is all dates, not "one" without any date.
+ const persisted=await tab.evaluate(()=>localStorage.getItem("jexpCols"));
+ assert.equal(JSON.parse(persisted).__sem,"template");
+ const empty=await servers.server(path.join(dir,"empty"));
+ await empty.api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"}}});
+ await tab.goto(empty.base);
+ await tab.evaluate(value=>localStorage.setItem("jexpCols",value),persisted);
+ await tab.locator('[data-view="journal"]').click();
+ await tab.locator("#jNewGroup").waitFor();
+ await tab.locator('[data-jexp="xlsx"]').click();
+ assert.equal(await tab.locator("#jeSemMode").inputValue(),"all");
  console.log("PASS: real import dialog; manual +/−, blank, conflict preservation; yellow five not a raw score; real XLSX and settings round trip into new profile; scoped terms and collision rollback");
  }finally{await browser?.close();await servers.close();fs.rmSync(dir,{recursive:true,force:true})}
 })().catch(e=>{console.error(e);process.exitCode=1;});

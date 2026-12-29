@@ -18,6 +18,8 @@ The public release requires the three matching pairs above, not a Linux or macOS
 
 Only independently verified standalone EXEs from an attested, merged owner PR with the same source tree can be reused. Rebuild the NSIS installers on the release branch; a cache hit is not release evidence.
 
+Run `tools/installer_picker_smoke.ps1 -Nsis <makensis.exe>` on native Windows to verify the shared folder chooser, its cancellation, Unicode path selection and edit-field update on a private desktop without installing the application. This fixture does not replace full setup qualification.
+
 Use a disposable Windows profile to verify setup, first and second launch, the chosen language, edition boundaries, import and restart. Test gradebook persistence, the updater, actual Office integration and any managed deployment on Windows. Do not equate headless checks or cross-compilation with testing a native installation. Do not call a release Authenticode-signed without verifying the actual files.
 
 ## Isolated PDF backend

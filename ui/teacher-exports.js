@@ -47,7 +47,11 @@ window.TeacherExports=(()=>{
     const choices=groups.find(g=>g.name===e("group").value)?.topics||[];
     const uniq=(list,key)=>[...new Set(list.map(t=>t[key]||"").filter(Boolean))].sort();
     const pairs=vs=>[["",T("Все","All")],...vs.map(v=>[v,v])];
-    option(e("semester"),pairs(uniq(choices,"semester")),reset?"":e("semester").value);
+    const terms=uniq(choices,"semester");
+    // Сохраняем точный ключ периода в запросе. Год нужен в подписи только
+    // тогда, когда иначе два разных периода невозможно различить.
+    const termPairs=terms.map(v=>[v,semesterChoiceLabel(v,terms,T)]);
+    option(e("semester"),[["",T("Все","All")],...termPairs],reset?"":e("semester").value);
     if(journal)option(e("subject"),pairs(uniq(choices.filter(t=>!e("semester").value||t.semester===e("semester").value),"subject")),reset?"":e("subject").value);
   }
   function args(sample=false){

@@ -1080,15 +1080,26 @@ const setsInSemester = semester => sets().filter(s => (s.semester || "") === sem
 /* @end */
 const termCaption = s => s.semester ? `${s.code} · ${s.semester}` : s.code;
 /* @edition checking */
+// Значения сохраняются в одном виде при любом языке интерфейса.
+// Годовые наборы старых профилей не переименовываем и не объединяем.
+const reusableCheckingTerms = ["1 семестр", "2 семестр"];
+const datedCheckingTerm = n => /^[1-9]\d* семестр \d{4}\/(?:\d{2}|\d{4})$/u.test(n);
+const checkingTermLabel = n => reusableCheckingTerms.includes(n) ? checkingText(n, "Semester " + n[0]) : n;
+const checkingSetLabel = s => s.semester ? `${s.code} · ${checkingTermLabel(s.semester)}` : s.code;
 function termOptions(current = "", create = false) {
-  const names = semesterChoices([...(S.state?.semesters || []), ...sets().map(s => s.semester), ...works().map(w => w.semester), current]);
+  const saved = new Set([...sets().map(s => s.semester), ...works().map(w => w.semester), current].filter(Boolean));
+  const other = [...new Set([...saved, ...(S.state?.semesters || []).filter(n => n && !datedCheckingTerm(n))])]
+    .filter(n => !reusableCheckingTerms.includes(n)).sort((a,b) => a.localeCompare(b, "ru", {numeric:true}));
+  const opt = n => `<option value="${esc(n)}" ${n === current ? "selected" : ""}>${esc(checkingTermLabel(n))}</option>`;
+  const dated = other.filter(datedCheckingTerm);
   return `<option value="" ${current === "" ? "selected" : ""}>${checkingText("Без семестра", "No semester")}</option>` +
-    names.map(n => `<option value="${esc(n)}" ${n === current ? "selected" : ""}>${esc(n)}</option>`).join("") +
+    reusableCheckingTerms.map(opt).join("") + other.filter(n => !datedCheckingTerm(n)).map(opt).join("") +
+    (dated.length ? `<optgroup label="${checkingText("Сохранённые с учебным годом", "Saved with an academic year")}">${dated.map(opt).join("")}</optgroup>` : "") +
     (create ? checkingText('<option value="__new">+ свой семестр…</option>', "<option value=\"__new\">+ Add semester…</option>") : "");
 }
 async function selectedTerm(sel, old) {
   if (sel.value !== "__new") return sel.value;
-  const name = trimText(await askText(checkingText("Название семестра", "Semester name"), "", checkingText("Например, 3 семестр 2026/27", "For example, Semester 3, 2026/27")));
+  const name = trimText(await askText(checkingText("Название семестра", "Semester name"), "", checkingText("Например, 3 семестр", "For example, Semester 3")));
   if (!name || name === "__new" || name === "-" || name.includes("|")) {
     sel.value = old;
     if (name) toast(checkingText("Укажите другое название семестра", "Enter a different semester name"), "err");
@@ -1110,7 +1121,7 @@ function makeBatch(rows, paths) {
   const ids = new Set(rows.map(w => w.id));
   const terms = new Map();
   for (const w of rows) terms.set(w.semester || "", (terms.get(w.semester || "") || 0) + 1);
-  const label = rows.length ? checkingText("Последняя партия: ", "Last batch: ") + [...terms].map(([term,n]) => `${term || checkingText("без семестра", "no semester")} (${n})`).join(", ") : checkingText("Последняя партия пуста", "The last batch is empty");
+  const label = rows.length ? checkingText("Последняя партия: ", "Last batch: ") + [...terms].map(([term,n]) => `${checkingTermLabel(term) || checkingText("без семестра", "no semester")} (${n})`).join(", ") : checkingText("Последняя партия пуста", "The last batch is empty");
   return { ids, paths, key: "__batch:" + [...ids].join(","), label };
 }
 
@@ -1575,7 +1586,7 @@ VIEWS.tasks = (v, opts = {}) => {
     ${dropzone("tasks", checkingText("Перетащите сюда задания или папку практической работы", "Drop assignment files or a practical assignment folder here"), checkingText("Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx), PDF, ODT/ODS/ODP, RTF, CSV/TSV, TXT и Draw.io. Файлы с «Ответы» в названии станут эталоном, с «Пример» — образцом. Перед загрузкой выберите семестр и для кого задания. Одинаковые номера ПР в разных семестрах не объединяются.", "Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx), PDF, ODT/ODS/ODP, RTF, CSV/TSV, TXT and Draw.io. Files with “Ответы” in their names are treated as answer keys; “Пример” marks worked examples. Choose a semester and audience before uploading. The same assignment code in different semesters stays separate."))}
     ${terms.length > 1 ? `<div class="toolbar" style="margin-top:14px"><span class="small muted">${checkingText("Семестр:", "Semester:")}</span><div class="fchips">
       <button class="chip ${S.filters.taskTerm == null ? "on" : ""}" data-term-filter aria-pressed="${S.filters.taskTerm == null}">${checkingText("Все", "All")}</button>
-      ${terms.map((n,i) => `<button class="chip ${S.filters.taskTerm === n ? "on" : ""}" data-term-filter="${i}" aria-pressed="${S.filters.taskTerm === n}">${esc(n || checkingText("Без семестра", "No semester"))}</button>`).join("")}</div></div>` : ""}
+      ${terms.map((n,i) => `<button class="chip ${S.filters.taskTerm === n ? "on" : ""}" data-term-filter="${i}" aria-pressed="${S.filters.taskTerm === n}">${esc(checkingTermLabel(n) || checkingText("Без семестра", "No semester"))}</button>`).join("")}</div></div>` : ""}
     ${scopes.length > 1 || (scopes.length === 1 && scopes[0]) ? `<div class="toolbar" style="margin-top:18px"><span class="small muted">${checkingText("Показать:", "Show:")}</span><div class="fchips">
       <button type="button" class="chip ${f === "all" ? "on" : ""}" data-tf="all" aria-pressed="${f === "all"}">${checkingText("Все", "All")}</button>
       ${scopes.map((sc) => `<button type="button" class="chip ${f === sc ? "on" : ""}" data-tf="${esc(sc)}" aria-pressed="${f === sc}">${sc ? esc(sc) : checkingText("Для всех групп", "All groups")}</button>`).join("")}</div></div>` : ""}
@@ -1647,7 +1658,7 @@ VIEWS.tasks = (v, opts = {}) => {
   $$("[data-gen]", v).forEach((b) => (b.onclick = () => openGenerator(b.dataset.gen)));
   $$("[data-remove-set]",v).forEach(b=>b.onclick=async()=>{
     const set=sets().find(s=>s.id===b.dataset.removeSet);
-    if(!set || !await askConfirm(`${checkingText("Удалить набор «", "Delete the set “")}${termCaption(set)}» (${set.scope||checkingText("для всех", "all groups")}${checkingText(")? Из приложения будут удалены варианты, эталоны, образцы, ловушки и настройки проверки. Связанные работы потребуется проверить заново, оценки останутся в истории. Работы студентов, журнал и исходные файлы сохранятся.", ")? Variants, answer keys, worked examples, traps and grading settings will be removed. Linked submissions will need regrading. Your grade history, submissions, gradebook and original files will be kept.")}`,{title:checkingText("Удаление набора", "Delete assignment set"),ok:checkingText("Удалить", "Delete")}))return;
+    if(!set || !await askConfirm(`${checkingText("Удалить набор «", "Delete the set “")}${checkingSetLabel(set)}» (${set.scope||checkingText("для всех", "all groups")}${checkingText(")? Из приложения будут удалены варианты, эталоны, образцы, ловушки и настройки проверки. Связанные работы потребуется проверить заново, оценки останутся в истории. Работы студентов, журнал и исходные файлы сохранятся.", ")? Variants, answer keys, worked examples, traps and grading settings will be removed. Linked submissions will need regrading. Your grade history, submissions, gradebook and original files will be kept.")}`,{title:checkingText("Удаление набора", "Delete assignment set"),ok:checkingText("Удалить", "Delete")}))return;
     await act(async()=>{
       S.state=await api("remove",{kind:"set",id:set.id});
       if(!sets().some(s=>fit(s.scope))) S.filters.tasks="all";
@@ -2260,7 +2271,7 @@ function openRubric(setId, enable = false) {
     <p class="small muted">${checkingText("Для привязки отдельных критериев отметьте коды в разделе «Компетенции предмета и результаты» на карточке задания.", "To link individual criteria, select the codes under Subject competencies and outcomes on the assignment card.")}</p>
     <label class="idea"><input class="cbx" type="checkbox" id="rbEnabled" ${active?"checked":""}>${checkingText("Использовать критерии и баллы рубрики", "Use rubric criteria and points")}</label>
     <div id="rbRows"></div>
-    <div class="section-actions"><button class="btn sm" id="rbAdd">${checkingText("+ критерий", "+ Criterion")}</button>${others.length ? `<select class="select input sm" id="rbCopy" style="width:auto"><option value="">${checkingText("взять рубрику из…", "Copy rubric from…")}</option>${others.map((x) => `<option value="${esc(x.id)}">${esc(termCaption(x))}</option>`).join("")}</select>` : ""}</div>
+    <div class="section-actions"><button class="btn sm" id="rbAdd">${checkingText("+ критерий", "+ Criterion")}</button>${others.length ? `<select class="select input sm" id="rbCopy" style="width:auto"><option value="">${checkingText("взять рубрику из…", "Copy rubric from…")}</option>${others.map((x) => `<option value="${esc(x.id)}">${esc(checkingSetLabel(x))}</option>`).join("")}</select>` : ""}</div>
     <h3 class="sec">${checkingText("Пороги оценок", "Grade thresholds")}</h3>
     <div class="rb-scale">${checkingText("«5» — от", "Grade 5 from")} <input class="input sm" id="rb5" type="number" min="1" max="100" value="${sc[5]}"> ${checkingText("%, «4» — от", "%, grade 4 from")} <input class="input sm" id="rb4" type="number" min="1" max="100" value="${sc[4]}"> ${checkingText("%, «3» — от", "%, grade 3 from")} <input class="input sm" id="rb3" type="number" min="1" max="100" value="${sc[3]}"> ${checkingText("%, ниже — «2».", "%, otherwise grade 2.")}</div>
     <p class="small muted">${checkingText("Если включены оценки с половинками: выше середины между порогами — «с половиной» (например, 80 % при порогах 70 и 85 — «4,5»).", "With half grades enabled, scores above the midpoint between thresholds receive the half grade.")}</p>
@@ -2362,7 +2373,7 @@ async function openSet(code) {
   if (!current()) return;
   const vars = [...s.variants].sort((a, b) => (+a.id || 0) - (+b.id || 0));
   openDrawer(`
-    <h2>${esc(termCaption(s))}${checkingText(": варианты и ловушки", ": variants and traps")}</h2>
+    <h2>${esc(checkingSetLabel(s))}${checkingText(": варианты и ловушки", ": variants and traps")}</h2>
     <p class="muted small" style="margin-top:0">${checkingText("Фиолетовым показан текст, который студент не видит (белый, 1 пт), а нейросеть видит. Включите УФ-лампу внизу слева — он засветится.", "Purple marks text a student cannot see (white, 1 pt) but a model can read. Use the UV lamp at the lower left to highlight it.")}</p>
     ${vars.length ? `<div class="field" style="max-width:220px;margin:14px 0"><span>${checkingText("Вариант", "Variant")}</span>
       <select class="select input" id="varSel">${vars.map((v) => `<option value="${esc(v.id)}">${v.id === "*" ? checkingText("Без номера", "Unnumbered") : checkingText("Вариант ", "Variant ") + esc(v.id)}${v.has_key ? "" : s.general_key ? checkingText(" (общая часть ключа)", " (shared part of the key)") : checkingText(" (без ответов)", " (no answers)")}</option>`).join("")}</select></div>
@@ -2422,7 +2433,7 @@ VIEWS.works = (v, opts = {}) => {
   PVI18n.renderHTML(v, () => `
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Работы студентов", "Student submissions")}</h1>
-      <p class="page-lead">${checkingText("Выберите семестр один раз на всю партию. Задания подбираются только в этом семестре. Для прежних наборов выберите «Без семестра». Работы также можно проверить без задания.", "Select a semester for the whole batch. Assignments are matched only within that semester.")}</p>
+      <p class="page-lead">${checkingText("Выберите семестр для всей партии. «1 семестр» и «2 семестр» подходят для любого учебного года. Выберите тот же семестр, что и у набора заданий, либо проверьте работу без задания.", "Choose a semester for the whole batch. Semester 1 and Semester 2 can be reused every academic year. Choose the assignment set’s semester, or grade without an assignment.")}</p>
     </div><div class="head-actions"><button class="btn" id="photoBtn" title="${checkingText("Фото страниц тетради одного студента — одна работа", "Group one student’s photographed pages into one submission")}">${checkingText("Работа по фото…", "Submission from photos…")}</button><button class="btn" id="moodleBtn">${ICON.down}${checkingText("Импорт из Moodle", "Import from Moodle")}</button><button class="btn" id="grpBtn">${checkingText("Группы и направления", "Groups and programs")}</button>${!AppModules.journal() && !BlindReview.active() ? `<button class="btn" id="wRoster">${checkingText("Список студентов и варианты", "Roster and variants")}</button>` : ""}<button class="btn" id="arcBtn" title="${checkingText("Локальные отпечатки работ прошлых лет", "Local fingerprints of previous years’ submissions")}">${checkingText("Архив прошлых лет", "Previous years’ archive")}</button>${st.works.length ? `<button class="btn ghost danger" id="filterWorks">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn ghost danger" id="clearWorks">${ICON.trash}${checkingText("Очистить", "Clear")}</button>` : ""}</div></div>
     ${BlindReview.controls()}
     ${dropzone("works", checkingText("Перетащите сюда работы, папку или архив Moodle", "Drop submissions, a folder or a Moodle archive here"), checkingText("Перетащите один ZIP из Moodle, чтобы открыть окно импорта. Для папки или нескольких файлов откроется разбор: можно исправить ФИО и задание, связать документы Word, таблицы Excel, презентации PowerPoint (включая .doc, .xls и .ppt), базы Access и схемы Draw.io в одну работу. Фото страниц одного студента («Лесовиков_1.jpg», «Лесовиков_2.jpg» или его папка) станут одной работой. Слева от кнопок выберите группу (или «Группа = папка»: «…\\Работы\\ИС-21\\Лесовиков.docx» → группа «ИС-21»).", "Drop one Moodle ZIP to import it. For folders or multiple files, review names and assignments and group related files before adding them."))}
@@ -2523,7 +2534,7 @@ async function openPhotoWork() {
     <div class="modal-body" style="display:grid;gap:12px">
       <p class="small muted" style="margin:0">${checkingText("Выберите фото всех страниц работы одного студента — они станут одной работой. Нейросеть с поддержкой изображений перепишет текст (неразборчивый почерк восстановит по смыслу и пометит [?…]) и поставит оценку.", "Choose photos of all pages from one student. They become one submission. A vision model will transcribe and grade the pages; check any unclear handwriting it flags.")}</p>
       <label class="field"><span>${checkingText("Группа", "Group")}</span><select class="input" id="pwGroup">${groups.map((g) => `<option value="${esc(g.name)}">${esc(g.name)}</option>`).join("")}<option value="">${checkingText("— без группы —", "— No group —")}</option></select></label>
-      <div class="small muted">${checkingText("Семестр выбран на шаге 2:", "Semester selected in step 2:")} ${esc(S.workSemester || checkingText("без семестра", "no semester"))}</div>
+      <div class="small muted">${checkingText("Семестр выбран на шаге 2:", "Semester selected in step 2:")} ${esc(checkingTermLabel(S.workSemester) || checkingText("без семестра", "no semester"))}</div>
       <label class="field"><span>${checkingText("Студент", "Student")}</span><input class="input" id="pwStudent" list="pwList" placeholder="${checkingText("Фамилия Имя", "Last name, first name")}"><datalist id="pwList"></datalist></label>
       <div><button class="btn" id="pwPick">${checkingText("Выбрать фото страниц…", "Choose page photos…")}</button> <span class="small muted" id="pwN">${checkingText("фото не выбраны", "No photos selected")}</span></div>
       <div class="pw-thumbs" id="pwThumbs"></div>
@@ -2595,7 +2606,7 @@ function renderBulk() {
     const available = term === "-" ? sets().filter(s => selected.every(w => w.semester === s.semester)) : setsInSemester(term);
     $("#bulkSet").innerHTML = (term === "-" ? checkingText('<option value="-">не менять</option>', "<option value=\"-\">Leave unchanged</option>") : "") +
       `<option value="">${checkingText("автоматически", "Automatically")}</option>${freeOption()}` +
-      available.map(s => `<option value="${esc(s.id)}">${esc(termCaption(s))}${s.scope ? ` • ${esc(s.scope)}` : ""}</option>`).join("");
+      available.map(s => `<option value="${esc(s.id)}">${esc(checkingSetLabel(s))}${s.scope ? ` • ${esc(s.scope)}` : ""}</option>`).join("");
   };
   $("#bulkSemester").onchange = refreshBulkSets;
   refreshBulkSets();
@@ -2824,7 +2835,7 @@ async function openTaskEditor(setId = "") {
   const m = document.createElement("div");
   m.className = "modal-veil";
   m.innerHTML = `<div class="modal te-modal" role="dialog" aria-modal="true">
-    <div class="modal-head"><h2>${base ? `${checkingText("Ответы к заданию", "Assignment answers")} ${esc(termCaption(base))}` : checkingText("Задание с фото", "Assignment from photo")}</h2></div>
+    <div class="modal-head"><h2>${base ? `${checkingText("Ответы к заданию", "Assignment answers")} ${esc(checkingSetLabel(base))}` : checkingText("Задание с фото", "Assignment from photo")}</h2></div>
     <div class="modal-body te-body">
       ${base ? `<p class="small muted" style="margin:0">${checkingText("Эталонных ответов у этого задания нет. Впишите их, прочитайте с фото или попросите нейросеть решить задания — потом проверьте и сохраните.", "No answer key yet. Enter it manually, read it from a photo or generate it, then review and save.")}</p>` : `<p class="small muted" style="margin:0">${checkingText("Сфотографируйте или отсканируйте задание — по любому предмету: математика, информатика, физика, русский язык… Нейросеть с поддержкой изображений перепишет условие; неразборчивое восстановит по смыслу и пометит [?…]. Проверьте текст перед сохранением.", "Photograph or scan the assignment for any subject. A vision model will transcribe it and mark uncertain handwriting for review.")}</p>
       <div class="grid3">
@@ -2974,7 +2985,7 @@ function openGenerator(setId, many = false, focus = "") {
       <p class="small muted" style="margin:0">${checkingText("Нейросеть берёт образец и составляет новые варианты: та же структура и сложность, другие данные и примеры, к каждому — эталонные ответы. Скрытые приписки против ИИ при включении набираются белым шрифтом 1 пт. Получатся два файла Word с заданиями и ответами.", "Create new assignment variants based on a sample, with separate answer keys and optional traps.")}</p>
       <div class="te-row"><b>${checkingText("Образец", "Sample")}</b><div class="seg" id="gnSrc">${focus ? `<button data-src="topic" class="${byTopic ? "on" : ""}">${checkingText("По темам", "By topic")}</button>` : ""}<button data-src="app" class="${all.length && !byTopic ? "on" : ""}" ${all.length ? "" : "disabled"}>${checkingText("Задания из приложения", "Assignments from the app")}</button><button data-src="photo" class="${all.length || focus ? "" : "on"}">${checkingText("С фото…", "From photo…")}</button></div></div>
       <div id="gnApp" ${all.length && !byTopic ? "" : "hidden"}>
-        <div class="gn-sets">${all.map((x) => `<label class="gn-set"><input type="checkbox" class="cbx" data-gs="${esc(x.id)}" ${x.id === set?.id ? "checked" : ""}><b>${esc(termCaption(x))}</b><span class="small muted">${esc(x.title || "")}</span><span class="small muted">${checkingText("вариантов:", "variants:")} ${x.variant_count}</span></label>`).join("")}</div>
+        <div class="gn-sets">${all.map((x) => `<label class="gn-set"><input type="checkbox" class="cbx" data-gs="${esc(x.id)}" ${x.id === set?.id ? "checked" : ""}><b>${esc(checkingSetLabel(x))}</b><span class="small muted">${esc(x.title || "")}</span><span class="small muted">${checkingText("вариантов:", "variants:")} ${x.variant_count}</span></label>`).join("")}</div>
         <div class="section-actions" style="margin-top:6px"><button class="btn sm ghost" id="gnAllOn">${checkingText("Выбрать все", "Select all")}</button><button class="btn sm ghost" id="gnAllOff">${checkingText("Снять все", "Deselect all")}</button></div>
       </div>
       <div id="gnPhoto" ${all.length || focus ? "hidden" : ""}><div class="small muted" id="gnPhotoNote">${checkingText("Выберите фото задания-образца — нейросеть перепишет его и составит новые варианты.", "Choose a sample assignment photo for the model to transcribe.")}</div>
@@ -5814,11 +5825,11 @@ function scopeMatches(w, key) {
 /** Короткое название задания: «ПР1» (или «без задания»). */
 function setShort(k) {
   if (k.startsWith("__batch:")) return S.batch?.label || checkingText("Последняя партия", "Last batch");
-  if (k.startsWith("__semester:")) return checkingText("Все работы: ", "All submissions: ") + (k.slice(11) || checkingText("без семестра", "no semester"));
+  if (k.startsWith("__semester:")) return checkingText("Все работы: ", "All submissions: ") + (checkingTermLabel(k.slice(11)) || checkingText("без семестра", "no semester"));
   if (k === "__free") return checkingText("Свободная проверка", "Open-ended grading");
   if (k === "__none") return checkingText("без задания", "no assignment");
   const st = sets().find((x) => x.id === k);
-  return st ? `${termCaption(st)}${st.scope ? ` (${st.scope})` : ""}` : checkingText("задание", "assignment");
+  return st ? `${checkingSetLabel(st)}${st.scope ? ` (${st.scope})` : ""}` : checkingText("задание", "assignment");
 }
 // Оба списка групп должны заменять область последнего импорта одинаково.
 function changeCheckGroup(e) {
@@ -5847,7 +5858,7 @@ function setTitle(id) {
   if (id.startsWith("__semester:") || id.startsWith("__batch:")) return setShort(id);
   if (id === "__free") return checkingText("Свободная проверка", "Open-ended grading");
   const st = sets().find((x) => x.id === id);
-  return st ? `${termCaption(st)}${st.title && st.title !== st.code ? " — " + st.title : ""}${st.scope ? ` (${st.scope})` : ""}` : checkingText("Задание", "Assignment");
+  return st ? `${checkingSetLabel(st)}${st.title && st.title !== st.code ? " — " + st.title : ""}${st.scope ? ` (${st.scope})` : ""}` : checkingText("Задание", "Assignment");
 }
 function qfMatch(w) {
   const f = S.qf || { st: "all" }, o = w.outcome, s = o.status;
@@ -6330,8 +6341,9 @@ VIEWS.report = async (v) => {
     const what = [g ? `${checkingText("группа", "group")} ${g}` : "", k ? setShort(k) : ""].filter(Boolean).join(", ");
     const r = await transferGrades(g, k);
     if (!r) return;
-    const terms = new Set(works().filter(w => scopeMatches(w, k) && (!g || w.group === g || w.program === g)).map(w => w.semester));
-    if (works().some(w => w.semester)) S.jFilter.semester = terms.size === 1 ? [...terms][0] : "";
+    // Период журнала датирован, даже когда у набора указан только номер.
+    const terms = r.recorded_semesters || [];
+    if (r.added) S.jFilter.semester = terms.length === 1 ? terms[0] : "";
     toast(`${checkingText("Записано в журнал", "Saved to gradebook")}${what ? ` (${what})` : ""}: ${r.added}${skippedGrades(r)}`, "ok", { label: checkingText("Открыть журнал", "Open gradebook"), run: () => { if (g && groupsList().some((x) => x.name === g)) S.jGroup = g; go("journal"); } });
   };
   /* @end */
@@ -7424,7 +7436,7 @@ VIEWS.journal = async (v) => {
   if ($("#jAdd")) $("#jAdd").onclick = async () => {
     // проверенные работы нескольких групп — спросить, писать ли только открытую
     const term = S.jFilter.semester;
-    const graded = works().filter(w => w.outcome.final_grade != null && (!term || w.semester === term));
+    const graded = works().filter(w => w.outcome.final_grade != null && (!term || (w.journal_semester ?? w.semester) === term));
     let selected = graded;
     if (S.batch) {
       selected = graded.filter(w => S.batch.ids.has(w.id));
@@ -7453,9 +7465,13 @@ VIEWS.journal = async (v) => {
     toast(`${JText("Записано оценок", "Grades recorded")}${only ? ` (${only})` : ""}: ${r.added}${skippedGrades(r)}`); SND.play("add"); renderJournal();
   };
   /* @end */
-  $$("[data-jexp]", v).forEach((b) => (b.onclick = () => exportJournal(b.dataset.jexp)));
+  const exportButtons = $$("[data-jexp]", v);
+  exportButtons.forEach((b) => (b.onclick = () => exportJournal(b.dataset.jexp)));
   const body = $("#jBody");
   const read = async () => {
+    // The toolbar exists before the asynchronous gradebook read. Export needs
+    // the period list, including any historical keys restored from an XLSX preset.
+    for (const button of exportButtons) button.disabled = true;
     body.setAttribute("aria-busy","true");
     body.innerHTML = journalWaitHtml(JText("Загружаю журнал…", "Loading gradebook…"));
     try {
@@ -7463,6 +7479,7 @@ VIEWS.journal = async (v) => {
       if ($("#jBody") !== body) return;
       body.removeAttribute("aria-busy");
       renderJournal();
+      for (const button of exportButtons) button.disabled = false;
     } catch (e) {
       if ($("#jBody") !== body) return;
       body.removeAttribute("aria-busy");
@@ -7626,7 +7643,7 @@ function renderJournal() {
   const others = [...new Set([...(j.subjects || []), filt.subject].filter(s => s && !assigned.includes(s)))];
   const options = names => names.map(x => `<option value="${esc(x)}" ${x === filt.subject ? "selected" : ""}>${esc(x)}</option>`).join("");
   const filterBar = () => `<div class="j-filter">
-      <label>${JText("Семестр", "Semester")} <select class="select input sm" id="jfSem"><option value="">${JText("все", "all")}</option>${[...new Set([...(j.semesters || []), ...(S.state?.works || []).map(w => w.semester), filt.semester].filter(Boolean))].map((x) => `<option ${x === filt.semester ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></label>
+      <label>${JText("Семестр", "Semester")} <select class="select input sm" id="jfSem"><option value="">${JText("все", "all")}</option>${journalPeriodOptions([...(j.semesters || []), ...(S.state?.works || []).filter(w => w.journal_semester != null || !["1 семестр","2 семестр"].includes(w.semester)).map(w => w.journal_semester ?? w.semester), filt.semester],filt.semester)}</select></label>
       <button class="btn sm" id="jfAverages" title="${JText("Посмотреть средние по работам и тестам за один или несколько выбранных семестров", "View assignment and test averages for one or more semesters.")}">${JText("Средние по семестрам…", "Semester averages…")}</button>
       <button class="btn sm ghost" id="jfSemCal" title="${JText("Когда начинается и заканчивается каждый семестр — общий календарь или свой для группы", "Set each semester’s dates in the shared calendar.")}">${JText("Даты семестров…", "Semester dates…")}</button>
       <label style="max-width:100%">${JText("Предмет", "Subject")} <select class="select input sm" id="jfSub" style="min-width:0;width:clamp(170px,20vw,320px)"><option value="">${JText("все", "all")}</option>${assigned.length
@@ -8109,7 +8126,7 @@ function editTopic(group, code, kindNew = "") {
       <label class="field"><span>${JText("Выдано", "Issued")}</span><input class="input" type="date" id="tpIssued" value="${esc(t.issued_set || "")}" placeholder="${esc(t.issued)}"></label>
       <label class="field"><span>${JText("Срок сдачи (необязательно)", "Due date (optional)")}</span><input class="input" type="datetime-local" id="tpDeadline" value="${esc(t.deadline || "")}"></label>
       ${(g?.lessons || []).length ? `<div class="field tp-lessons" style="grid-column:1/-1"><span>${JText("По занятию — выдано на занятии, срок — до следующего", "Use class dates: issued at this class, due at the next")}</span><div class="tp-lchips">${g.lessons.map((l, i) => `<button type="button" class="chip-btn ${l.date === (t.issued_set || t.issued) ? "on" : ""}" data-les="${i}" title="${esc([l.note, (l.topics || []).join(", ")].filter(Boolean).join(" · "))}">${esc(fmtDay(l.date))}${l.note ? ` <span class="muted small">${esc(l.note)}</span>` : ""}</button>`).join("")}</div></div>` : ""}
-      <label class="field"><span>${JText("Семестр", "Semester")}</span><input class="input" id="tpSem" list="tpSems" value="${esc(t.semester_set || "")}" placeholder="${esc(t.semester || JText("по дате выдачи", "by issue date"))}"><datalist id="tpSems">${(S.journal.semesters || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
+      <label class="field"><span>${JText("Семестр", "Semester")}</span><input class="input" id="tpSem" list="tpSems" value="${esc(t.semester_set || "")}" placeholder="${esc(t.semester || JText("по дате выдачи", "by issue date"))}"><datalist id="tpSems">${semesterChoices().map((x,_,names) => `<option value="${esc(x)}" label="${esc(semesterChoiceLabel(x,names,JText))}">`).join("")}</datalist></label>
       <label class="field"><span>${JText("Заметка", "Note")}</span><input class="input" id="tpNote" value="${esc(t.note)}" placeholder="${JText("например: защита на паре", "e.g. oral defence in class")}"></label>
       ${t.kind !== "custom" ? `<label class="idea" style="grid-column:1/-1" title="${JText("Не подставлять «2» в журнале, при выгрузке и на тепловой карте. Флаг не снимает долг.", "Do not fill missing grades with a 2 in the gradebook, export or heatmap. Work can still count as outstanding.")}"><input type="checkbox" class="cbx" id="tpNoTwo" ${t.no_two ? "checked" : ""}><span>${JText("Не ставить «2» за несдачу этой темы (необязательная работа)", "No automatic grade of 2 for missing work on this topic")}</span></label>
       <label class="idea" style="grid-column:1/-1" title="${JText("Дополнительное задание или задание по желанию: кто не сдал — у того нет ни долга, ни «2»; сданная оценка идёт в средний как обычно", "Optional extra assignment: missing work is not outstanding and does not receive a 2. Submitted grades still count.")}"><input type="checkbox" class="cbx" id="tpNoDebt" ${t.no_debt ? "checked" : ""}><span>${JText("Не считать долгом — задание по желанию: кто не сдал, у того нет ни долга, ни «2»", "Optional assignment: missing work does not count as outstanding and does not receive a 2")}</span></label>` : ""}
@@ -8152,7 +8169,7 @@ function editTopic(group, code, kindNew = "") {
         closeDrawer(); renderJournal(); toast(JText("Темы объединены", "Topics merged"), "ok", { label: JText("Отменить", "Undo"), run: undoLast });
         return;
       }
-      await loadJournal("journal_topic", { group, code: isNew ? to : code, to, action: "set", create_only: isNew, topic: change });
+      await loadJournal("journal_topic", { group, code: isNew ? to : code, to, action: "set", create_only: isNew, numbered_by_date: isNew || change.semester !== (t.semester_set || ""), topic: change });
       closeDrawer(); renderJournal(); toast(isNew ? JText("Добавлено", "Added") : JText("Сохранено", "Saved"));
     } catch (e) { toast(String(e), "err"); }
   };
@@ -8172,22 +8189,37 @@ function editTopic(group, code, kindNew = "") {
 
 /** Все темы группы сразу: вид, предмет, удаление; свои средние по выбранным темам. */
 /* @end */
-/** Семестр по дате (как `semester_of_date` в ядре): сентябрь–январь — 1-й, февраль–август — 2-й. */
-function semesterOf(d) {
-  const y = d.getFullYear(), m = d.getMonth() + 1;
-  return m >= 9 ? `1 семестр ${y}/${String((y + 1) % 100).padStart(2, "0")}` : m === 1 ? `1 семестр ${y - 1}/${String(y % 100).padStart(2, "0")}` : `2 семестр ${y - 1}/${String(y % 100).padStart(2, "0")}`;
-}
-/** Семестры для выбора: из журнала и ближайшие по календарю. */
+/** Новые задания и темы не требуют календаря; реальные сохранённые ключи
+ * остаются доступны. Нельзя создавать три периода из текущей даты. */
 function semesterChoices(extra = []) {
-  const now = new Date();
-  const near = [-6, 0, 6].map((k) => semesterOf(new Date(now.getFullYear(), now.getMonth() + k, 15)));
-  return [...new Set([...(S.journal?.semesters || []), ...near, ...extra].filter(Boolean))].sort((a, b) => {
-    const ya = a.match(/(\d{4})/)?.[1] || "", yb = b.match(/(\d{4})/)?.[1] || "";
-    return ya.localeCompare(yb) || a.localeCompare(b, "ru");
-  });
+  const base = ["1 семестр", "2 семестр"];
+  return [...base, ...[...new Set([...(S.journal?.semesters || []), ...extra])]
+    .filter(x => x && !base.includes(x)).sort((a,b) => a.localeCompare(b, "ru", {numeric:true}))];
+}
+/** Номер виден без года, пока подпись однозначна. Значение для API всегда исходное. */
+function semesterChoiceLabel(value, peers, text) {
+  const parse = s => {
+    const m = /^(1|2)(?:-й)? (?:семестр|сем\.)(?: (\d{4})\/(\d{2}|\d{4}))?$/iu.exec(s || "");
+    if (!m || (m[2] && m[3] !== String(+m[2] + 1) && m[3] !== String(+m[2] + 1).slice(-2))) return null;
+    return {n:m[1], year:m[2] ? m[2] + "/" + m[3] : ""};
+  };
+  const cur = parse(value);
+  if (!cur) return value;
+  const label = text(cur.n + " семестр", "Semester " + cur.n);
+  if (!cur.year) return value === cur.n + " семестр" ? label : value;
+  const conflict = peers.some(x => x !== value && parse(x)?.n === cur.n);
+  if (!conflict) return label;
+  // Даже разные варианты написания одного года могут быть разными ключами.
+  return peers.some(x => x !== value && parse(x)?.n === cur.n && parse(x)?.year === cur.year)
+    ? value : label + " " + cur.year;
 }
 
 /* @edition journal */
+function journalPeriodOptions(periods, current) {
+  const names = [...new Set(periods.filter(Boolean))];
+  return names.map(v => `<option value="${esc(v)}" ${v===current?"selected":""}>${esc(semesterChoiceLabel(v,names,JText))}</option>`).join("");
+}
+
 async function editTopics(group) {
   // все темы группы — без фильтра семестра и предмета: здесь их и раскладывают по семестрам
   let full;
@@ -8199,7 +8231,7 @@ async function editTopics(group) {
   openDrawer(`<h2>${JText("Темы группы", "Group topics")} ${esc(group)}</h2>
     <p class="small muted" style="margin-top:0">${JText("Вид определяет, куда идёт оценка: «работа» — в средний по работам, «тест» — в средний по тестам, «итоговая» — отдельно (итоговый тест, зачёт, экзамен), «свой столбец» — никуда (пропуски, посещения). «Без „2“» — необязательная работа: за её несдачу двойка не ставится ни в выгрузке «несданные — это 2», ни в тепловой карте с двойками. Тесты узнаются по названию сами («Тестирование по разделу», «Итоговый тест»). Семестр — по дате выдачи (сентябрь–январь — 1-й, февраль–август — 2-й) или какой выберете: по нему журнал фильтруется, средние считаются отдельно за каждый семестр, а выгрузка делится по семестрам. Показаны все темы группы.", "Assignment and test grades contribute to their respective averages. Final assessments and custom numeric columns are handled separately.")}</p>
     <div class="section-actions tp-bulk"><label class="idea"><input type="checkbox" class="cbx" id="tpAll"><span>${JText("все", "all")}</span></label>
-      <span class="small muted">${JText("Отмеченным:", "For selected topics:")}</span><select class="select input sm" id="tpBulkSem" style="width:auto"><option value="">${JText("семестр по дате выдачи", "use semester from issue date")}</option>${semOpts.map((x) => `<option>${esc(x)}</option>`).join("")}<option value="__other">${JText("другой…", "other…")}</option></select>
+      <span class="small muted">${JText("Отмеченным:", "For selected topics:")}</span><select class="select input sm" id="tpBulkSem" style="width:auto"><option value="">${JText("семестр по дате выдачи", "use semester from issue date")}</option>${journalPeriodOptions(semOpts,"")}<option value="__other">${JText("другой…", "other…")}</option></select>
       <button class="btn sm" id="tpBulkGo">${JText("Назначить семестр", "Assign semester")}</button>${S.journal.groups.length > 1 ? `<button class="btn sm" id="tpBulkMove" title="${JText("Скопировать отмеченные темы в другие группы или перенести с оценками", "Copy selected topics to other groups or move them with their grades.")}">${JText("В другую группу…", "To another group…")}</button>` : ""}<button class="btn sm ghost danger" id="tpBulkDel">${ICON.trash}${JText("Удалить отмеченные темы", "Delete selected topics")}</button></div>
     <div class="table-scroll" role="region" aria-label="${JText("Темы группы", "Group topics")}" tabindex="0"><table class="tp-table"><thead><tr><th></th><th>${JText("Тема", "Topic")}</th><th>${JText("Вид", "Type")}</th><th>${JText("Предмет", "Subject")}</th><th>${JText("Семестр", "Semester")}</th><th>${JText("Выдано", "Issued")}</th><th title="${JText("Не ставить «2» за несдачу — необязательная работа", "Do not assign 2 for missing work on this optional topic.")}">${JText("Без «2»", "No 2")}</th><th title="${JText("Не считать долгом: задание по желанию — за несдачу ни долга, ни «2»", "Optional: missing work is not outstanding and does not receive a 2.")}">${JText("Не долг", "Optional")}</th><th></th></tr></thead><tbody>
     ${topics.map((t) => `<tr><td><input type="checkbox" class="cbx" data-tsel="${esc(t.code)}"></td><td><b>${esc(journalCode(t))}</b>${t.title ? `<div class="small muted">${esc(t.title)}</div>` : ""}</td>
@@ -8210,7 +8242,7 @@ async function editTopics(group) {
       <td style="text-align:center">${t.kind !== "custom" ? `<input type="checkbox" class="cbx" data-tn2="${esc(t.code)}" ${t.no_two ? "checked" : ""} title="${JText("Не ставить «2» за несдачу", "Do not assign 2 for missing work")}">` : ""}</td>
       <td style="text-align:center">${t.kind !== "custom" ? `<input type="checkbox" class="cbx" data-tnd="${esc(t.code)}" ${t.no_debt ? "checked" : ""} title="${JText("Не считать долгом: за несдачу ни долга, ни «2»", "Missing work is not outstanding and does not receive a 2")}">` : ""}</td>
       <td><button class="icon-btn" data-tedit="${esc(t.code)}" title="${JText("Даты, название, удалить", "Dates, name or delete")}">✎</button></td></tr>`).join("") || `<tr><td colspan="9" class="muted small">${JText("Тем пока нет.", "No topics yet.")}</td></tr>`}
-    </tbody></table></div><datalist id="tpSubjs2">${(S.journal.subjects || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist><datalist id="tpSems2">${semOpts.map((x) => `<option value="${esc(x)}">`).join("")}</datalist>
+    </tbody></table></div><datalist id="tpSubjs2">${(S.journal.subjects || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist><datalist id="tpSems2">${semOpts.map((x) => `<option value="${esc(x)}" label="${esc(semesterChoiceLabel(x,semOpts,JText))}">`).join("")}</datalist>
     <div class="section-actions" style="margin-top:8px"><button class="btn sm primary" id="tpsSave">${JText("Сохранить виды, предметы и семестры", "Save types, subjects and semesters")}</button><button class="btn sm ghost" id="tpsNew">${ICON.plus}${JText("Новая тема", "New topic")}</button>${topics.length ? `<span style="flex:1"></span><button class="btn sm ghost danger" id="tpsDelAll" title="${JText("Убрать все темы и их оценки. Группа, список студентов, варианты и пары остаются", "Remove all topics and grades. Keep the group, roster, variants and pairs.")}">${ICON.trash}${JText("Удалить все темы", "Delete all topics")}</button>` : ""}</div>
     <h3 class="sec">${JText("Свои средние", "Custom averages")}</h3>
     <p class="small muted">${JText("Например «Средний за модуль 1» — по ПР1–ПР4. Появится отдельным столбцом журнала и в выгрузке.", "For example, “Module 1 average” for assignments 1–4. Select which topics to include.")}</p>
@@ -8235,21 +8267,23 @@ async function editTopics(group) {
   $("#tpsSave").onclick = async event => {
     const button = event.currentTarget;
     if (button.disabled) return;
-    const sems = {}, changes = [];
+    const semesters = [], edits = [];
     for (const t of topics) {
-      const kind = $(`[data-tk="${CSS.escape(t.code)}"]`).value, subject = trimText($(`[data-ts="${CSS.escape(t.code)}"]`).value);
-      const sem = trimText($(`[data-tsem="${CSS.escape(t.code)}"]`).value);
-      if (sem !== (t.semester_set || "")) sems[t.code] = sem;
-      const n2 = $(`[data-tn2="${CSS.escape(t.code)}"]`)?.checked ?? !!t.no_two;
-      const nd = $(`[data-tnd="${CSS.escape(t.code)}"]`)?.checked ?? !!t.no_debt;
-      if (kind === (t.kind_set || "") && subject === (t.subject || "") && n2 === !!t.no_two && nd === !!t.no_debt) continue;
-      changes.push({ group, code: t.code, action: "set", topic: { kind, title: t.title, subject, semester: sem, issued: t.issued_set, deadline: t.deadline, note: t.note, unit: t.unit, no_two: n2, no_debt: nd } });
+      const field = name => $(`[data-${name}="${CSS.escape(t.code)}"]`);
+      const semester = trimText(field("tsem").value);
+      if (semester !== (t.semester_set || "")) semesters.push([t.code, semester]);
+      const values = {kind:field("tk").value, subject:trimText(field("ts").value),
+        no_two:field("tn2")?.checked ?? !!t.no_two, no_debt:field("tnd")?.checked ?? !!t.no_debt};
+      const previous = {kind:t.kind_set || "", subject:t.subject || "", no_two:!!t.no_two, no_debt:!!t.no_debt};
+      const changed = Object.entries(values).filter(([key, value]) => value !== previous[key]);
+      if (changed.length) edits.push([t.code, Object.fromEntries(changed)]);
     }
     button.disabled = true;
     try {
       const saved = await withPendingAction("journal-topics-save", JText("Сохраняю темы и пересчитываю журнал…", "Saving topics and recalculating the gradebook…"), async () => {
-        for (const change of changes) await api("journal_topic", change);
-        if (Object.keys(sems).length) await api("journal_semesters", { group, set: sems });
+        if (semesters.length || edits.length) await api("journal_semesters", {
+          group, set:Object.fromEntries(semesters), topic_edits:Object.fromEntries(edits), numbered_by_date:true
+        });
         await loadJournal();
         return true;
       });
@@ -8266,8 +8300,8 @@ async function editTopics(group) {
     const codes = picked();
     if (!codes.length) { toast(JText("Отметьте темы галочками", "Select topics using the checkboxes."), "err"); return; }
     let sem = $("#tpBulkSem").value;
-    if (sem === "__other") { sem = trimText(((await askText(JText("Название семестра", "Semester name"), semesterOf(new Date()), JText("например «1 семестр 2026/27» или «Осень 2026»", "e.g. “Semester 1 2026/27” or “Autumn 2026”"))) || "")); if (!sem) return; }
-    await api("journal_semesters", { group, set: Object.fromEntries(codes.map((c) => [c, sem])) });
+    if (sem === "__other") { sem = trimText(((await askText(JText("Название семестра", "Semester name"), "", JText("например «3 семестр»", "e.g. “Semester 3”"))) || "")); if (!sem) return; }
+    await api("journal_semesters", { group, set: Object.fromEntries(codes.map((c) => [c, sem])), numbered_by_date:true });
     await loadJournal(); renderJournal(); editTopics(group); toast(`${JText("Семестр «", "Semester “")}${sem || JText("по дате выдачи", "by issue date")}${JText("» — для тем:", "” assigned to topics:")} ${codes.length}`, "ok", { label: JText("Отменить", "Undo"), run: undoLast });
   };
   const delTopics = async (codes, all) => {
@@ -9145,7 +9179,7 @@ async function loadJournalStats() {
   m.innerHTML = `<div class="modal an-modal js-modal" role="dialog" aria-modal="true" aria-labelledby="jsTitle"><div class="modal-head"><h2 id="jsTitle">${JText("Статистика журнала", "Gradebook statistics")}</h2>
       <button class="btn sm" id="jsPick" title="${JText("Какие графики и разделы показывать и выгружать", "Select which charts and sections to display and export.")}">${JText("Графики и разделы…", "Charts and sections…")}</button>
       <div class="an-filters"><select class="select input sm" id="jsGroup" aria-label="${JText("Группа", "Group")}">${j0.groups.map((g) => `<option ${g.name === st.group ? "selected" : ""}>${esc(g.name)}</option>`).join("")}${j0.groups.length > 1 ? `<option value="__all">${JText("все группы — сравнение", "compare all groups")}</option>` : ""}</select>
-      <select class="select input sm" id="jsSem" aria-label="${JText("Семестр", "Semester")}"><option value="">${JText("все семестры", "all semesters")}</option>${(j0.semesters || []).map((x) => `<option ${x === st.semester ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
+      <select class="select input sm" id="jsSem" aria-label="${JText("Семестр", "Semester")}"><option value="">${JText("все семестры", "all semesters")}</option>${journalPeriodOptions(j0.semesters || [],st.semester)}</select>
       ${(j0.subjects || []).length ? `<select class="select input sm" id="jsSub" aria-label="${JText("Предмет", "Subject")}"><option value="">${JText("все предметы", "all subjects")}</option>${j0.subjects.map((x) => `<option ${x === st.subject ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>` : ""}
       <div class="seg" id="jsKind"><button data-k="all" class="on">${JText("Всё", "All")}</button><button data-k="work">${JText("Работы", "Assignments")}</button><button data-k="test">${JText("Тесты", "Tests")}</button>${j0.groups.some((g) => (g.topics || []).some((t) => t.kind === "exam")) ? `<button data-k="exam">${JText("Итоговая", "Final assessment")}</button>` : ""}</div>
       </div></div>
@@ -10312,8 +10346,7 @@ const JEXP_MARKS = () => [
   ["no_variant", JText("«•» — в работе не указан вариант («Вариант?»)", "• no variant specified (“Variant?”)"), false],
 ];
 function semesterMapOptions(current, extra = [], emptyLabel = JText("Не указано", "Not specified")) {
-  return ["", ...semesterChoices(["1 семестр","2 семестр", ...extra, current])].map(v =>
-    `<option value="${esc(v)}" ${v===current?"selected":""}>${esc(v ? Attestation.displayPeriod(v) : emptyLabel)}</option>`).join("");
+  return `<option value="" ${!current?"selected":""}>${esc(emptyLabel)}</option>` + journalPeriodOptions(semesterChoices([...extra,current]),current);
 }
 
 async function journalSubjectMap(group) {
@@ -10366,7 +10399,7 @@ async function journalSemesterMap(group) {
     const set=Object.fromEntries($$("[data-jm-code]",m.el).filter(x=>x.value!==(topics.find(t=>t.code===x.dataset.jmCode)?.semester_set || "")).map(x=>[x.dataset.jmCode,x.value]));
     if (!Object.keys(set).length) {m.close();return;}
     const button=$("#jmSave",m.el); button.disabled=true;
-    try { await loadJournal("journal_semesters",{group,set}); m.close(); renderJournal(); toast(JText("Распределение сохранено", "Semester assignments saved"),"ok",{label:JText("Отменить", "Undo"),run:undoLast}); }
+    try { await loadJournal("journal_semesters",{group,set,numbered_by_date:true}); m.close(); renderJournal(); toast(JText("Распределение сохранено", "Semester assignments saved"),"ok",{label:JText("Отменить", "Undo"),run:undoLast}); }
     catch (e) { toast(String(e),"err"); button.disabled=false; }
   };
 }
@@ -10391,7 +10424,7 @@ async function importJournalXlsx() {
     { width: 680, canDismiss: () => !applying, foot: `<span style="flex:1"></span><button class="btn ghost" id="jiNo">${JText("Отмена", "Cancel")}</button><button class="btn primary" id="jiOk" disabled>${JText("Загрузить в журнал", "Import into gradebook")}</button>` });
   const el = md.el;
   $("#jiNo", el).onclick = () => { if (!applying) md.close(); };
-  const payload = () => ({ path, group: st.group, import_subject: st.subject, import_semester: st.semester, add_students: st.add, overwrite: st.over, grades: st.grades, attendance: st.att, marks: st.marks, column_semesters: st.semesters, skip_columns: st.skipCols, import_credits: st.credits, replace_credits:st.replaceCredits, credit_year:st.creditYear, only_dates: st.dates, who: st.who, att_words: st.attW, grade_words: st.gradeW });
+  const payload = () => ({ path, group: st.group, import_subject: st.subject, import_semester: st.semester, numbered_by_date:true, add_students: st.add, overwrite: st.over, grades: st.grades, attendance: st.att, marks: st.marks, column_semesters: st.semesters, skip_columns: st.skipCols, import_credits: st.credits, replace_credits:st.replaceCredits, credit_year:st.creditYear, only_dates: st.dates, who: st.who, att_words: st.attW, grade_words: st.gradeW });
   let renderId=0;
   const draw = async () => {
     const id=++renderId;
@@ -10769,6 +10802,7 @@ async function exportJournal(fmt) {
   const preferred = averages ? (!available.length ? "all" : S.jFilter.semester || available.length === 1 ? "one" : "pooled") :
     cols.__sem && !(isTemplate(cols.__sem) && fmt === "docx") ? cols.__sem :
     fmt !== "docx" && available.length && initially ? "template" : S.jFilter.semester ? "one" : "all";
+  const mode = !available.length && (preferred === "one" || multisem(preferred)) ? "all" : preferred;
   const m = document.createElement("div");
   m.className = "modal-veil";
   m.dataset.format = fmt;
@@ -10786,9 +10820,9 @@ async function exportJournal(fmt) {
           ["all", JText("Все периоды без отбора (включая темы без семестра)", "All dates, including topics without a semester")],
           ["each", JText("Блоки семестров с дополнительной сводкой", "Semester blocks with an additional summary")],
           ["summary", JText("Только итоги по семестрам — средний, долги, посещаемость, итоговые оценки", "Semester summaries only: average, outstanding work, attendance and final grades")],
-        ].map(([v, t]) => `<option value="${v}" ${v === preferred ? "selected" : ""}>${t}</option>`).join("")}</select>
-        <select class="select input sm" id="jeOne" style="margin-top:6px">${(S.journal?.semesters || []).map((x) => `<option ${x === (presentation.f_semester||S.jFilter.semester) ? "selected" : ""}>${esc(x)}</option>`).join("") || `<option value="">${JText("семестров нет", "no semesters")}</option>`}</select>
-        <div class="snd-ev" id="jeSems" style="margin-top:6px">${(S.journal?.semesters || []).map((x) => `<label class="idea"><input type="checkbox" class="cbx" data-jsem="${esc(x)}" checked><span>${esc(x)}</span></label>`).join("")}</div>
+        ].map(([v, t]) => `<option value="${v}" ${v === mode ? "selected" : ""}>${t}</option>`).join("")}</select>
+        <select class="select input sm" id="jeOne" style="margin-top:6px">${journalPeriodOptions(S.journal?.semesters || [], presentation.f_semester||S.jFilter.semester) || `<option value="">${JText("семестров нет", "no semesters")}</option>`}</select>
+        <div class="snd-ev" id="jeSems" style="margin-top:6px">${(S.journal?.semesters || []).map((x) => `<label class="idea"><input type="checkbox" class="cbx" data-jsem="${esc(x)}" checked><span>${esc(semesterChoiceLabel(x,S.journal.semesters,JText))}</span></label>`).join("")}</div>
         <label class="idea" id="jeSumL"><input type="checkbox" class="cbx" id="jeSum" ${cols.__sum !== false ? "checked" : ""}><span>${JText("И раздел «Итоги по семестрам»: средний, долги, посещаемость и итог за каждый семестр и за год", "Choose semesters to include in the export.")}</span></label>
         <div class="grid2" id="jeFinal" style="margin-top:6px">
           <label class="field"><span>${JText("Итоговая оценка (из среднего)", "Final grade from average")}</span><select class="select input sm" id="jeRound">${[["0.5", JText("округлять с ,5 (4,5 → 5)", "round up at .5 (4.5 → 5)")], ["0.6", JText("округлять с ,6 (4,6 → 5)", "round up at .6 (4.6 → 5)")], ["0.7", JText("округлять с ,7 (4,7 → 5)", "round up at .7 (4.7 → 5)")], ["none", JText("не ставить", "no deadline")]].map(([v, t]) => `<option value="${v}" ${v === (cols.__round || "0.5") ? "selected" : ""}>${t}</option>`).join("")}</select></label>

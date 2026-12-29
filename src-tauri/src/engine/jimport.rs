@@ -327,6 +327,8 @@ pub struct Opts {
     pub column_semesters: BTreeMap<String, String>,
     pub skip_columns: BTreeSet<String>,
     pub import_credits: bool,
+    /// Новый выбор номера использует год из самой колонки/правила, не текущие часы.
+    pub numbered_by_date: bool,
     pub replace_credits: bool,
     pub credit_year: String,
     pub rules: Json,
@@ -614,6 +616,26 @@ pub fn run(j: &mut Journal, bytes: &[u8], o: &Opts, apply: bool, start_year: i64
                     .find(|t| *t==default || numbered_period(t).zip(numbered_period(default)).is_some_and(|((i,y),(k,z))|
                         i==k && (y==z || y.is_empty() && Some(z.as_str())==rule.get("academic_year").as_str())))
                     .unwrap_or(default));
+            let explicit_number = o.column_semesters.get(&id).map(String::as_str)
+                .or((default == o.semester).then_some(o.semester.as_str()));
+            let inferred;
+            let term = if o.numbered_by_date && matches!(explicit_number, Some("1 семестр" | "2 семестр")) {
+                let chosen = explicit_number.unwrap_or(term);
+                // Встроенную подсказку года берём только из этой колонки или
+                // настроенного правила. При отсутствии контекста остаётся точный выбор.
+                let year = [stamped, band, block_term, sheet_term, default, from_book].iter()
+                    .find_map(|s| numbered_period(s).map(|p|p.1).filter(|y| !y.is_empty()))
+                    .or_else(|| [o.credit_year.as_str(), rule.get("academic_year").as_str().unwrap_or("")].into_iter()
+                        .find_map(|y| numbered_period(&format!("1 семестр {y}")).map(|p|p.1).filter(|y| !y.is_empty())));
+                if let Some(y) = year {
+                    let n = chosen.as_bytes()[0] - b'0';
+                    inferred = rule.get("semesters").as_arr().iter().filter_map(|s| s.get("semester").as_str())
+                        .chain([default, stamped, band, block_term, sheet_term, from_book])
+                        .find(|s| numbered_period(s).is_some_and(|(k,ref yr)| k == n && yr == &y))
+                        .map(str::to_owned).unwrap_or_else(|| format!("{chosen} {}/{}", &y[..4], &y[7..]));
+                    inferred.as_str()
+                } else { term }
+            } else { term };
             let active = (b.kind == "grades" || (credit && o.grades)) && c != b.name_col && Some(c)!=b.group_col
                 && ((!computed[c] && !is_computed_head(label)) || credit) && !bad_cols.contains(&c);
             let used = b.rows.iter().filter(|r| r.get(c).is_some_and(|s| if credit {credit_value(s).is_some()} else {!matches!(s.trim(),""|"-"|"—")})).count();

@@ -325,7 +325,7 @@ const Attestation = (() => {
         const values=[["",JText("Единственная итоговая аттестация", "Only final assessment")],...tests.map(x=>[x.code,[x.code_label||x.code,x.title].filter(Boolean).join(" · ")])];
         if (t.test_code && !tests.some(x=>x.code===t.test_code)) values.push([t.test_code,t.test_code+JText(" (нет в группе)", " (not in this group)")]);
         return `<div class="at-period">
-          <label class="field"><span>${JText("Период", "Period")} ${i+1}</span><select id="atSem${i}" class="input select">${opts(semesters.map(s=>[s,s]),t.semester)}</select></label>
+          <label class="field"><span>${JText("Период", "Period")} ${i+1}</span><select id="atSem${i}" class="input select">${opts(semesters.map(s=>[s,semesterChoiceLabel(s,semesters,JText)]),t.semester)}</select></label>
           <label class="field"><span>${JText("Итоговый тест", "Final test")}</span><select id="atTest${i}" class="input select">${opts(values,t.test_code)}</select></label>
           ${select("atColumn"+i,JText("Столбец итога", "Result column"),{auto:JText("Авто", "Auto"),show:JText("Показывать", "Show"),hide:JText("Скрыть", "Hide")},t.result_column || "auto")}
           ${check("atAuto"+i,JText("Автомат", "Automatic pass"),t.auto!==false)}

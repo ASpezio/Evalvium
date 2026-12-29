@@ -187,7 +187,8 @@ window.TeacherAnalytics = (() => {
         const g=view.groups.find(x=>x.name===scope.group);
         let topics=(g.topics||[]).filter(t=>t.kind!=="custom");
         choose("year",names(unique(topics,year)),any);if(scope.year!==null)topics=topics.filter(t=>year(t)===scope.year);
-        choose("term",names(unique(topics,t=>t.semester||"")),any);if(scope.term!==null)topics=topics.filter(t=>(t.semester||"")===scope.term);
+        const terms=unique(topics,t=>t.semester||"");
+        choose("term",terms.map(v=>[v,semesterChoiceLabel(v,terms,T)||note]),any);if(scope.term!==null)topics=topics.filter(t=>(t.semester||"")===scope.term);
         choose("subject",names(unique(topics,t=>t.subject||"")),any);if(scope.subject!==null)topics=topics.filter(t=>(t.subject||"")===scope.subject);
         choose("assignment",topics.map(t=>[t.code,topicName(t)]),any);if(scope.assignment!==null)topics=topics.filter(t=>t.code===scope.assignment);
         choose("student",(g.students||[]).map(p=>[p.name,p.name]),T("Выберите студента","Choose a student"));

@@ -1,6 +1,12 @@
 //! Привязка студентов, сроков и результатов к журналу.
 use super::*;
 
+// Exact gradebook column per submitted assignment. Rebuilt once per workspace
+// snapshot; nothing is persisted or renamed when a profile is opened.
+pub(super) type PostedColumns = HashMap<(String, String, String, String), String>;
+/// Группа, шифр, исторический семестр, предмет и срок.
+pub(super) type JournalDeadline = (String, String, String, String, String);
+
 impl Core {
     /// Вариант, назначенный студенту в списке группы: (ФИО, вариант).
     pub fn roster_variant(&self, w: &Work) -> Option<(String, String)> {
@@ -95,7 +101,7 @@ impl Core {
         ids: Option<&HashSet<String>>,
     ) -> Result<usize, String> {
         self.journal_add_resolved(group, set, ids, None)
-            .map(|(n, _, _)| n)
+            .map(|(n, _, _, _)| n)
     }
 
     pub(in crate::engine) fn journal_add_resolved(
@@ -104,7 +110,7 @@ impl Core {
         set: &str,
         ids: Option<&HashSet<String>>,
         choices: Option<&Json>,
-    ) -> Result<(usize, usize, Option<Json>), String> {
+    ) -> Result<(usize, usize, Option<Json>, Vec<String>), String> {
         use crate::engine::submission::{Origin, Placement};
         if !crate::engine::edition::FULL {
             return Err(crate::engine::edition::NEED_FULL.into());
@@ -276,37 +282,48 @@ impl Core {
                     },
                     title.clone(),
                     subject.clone(),
-                    w.semester.clone(),
+                    Self::work_academic_date(w),
                 ));
             }
         }
         if entries.is_empty() {
-            return Ok((0, skipped, None));
+            return Ok((0, skipped, None, Vec::new()));
         }
         // сроки сдачи (Moodle, «Срок сдачи…») — в календарь журнала, если там ещё пусто
         let deadlines = if picked.is_empty() {
             Vec::new()
         } else {
-            self.journal_deadlines(&ws, &picked)
+            self.journal_deadlines(&ws, &picked)?
         };
         drop(ws);
         let mut journal = self.journal.lock().unwrap_or_else(|e| e.into_inner());
         journal.ensure_readable()?;
         let mut j = journal.clone();
         let mut cells = HashSet::new();
-        for (mut entry, title, subject, semester) in entries {
+        let mut recorded = std::collections::BTreeSet::new();
+        for (mut entry, title, subject, source_date) in entries {
             let group = entry.group.clone();
-            if entry
+            let origin = entry
                 .origin
                 .as_ref()
-                .is_some_and(|o| !matches!(o.assignment_id.as_str(), "__free" | "__none"))
-            {
-                let base = Self::work_topic_label(&entry.code, &semester);
-                entry.code = Self::work_topic_key(&j, &group, base, &subject, &semester);
-            }
+                .ok_or("Нет привязки оценки к работе.")?;
+            let semester = Self::posting_term(
+                &j,
+                &group,
+                &origin.semester,
+                &source_date,
+                &origin.submission_id,
+                &origin.assignment_id,
+            )?;
+            let base = Self::work_topic_label(&entry.code, &origin.semester);
+            entry.code = if matches!(origin.assignment_id.as_str(), "__free" | "__none") {
+                assign::semester_code(base, &semester)
+            } else {
+                Self::work_topic_key(&j, &group, base, &subject, &semester)
+            };
             let student = entry.student.clone();
             let code = match j.place_submission(entry, choices)? {
-                Placement::Conflict(info) => return Ok((0, skipped, Some(info))),
+                Placement::Conflict(info) => return Ok((0, skipped, Some(info), Vec::new())),
                 Placement::Retired => continue,
                 Placement::Current(code) => code,
             };
@@ -316,6 +333,7 @@ impl Core {
             }
             j.ensure_group(&group);
             j.touch_topic(&group, &code, "", &title, &subject);
+            recorded.insert(semester.clone());
             if !semester.is_empty() {
                 let mut topic = j.topic(&group, &code);
                 topic.semester = semester;
@@ -332,7 +350,7 @@ impl Core {
         if added > 0 {
             self.log(&format!("Архив прошлых лет: добавлено работ {}", added));
         }
-        Ok((cells.len(), skipped, None))
+        Ok((cells.len(), skipped, None, recorded.into_iter().collect()))
     }
 
     /// Сроки из Moodle или введённые вручную обновляются сразу. При переносе
@@ -341,13 +359,100 @@ impl Core {
         if !crate::engine::edition::FULL || self.app_mode() != crate::engine::app_mode::Mode::Full {
             return Ok(());
         }
-        let deadlines = self.journal_deadlines(ws, ids);
+        let deadlines = self.journal_deadlines(ws, ids)?;
         let mut j = self.journal.lock().unwrap_or_else(|e| e.into_inner());
         j.ensure_readable()?;
         if Self::apply_deadlines(&mut j, deadlines, true) {
             j.save()?;
         }
         Ok(())
+    }
+
+    /// Номер набора постоянный. Для журнала нужен учебный период конкретной
+    /// сдачи, а не дата сегодняшнего переоткрытия карточки преподавателем.
+    fn work_academic_date(w: &Work) -> String {
+        // Явный срок относится к выдаче задания, в том числе при сдаче
+        // после начала нового учебного года. Иначе используем сохранённую дату сдачи.
+        let stamp = if w.deadline != 0 {
+            w.deadline
+        } else {
+            w.submitted
+        };
+        if stamp == 0 {
+            return String::new();
+        }
+        let tz = crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60;
+        ymd((stamp.min(i64::MAX as u64) as i64).saturating_add(tz))
+    }
+
+    pub(super) fn posted_columns(j: &Journal) -> PostedColumns {
+        let mut columns = HashMap::new();
+        for e in &j.entries {
+            if let Some(o) = e
+                .origin
+                .as_ref()
+                .filter(|o| matches!(o.semester.as_str(), "1 семестр" | "2 семестр"))
+            {
+                columns
+                    .entry((
+                        e.group.clone(),
+                        o.semester.clone(),
+                        o.submission_id.clone(),
+                        o.assignment_id.clone(),
+                    ))
+                    .or_insert_with(|| e.code.clone());
+            }
+        }
+        columns
+    }
+
+    fn posting_term(
+        j: &Journal,
+        group: &str,
+        choice: &str,
+        day: &str,
+        submission: &str,
+        assignment: &str,
+    ) -> Result<String, String> {
+        if !matches!(choice, "1 семестр" | "2 семестр") {
+            return Ok(choice.into());
+        }
+        let prior = j.entries.iter().find(|e| {
+            e.group == group
+                && e.origin.as_ref().is_some_and(|o| {
+                    o.submission_id == submission
+                        && o.assignment_id == assignment
+                        && o.semester == choice
+                })
+        });
+        Self::numbered_term(j, group, choice, day, prior.map(|e| e.code.as_str()))
+    }
+
+    fn numbered_term(
+        j: &Journal,
+        group: &str,
+        choice: &str,
+        day: &str,
+        prior: Option<&str>,
+    ) -> Result<String, String> {
+        // Тот же источник уже записан (в т.ч. до появления номерных семестров):
+        // не переносим существующую колонку даже при изменении календаря группы.
+        if let Some(code) = prior {
+            let topic = j.topic(group, code);
+            if !topic.semester.is_empty() {
+                return Ok(topic.semester);
+            }
+            let tz = crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60;
+            let stored = j.topic_dates(group, code, &topic, tz).1;
+            if !stored.is_empty() {
+                return Ok(stored);
+            }
+        }
+        let dated = j.dated_numbered_term(group, choice, day);
+        if dated == choice {
+            return Err("Не удалось определить учебный год сдачи. Укажите срок сдачи или выберите точный период.".into());
+        }
+        Ok(dated)
     }
 
     pub(super) fn work_topic_label<'a>(legacy: &'a str, semester: &str) -> &'a str {
@@ -389,7 +494,7 @@ impl Core {
         &self,
         ws: &Workspace,
         ids: &[String],
-    ) -> Vec<(String, String, String, String, String)> {
+    ) -> Result<Vec<JournalDeadline>, String> {
         let tz = crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60;
         // группа + задание → самый частый срок у её работ
         let mut by: BTreeMap<(String, String, String, String), BTreeMap<u64, usize>> =
@@ -409,12 +514,24 @@ impl Core {
                 w.group.clone()
             };
             let subject = settings.get("set_subjects").get(&set.id).str_or("");
-            *by.entry((g, set.code.clone(), w.semester.clone(), subject))
+            let semester = {
+                let j = self.journal.lock().unwrap_or_else(|e| e.into_inner());
+                Self::posting_term(
+                    &j,
+                    &g,
+                    &w.semester,
+                    &Self::work_academic_date(w),
+                    &w.submission_id,
+                    &set.id,
+                )?
+            };
+            *by.entry((g, set.code.clone(), semester, subject))
                 .or_default()
                 .entry(w.deadline)
                 .or_default() += 1;
         }
-        by.into_iter()
+        Ok(by
+            .into_iter()
             .filter_map(|((g, code, semester, subject), m)| {
                 let (&dl, _) = m.iter().max_by_key(|(_, c)| **c)?;
                 let loc = dl as i64 + tz;
@@ -426,12 +543,12 @@ impl Core {
                 );
                 Some((g, code, semester, subject, s))
             })
-            .collect()
+            .collect())
     }
 
     pub(super) fn apply_deadlines(
         j: &mut Journal,
-        deadlines: Vec<(String, String, String, String, String)>,
+        deadlines: Vec<JournalDeadline>,
         overwrite: bool,
     ) -> bool {
         let mut changed = false;
@@ -463,15 +580,76 @@ impl Core {
         if w.deadline > 0 {
             return w.deadline;
         }
-        let Some(set) = self.set_for_work(ws, w) else {
-            return 0;
+        self.work_period_and_deadline(w, self.set_for_work(ws, w), false, None)
+            .1
+    }
+
+    pub(super) fn work_period_and_deadline(
+        &self,
+        w: &Work,
+        set: Option<&AssignmentSet>,
+        want_period: bool,
+        posted: Option<&PostedColumns>,
+    ) -> (Option<String>, u64) {
+        if !want_period && (w.deadline > 0 || set.is_none()) {
+            return (None, w.deadline);
+        }
+        let group = if w.group.trim().is_empty() {
+            "Без группы"
+        } else {
+            &w.group
+        };
+        let assignment =
+            set.map(|s| s.id.as_str())
+                .unwrap_or(if w.free_check() { "__free" } else { "__none" });
+        let subject = if w.deadline == 0 && set.is_some() {
+            self.settings()
+                .get("set_subjects")
+                .get(assignment)
+                .str_or("")
+        } else {
+            String::new()
         };
         let j = self.journal.lock().unwrap_or_else(|e| e.into_inner());
-        let subject = self.settings().get("set_subjects").get(&set.id).str_or("");
-        let key = Self::work_topic_key(&j, &w.group, &set.code, &subject, &w.semester);
-        let t = j.topic(&w.group, &key);
-        crate::engine::journal::parse_local(&t.deadline)
-            .map(|x| (x - crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60).max(0) as u64)
-            .unwrap_or(0)
+        let term = if !matches!(w.semester.as_str(), "1 семестр" | "2 семестр") {
+            Ok(w.semester.clone())
+        } else if let Some(index) = posted {
+            let key = (
+                group.to_owned(),
+                w.semester.clone(),
+                w.submission_id.clone(),
+                assignment.to_owned(),
+            );
+            Self::numbered_term(
+                &j,
+                group,
+                &w.semester,
+                &Self::work_academic_date(w),
+                index.get(&key).map(String::as_str),
+            )
+        } else {
+            Self::posting_term(
+                &j,
+                group,
+                &w.semester,
+                &Self::work_academic_date(w),
+                &w.submission_id,
+                assignment,
+            )
+        };
+        let Ok(term) = term else {
+            return (None, w.deadline);
+        };
+        let due = if let Some(set) = set.filter(|_| w.deadline == 0) {
+            let key = Self::work_topic_key(&j, group, &set.code, &subject, &term);
+            crate::engine::journal::parse_local(&j.topic(group, &key).deadline)
+                .map(|x| {
+                    (x - crate::engine::report::TZ_MIN.load(Ordering::Relaxed) * 60).max(0) as u64
+                })
+                .unwrap_or(0)
+        } else {
+            w.deadline
+        };
+        (want_period.then_some(term), due)
     }
 }

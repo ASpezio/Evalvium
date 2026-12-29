@@ -832,6 +832,7 @@ var PVBackendMessages = (() => {
     ["Укажите новое ФИО", "Specify the new full name."],
     ["Укажите одно задание через выбранную работу или явно запросите общую инструкцию без списка работ.", "Specify one assignment through the selected submission, or explicitly request general instructions without a list of submissions."],
     ["Укажите семестр", "Specify a semester."],
+    ["Не удалось определить учебный год сдачи. Укажите срок сдачи или выберите точный период.", "The submission’s academic year is unknown. Set a due date or select an exact academic period."],
     ["Укажите состояние метки.", "Specify the status of the mark."],
     ["Укажите студента и группу для каждой выбранной работы.", "Specify the student and group for each selected submission."],
     ["Укажите учебный год в формате 2026/2027", "Specify the academic year in the format 2026/2027"],

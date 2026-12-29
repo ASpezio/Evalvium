@@ -3797,6 +3797,78 @@ mod semester_tests {
     }
 
     #[test]
+    fn reusable_assignment_keeps_grades_deadlines_and_rechecks_in_their_academic_years() {
+        let temp = tempfile::tempdir().unwrap();
+        let open = || Core::new(temp.path().to_owned(), Arc::new(StdHttp), Arc::new(|_, _| {}));
+        let core = open();
+        let term = "1 семестр";
+        let params = Json::obj().with("semester", term);
+        let task = file(temp.path(), "ПР1.txt", "Вариант 1\nВычислите сумму.");
+        let state = handle(&core, "add_paths", &params.clone().with("kind", "tasks").with("paths", vec![task])).unwrap();
+        let sid = state.get("sets").idx(0).get("id").str_or("");
+        let years = ["2025", "2026"];
+        let periods = ["1 семестр 2025/26", "1 семестр 2026/27"];
+        let timestamp = |year: &str, day| super::super::journal::parse_local(&format!("{year}-11-{day:02}T12:00")).unwrap() as u64;
+        for (i, year) in years.iter().enumerate() {
+            let path = file(&temp.path().join(year), "ПР1 Луговиков.txt", &format!("Вариант 1\nМой ответ: {i}."));
+            let state = handle(&core, "add_paths", &params.clone().with("kind", "works").with("group", "Т-1")
+                .with("code", sid.clone()).with("paths", vec![path])).unwrap();
+            let id = state.get("added_ids").str_list().remove(0);
+            {
+                let mut ws = core.ws.lock().unwrap();
+                let w = ws.works.iter_mut().find(|w| w.id == id).unwrap();
+                // Первая работа сдана уже в следующем учебном году, но
+                // относится к прежнему сроку. Вторая — обычная новая сдача.
+                w.submitted = timestamp(if i == 0 { years[1] } else { year }, 14);
+                w.deadline = timestamp(year, 20 + i);
+            }
+            handle(&core, "set_override", &Json::obj().with("id", id).with("grade", 4 + i as i32)).unwrap();
+        }
+        let add = || Json::obj().with("only_set", format!("__semester:{term}"));
+        let result = handle(&core, "journal_add", &add()).unwrap();
+        assert_eq!(result.get("recorded_semesters").str_list(), periods);
+        assert_eq!(result.get("added").as_f64(), Some(2.0));
+        drop(core);
+        let core = open();
+        assert_eq!(handle(&core, "journal_add", &add()).unwrap().get("recorded_semesters").str_list(), periods);
+        {
+            let ws = core.ws.lock().unwrap();
+            let j = core.journal.lock().unwrap();
+            assert_eq!(j.entries.len(), 2);
+            assert_eq!(ws.sets.len(), 1);
+            for (i, period) in periods.iter().enumerate() {
+                let e = j.entries.iter().find(|e| j.topic(&e.group, &e.code).semester == *period).unwrap();
+                let origin = e.origin.as_ref().unwrap();
+                assert_eq!(origin.assignment_id, sid);
+                assert_eq!(origin.semester, term);
+                assert_eq!(e.grade, Some(4.0 + i as f64));
+                let topic = j.topic(&e.group, &e.code);
+                assert!(topic.deadline.starts_with(&format!("{}-11-{}", years[i], 20 + i)));
+            }
+        }
+        let state = core.state_json();
+        assert_eq!(state.get("works").as_arr().iter().map(|w| w.get("journal_semester").str_or("")).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>(), periods);
+        // A pre-upgrade journal may already have the source linked to an
+        // explicitly undated topic. Reposting must not migrate or duplicate it.
+        {
+            let mut j = core.journal.lock().unwrap();
+            let code = j.entries.iter().find(|e| j.topic(&e.group, &e.code).semester == periods[0]).unwrap().code.clone();
+            let mut t = j.topic("Т-1", &code);
+            t.semester = term.to_owned();
+            j.set_topic("Т-1", &code, t);
+        }
+        assert_eq!(handle(&core, "journal_add", &add()).unwrap().get("recorded_semesters").str_list(), [term, periods[1]]);
+        assert_eq!(core.journal.lock().unwrap().entries.len(), 2);
+        // A saved dated set with the same code must not overwrite the reusable set.
+        let archived = file(&temp.path().join("archive"), "ПР1.txt", "Вариант 1\nАрхивное задание.");
+        let state = handle(&core, "add_paths", &Json::obj().with("kind","tasks").with("semester",periods[0]).with("paths",vec![archived])).unwrap();
+        let old = state.get("sets").as_arr().iter().find(|s| s.get("semester").as_str() == Some(periods[0])).unwrap().get("id").str_or("");
+        assert!(handle(&core, "set_task_semester", &Json::obj().with("set", old).with("semester",term)).is_err());
+        assert_eq!(core.ws.lock().unwrap().sets.len(), 2);
+        assert_eq!(core.journal.lock().unwrap().entries.len(), 2);
+    }
+
+    #[test]
     fn unassigned_legacy_set_moves_only_when_requested_and_free_check_stays_free() {
         let dir = std::env::temp_dir().join(format!("pv-legacy-term-{}-{}", std::process::id(), super::super::core::now_s()));
         let open = || Core::new(dir.clone(), Arc::new(StdHttp), Arc::new(|_, _| {}));

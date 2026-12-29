@@ -191,6 +191,8 @@ a.skip:focus { transform:none; }
   gap:1.65rem;
   align-items:center;
 }
+/* Center the label, not just its 44px link box within the navigation. */
+.topnav > a { display:inline-flex; align-items:center; column-gap:.25em; }
 .topnav a, .foot a {
   text-decoration:none;
   font-size:.88rem;
@@ -1171,7 +1173,6 @@ a.skip { background:#43317f; }
 @media(max-width:900px) {
   .wrap { width:calc(100% - 3.3rem); }
   .header-inner { gap:1rem; }
-  .topnav a:first-child { display:none; }
   .trace-shell { grid-template-columns:1fr; }
   .trace-info { padding:1.25rem 1.45rem; }
   .trace-grid { gap:1.5rem; }

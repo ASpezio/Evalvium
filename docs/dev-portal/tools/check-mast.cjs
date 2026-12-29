@@ -6,6 +6,9 @@ function mastIssues({scale,width}){
   document.documentElement.style.fontSize=scale+'%';
   const mast=document.querySelector('.mast'), issues=[], interactions=[...mast.querySelectorAll('.brand,.topnav>a,.tools>a,.tools>button')];
   const visible=interactions.filter(x=>x.getBoundingClientRect().width>0);
+  const menuOpenable=visible.includes(mast.querySelector('.menu-toggle'));
+  if (!menuOpenable && [...mast.querySelectorAll('.topnav>a')].some(a=>!visible.includes(a)))
+    issues.push('navigation link missing with no menu alternative');
   // A mobile viewport may grow scrollWidth when descendants spill. Do not
   // trust window.innerWidth as a physical right edge on a simulated phone.
   for(const el of visible){
@@ -13,12 +16,14 @@ function mastIssues({scale,width}){
     if(r.left<-.75 || r.right>width+.75)issues.push(name+' outside viewport');
     if(width<=820 && (r.width<43.99||r.height<43.99))issues.push(name+' below 44px');
     if(width<=820 && el===mast.querySelector('.search-trigger') && getComputedStyle(el).clipPath!=='none')issues.push('search hidden');
+    let glyphTop=Infinity,glyphBottom=-Infinity;
     const walker=document.createTreeWalker(el,NodeFilter.SHOW_TEXT),range=document.createRange();
     while(walker.nextNode()){
       if(!walker.currentNode.textContent.trim())continue;
       range.selectNodeContents(walker.currentNode);
       for(const g of range.getClientRects()){
         if(!g.width||!g.height)continue;
+        glyphTop=Math.min(glyphTop,g.top);glyphBottom=Math.max(glyphBottom,g.bottom);
         if(g.left<r.left-.75||g.right>r.right+.75)issues.push(name+' glyph extends into neighbouring control');
         for(const other of visible){
           if(other===el)continue;const b=other.getBoundingClientRect();
@@ -27,6 +32,11 @@ function mastIssues({scale,width}){
         }
       }
     }
+    // A tall click target can be perfectly centered while its text sits at the top.
+    // Use all text lines so wrapped labels at large font sizes remain valid.
+    if(el.matches('.topnav>a') && Number.isFinite(glyphTop) &&
+       Math.abs((glyphTop+glyphBottom-r.top-r.bottom)/2)>Math.max(2,parseFloat(getComputedStyle(el).fontSize)*.1))
+      issues.push(name+' label not centered vertically');
   }
   return issues;
 }
@@ -35,12 +45,12 @@ module.exports=async function checkMast(browser,base,pages){
  let checked=0;
  try{
   for(const file of pages){
-    const widths=file==='journal.html' ? [...Array.from({length:201},(_,i)=>320+i),280,568,740,820,821,1024,1440] :
-      [280,320,360,361,375,390,430,520,568,740,820,821,1024,1440];
+    const widths=file==='journal.html' ? [...Array.from({length:201},(_,i)=>320+i),280,568,740,820,821,900,901,1024,1440,2048] :
+      [280,320,360,361,375,390,430,520,568,740,820,821,900,901,1024,1440,2048];
     await p.goto(base+file);await p.evaluate(()=>document.fonts.ready);
     for(const width of widths){
       await p.setViewportSize({width,height:width>=568?390:812});
-      for(const scale of [100,115,130,150]){
+      for(const scale of (width===320 || width===821 || width===1440 ? [100,115,130,150,200] : [100,115,130,150])){
         const errors=await p.evaluate(mastIssues,{width,scale});
         assert.deepEqual(errors,[],file+' @ '+width+'px '+scale+'%');checked++;
       }

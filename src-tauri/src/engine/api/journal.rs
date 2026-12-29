@@ -28,7 +28,7 @@ pub(super) fn journal_retry(core: &Arc<Core>) -> Result<Json, String> {
 pub(super) fn journal_add(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
     // only_group / only_set — записать только выбранную в ведомости группу и задание
     let choices = matches!(p.get("choices"), Json::Obj(_)).then(|| p.get("choices"));
-    let (n, skipped, conflict) = core.journal_add_resolved(
+    let (n, skipped, conflict, periods) = core.journal_add_resolved(
         &p.get("only_group").str_or(""),
         &p.get("only_set").str_or(""),
         None,
@@ -39,6 +39,7 @@ pub(super) fn journal_add(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
     }
     Ok(journal_view(core, &p)
         .with("added", n)
+        .with("recorded_semesters", periods)
         .with("skipped_review", skipped))
 }
 
@@ -301,6 +302,48 @@ pub(super) fn journal_set(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
     Ok(journal_view(core, &p))
 }
 
+// Для нового ручного выбора номера берём дату конкретного столбца, а не
+// сегодняшнюю. При чтении и сохранении неизменённого старого значения этот
+// путь не вызывается: ключи профиля, включая пользовательские, остаются теми же.
+#[cfg(not(feature = "checking-only"))]
+fn selected_topic_term(
+    j: &crate::engine::journal::Journal,
+    group: &str,
+    code: &str,
+    t: &crate::engine::journal::Topic,
+    value: &str,
+    tz: i64,
+) -> String {
+    if !matches!(value, "1 семестр" | "2 семестр") {
+        return value.to_owned();
+    }
+    use crate::engine::journal::numbered_period;
+    let n = value.as_bytes()[0] - b'0';
+    let previous = j.topic(group, code);
+    let known = numbered_period(&previous.semester).filter(|(_, y)| !y.is_empty());
+    for date in [&t.issued, &t.deadline] {
+        let dated = j.dated_numbered_term(group, value, date);
+        if dated != value {
+            // Отредактированная тема не теряет исходное написание того же периода.
+            return if known.is_some() && numbered_period(&dated) == known {
+                previous.semester
+            } else {
+                dated
+            };
+        }
+    }
+    // У старого столбца без даты его точная метка надёжнее времени поздней ручной оценки.
+    if let Some((old_n, year)) = known {
+        return if n == old_n {
+            previous.semester
+        } else {
+            format!("{value} {}/{}", &year[..4], &year[7..])
+        };
+    }
+    let (first_grade, _) = j.topic_dates(group, code, t, tz);
+    j.dated_numbered_term(group, value, &first_grade)
+}
+
 #[cfg(not(feature = "checking-only"))]
 pub(super) fn journal_topic(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
     // тема журнала: задать вид/предмет/семестр/даты, переименовать, удалить целиком
@@ -343,7 +386,17 @@ pub(super) fn journal_topic(core: &Arc<Core>, p: &Json) -> Result<Json, String> 
         // Сначала проверяем всю операцию: перенос темы меняет только её собственные оценки.
         let mut plan = Vec::new();
         for g in &groups {
-            let draft = Topic::from_json(p.get("topic"));
+            let mut draft = Topic::from_json(p.get("topic"));
+            if p.get("numbered_by_date").bool_or(false) {
+                draft.semester = selected_topic_term(
+                    &j,
+                    g,
+                    if create || upsert { "" } else { &code },
+                    &draft,
+                    &draft.semester,
+                    tz,
+                );
+            }
             let scoped = if upsert {
                 let term = j.topic_term(g, &draft, &draft.issued);
                 Some(
@@ -1364,6 +1417,7 @@ pub(super) fn journal_import_xlsx(core: &Arc<Core>, p: &Json) -> Result<Json, St
         skip_columns: p.get("skip_columns").str_list().into_iter().collect(),
         rules: core.settings().get("attestation_rules").clone(),
         import_credits: p.get("import_credits").bool_or(false),
+        numbered_by_date: p.get("numbered_by_date").bool_or(false),
         replace_credits: p.get("replace_credits").bool_or(false),
         credit_year: p.get("credit_year").str_or(""),
         only_codes: if p.get("only_codes").is_null() {
@@ -1703,14 +1757,27 @@ pub(super) fn journal_semesters(core: &Arc<Core>, p: &Json) -> Result<Json, Stri
         {
             return Err("Список столбцов изменился. Откройте распределение заново.".into());
         }
+        let updates: std::collections::BTreeMap<_, _> = updates
+            .iter()
+            .map(|(code, term)| {
+                let topic = j.topic(&g, code);
+                let name = term.as_str().unwrap_or("").trim();
+                let exact = if p.get("numbered_by_date").bool_or(false) && name != topic.semester {
+                    selected_topic_term(&j, &g, code, &topic, name, tz)
+                } else {
+                    name.to_owned()
+                };
+                (code.clone(), exact)
+            })
+            .collect();
         // Сверяем будущие значения целиком: перестановка двух семестров
         // допустима, а объединение двух одноимённых тем — только явно.
         let mut scopes = std::collections::BTreeMap::new();
         for code in &codes {
             let mut t = j.topic(&g, code);
-            if let Some((_, sem)) = updates.iter().find(|(key, _)| key == code) {
+            if let Some(sem) = updates.get(code) {
                 let was = j.topic_dates(&g, code, &t, tz).1;
-                t.semester = sem.str_or("").trim().to_owned();
+                t.semester = sem.clone();
                 if j.topic_dates(&g, code, &t, tz).1 != was
                     && rules
                         .get(&t.subject)
@@ -1732,7 +1799,7 @@ pub(super) fn journal_semesters(core: &Arc<Core>, p: &Json) -> Result<Json, Stri
             let label = crate::engine::journal::topic_label(code);
             let term = j.topic_dates(&g, code, &t, tz).1;
             if let Some(old) = scopes.insert((label, t.subject, term), code) {
-                if updates.iter().any(|(key, _)| key == old || key == code) {
+                if updates.contains_key(old) || updates.contains_key(code) {
                     return Err(format!(
                         "«{label}» уже есть в этом предмете и семестре; оценки не перенесены."
                     ));
@@ -1741,9 +1808,9 @@ pub(super) fn journal_semesters(core: &Arc<Core>, p: &Json) -> Result<Json, Stri
         }
         let mut next = j.clone();
         for (code, sem) in updates {
-            let mut t = next.topic(&g, code);
-            t.semester = sem.str_or("").trim().to_owned();
-            next.set_topic(&g, code, t);
+            let mut t = next.topic(&g, &code);
+            t.semester = sem;
+            next.set_topic(&g, &code, t);
         }
         next.save()?;
         *j = next;

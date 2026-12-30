@@ -769,6 +769,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "devserver"
+version = "3.1.0"
+dependencies = [
+ "evalvium-engine",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -961,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "evalvium"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "evalvium-engine",
  "tauri",
@@ -977,7 +984,7 @@ dependencies = [
 
 [[package]]
 name = "evalvium-engine"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -989,6 +996,7 @@ dependencies = [
  "sha2",
  "tempfile",
  "tiff",
+ "ts-rs",
  "zeroize",
 ]
 
@@ -4393,6 +4401,27 @@ name = "try-lock"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
+
+[[package]]
+name = "ts-rs"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "756050066659291d47a554a9f558125db17428b073c5ffce1daf5dcb0f7231d8"
+dependencies = [
+ "thiserror 2.0.21",
+ "ts-rs-macros",
+]
+
+[[package]]
+name = "ts-rs-macros"
+version = "12.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "38d90eea51bc7988ef9e674bf80a85ba6804739e535e9cab48e4bb34a8b652aa"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "typeid"

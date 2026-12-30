@@ -3211,3 +3211,7 @@ img.dv-sh { object-fit: fill; }
     background:Highlight;color:HighlightText;border-color:HighlightText;
   }
 }
+
+/* Только представление: не отправляем значения этих полей при смене вида. */
+html[data-interface-level="basic"] [data-professional-only],
+html:not([data-interface-level="basic"]) [data-basic-only] { display: none !important; }

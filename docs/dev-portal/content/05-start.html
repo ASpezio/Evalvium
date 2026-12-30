@@ -163,8 +163,8 @@ fn grade_of_thresholds() {
     assert_eq!(grade_of(4.49), 4.0);
     assert_eq!(grade_of(4.50), 5.0);
 }</code></pre>
-<pre><code>cargo test --locked --offline --manifest-path tools/devserver/Cargo.toml grade_of_thresholds
-cargo test --release --locked --offline --manifest-path tools/devserver/Cargo.toml</code></pre>
+<pre><code>cargo test --locked --offline --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine grade_of_thresholds
+cargo test --release --locked --offline --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine</code></pre>
 <p>Первая команда должна показать ваш тест и <code>1 passed</code>. Если напечатано <code>0 passed</code>, проверьте фильтр и место вставки: команда может успешно завершиться, ничего не запустив. Вторая команда проверяет соседние правила без фильтра. Удобный эксперимент в своей копии: временно замените ожидаемое значение для 4,50 на 4,0, убедитесь, что тест красный, затем верните 5,0. Не отправляйте намеренно сломанный вариант.</p>
 <h3 id="start-practice-docs">В. Уточнить инструкцию, а не переписывать приложение</h3>
 <p><strong>Задача:</strong> объяснить человеку, который не знает Cargo, почему команда в корне не находит манифест. Откройте <code>docs/dev-portal/content/40-platform.html</code>, найдите <code>id="first-run"</code>. Около команды добавьте один наблюдаемый симптом и исправление. Например: «Если Cargo пишет, что не нашёл Cargo.toml, перейдите в каталог с папками ui и tools и повторите команду целиком, включая --manifest-path». Не меняйте <code>id</code>: по нему читатели уже открывают нужный раздел.</p>

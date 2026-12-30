@@ -63,6 +63,8 @@ pub mod docview;
 mod ppt_native;
 #[cfg(not(feature = "journal-only"))]
 mod office_reference;
+#[cfg(not(feature = "journal-only"))]
+mod office_original;
 mod drawio;
 mod source;
 mod legacy;

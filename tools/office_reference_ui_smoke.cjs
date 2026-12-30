@@ -70,6 +70,77 @@ const ui=path.resolve(__dirname,"../ui");
     assert.equal(await page.locator(".lo-notice").isVisible(),true);await win.waitFor();
   }
   assert.deepEqual(errors,[]);
+  // Окно сверки: шесть форматов, обе локали. Вызов Office заменяет строгий IPC-стаб,
+  // который не запускает процессы и не читает личные файлы или настройки Office.
+  for(const lang of ["ru","en"])for(const ext of ["doc","docx","xls","xlsx","ppt","pptx"]){
+    await page.evaluate(async({lang,ext})=>{
+      globalThis.PVI18n={t:(ru,en)=>lang==="ru"?ru:en};
+      const root=document.querySelector("#viewer"); root.replaceChildren();
+      const mod=await import("/modules/checking/document-workspace.mjs");
+      const $=(q,r=document)=>r.querySelector(q),$$=(q,r=document)=>[...r.querySelectorAll(q)];
+      const name="synthetic."+ext,path="/fixture/"+name;
+      const model={kind:{doc:"legacy-doc",docx:"docx",xls:"xlsx",xlsx:"xlsx",ppt:"legacy-ppt",pptx:"pptx"}[ext],
+        legacy:ext.length===3,name,path,work:true,source_revision:"a".repeat(64),office_original_status:"available",
+        blocks:[],body:[],slips:[],paras:[],slides:[],sheets:[],page:{},text:"synthetic"};
+      globalThis.calls=[];globalThis.allow=false;
+      const space=mod.createDocumentWorkspace({$,$$,trimText:String,esc:String,S:{},ICON:{},SND:{},works:()=>[],settings:()=>({platform_capabilities:{microsoft_pdf_reference:true}}),
+        askConfirm:async()=>globalThis.allow,api:async(method,args)=>{calls.push({method,args}); if(method!=="office_open_original")throw Error("unexpected native command");return {protected_view:true};},
+        BlindReview:{active:()=>false},LegacyOfficeView,toast:(e)=>{throw Error(e)},b64ToBytes:()=>new Uint8Array()});
+      await space.openDocView(path,{inline:{root,model}});
+    },{lang,ext});
+    const app = ext.startsWith("doc")?"Word":ext.startsWith("xls")?"Excel":"PowerPoint";
+    const original = page.getByRole("button",{name:(lang==="ru"?"Открыть в ":"Open in ")+app,exact:true});
+    await original.waitFor();
+    assert.equal(await page.locator(".lo-notice b").textContent(),lang==="ru"?"Приблизительный просмотр":"Approximate preview");
+    assert.equal(await page.evaluate(()=>calls.length),0); await original.click(); assert.equal(await page.evaluate(()=>calls.length),0);
+    await page.evaluate(()=>globalThis.allow=true); await original.click();
+    assert.deepEqual(await page.evaluate(()=>calls),[{method:"office_open_original",args:{confirmed:true,path:"/fixture/synthetic."+ext,source_revision:"a".repeat(64)}}]);
+    assert.equal(await page.locator(".office-original-action [role=status]").textContent(),lang==="ru"?"Открыто в защищённом просмотре.":"Opened in Protected View.");
+  }
+  await page.evaluate(async()=>{
+    const {mountOfficeOriginal}=await import("/modules/checking/office-original.mjs"),host=document.querySelector("#viewer");
+    globalThis.calls=[];globalThis.allow=true;globalThis.alive=true;globalThis.hold=false;globalThis.fail=false;
+    globalThis.mount = state => mountOfficeOriginal(host,{path:"/fixture/x.docx",source_revision:"c".repeat(64),work:true,office_original_status:state},"/fixture/x.docx",
+      {t:(_ru,en)=>en,current:()=>alive,api:async(method,p)=>{calls.push({method,p});if(fail)throw Error("mock Office unavailable");return {protected_view:true};},
+       askConfirm:async()=>hold?new Promise(r=>globalThis.reply=r):allow});
+  });
+  const control=page.locator("#viewer button");
+  for (const [state,reason] of [["not_detected","not detected"],["protected_profile","protected profiles"],["not_registered","registered"],["desktop_only","Windows"],["unavailable","built-in"]]) {
+    await page.evaluate(state=>mount(state),state);assert.equal(await control.isDisabled(),true);
+    assert.ok((await page.locator("#viewer [role=status]").textContent()).includes(reason));assert.equal(await page.evaluate(()=>calls.length),0);
+  }
+  await page.evaluate(()=>{mount("available");hold=true;});await control.click();
+  assert.equal(await control.isDisabled(),true);
+  await page.evaluate(()=>{alive=false;reply(true);});assert.equal(await page.evaluate(()=>calls.length),0);
+  await page.evaluate(()=>{alive=true;hold=false;fail=true;mount("available");});await control.click();
+  assert.match(await page.locator("#viewer [role=status]").textContent(),/Could not confirm/);
+  assert.equal(await page.evaluate(()=>calls.length),1);assert.equal(await control.isEnabled(),true);
+  assert.deepEqual(errors,[]);
+  // Настоящие кнопки двух панелей сравнения Excel, без реальных файлов студента.
+  await page.addScriptTag({url:"https://evalvium.test/excel-review.js"});
+  await page.evaluate(async()=>{
+    const {mountOfficeOriginal}=await import("/modules/checking/office-original.mjs");
+    const host=document.querySelector("#viewer");
+    host.innerHTML='<div class="dv-fbar"></div>';
+    globalThis.$=(q,r=document)=>r.querySelector(q);
+    globalThis.$$=(q,r=document)=>[...r.querySelectorAll(q)];
+    globalThis.esc=String;globalThis.calls=[];
+    globalThis.PVI18n={t:(_ru,en)=>en};
+    const book=name=>({kind:"xlsx",name,path:"/fixture/"+name,work:true,source_revision:(name==="work.xlsx"?"a":"b").repeat(64),office_original_status:"available",sheets:[{name,rows:1,cols:1,cells:{}}]});
+    globalThis.pickFiles=async()=>["/fixture/model.xlsx"];
+    globalThis.api=async(method,p)=>{if(method==="doc_view")return book("model.xlsx");calls.push({method,path:p.path,rev:p.source_revision});return {protected_view:true};};
+    ExcelReview.attach(host,{M:book("work.xlsx"),cells:{},sheet:0},()=>{},(target,model,current)=>mountOfficeOriginal(target,model,model.path,{t:PVI18n.t,api,askConfirm:async()=>true,current}));
+  });
+  await page.locator("#xlCompare").click();
+  assert.equal(await page.locator(".xr-pane").nth(0).locator(".xr-original button").count(),0);
+  await page.locator("#xrFile0").click();
+  for(const i of [0,1])await page.locator(".xr-pane").nth(i).getByRole("button",{name:"Open in Excel"}).click();
+  assert.deepEqual(await page.evaluate(()=>calls),["model.xlsx","work.xlsx"].map((name,i)=>({method:"office_open_original",path:"/fixture/"+name,rev:(i?"a":"b").repeat(64)})));
+  await page.locator("#xrClose").click();
+  assert.deepEqual(errors,[]);
+  console.log("Chromium: side-by-side originals resolve the selected pane and revision: PASS");
+  console.log("Chromium: DOC/DOCX/XLS/XLSX/PPT/PPTX · RU/EN · warning, labelled app, consent and exact revision: 12/12 PASS");
+  console.log("Chromium: missing Office, protected profile, registration/desktop checks, stale window and native refusal: PASS");
   console.log("Chromium: legacy DOC/XLS/PPT · RU/EN · native opt-in + original restoration: 6/6 PASS");
   console.log("Chromium: cancel / confirmed reference / native source label / read-only / back to original: PASS");
  }finally{await browser.close()}

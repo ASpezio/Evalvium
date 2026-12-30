@@ -1,13 +1,10 @@
 [package]
 name = "devserver"
-version = "3.0.3"
+version = "3.1.0"
 edition = "2021"
 description = "Тестовый стенд ядра без Tauri: HTTP-сервер для интерфейса в браузере, MCP по stdio, самопроверка"
 
-[workspace]
-resolver = "2"
-members = ["../../src-tauri/src/engine"]
-default-members = [".", "../../src-tauri/src/engine"]
+workspace = "../../src-tauri"
 
 [dependencies]
 evalvium-engine = { path = "../../src-tauri/src/engine" }
@@ -20,6 +17,3 @@ journal-only = ["evalvium-engine/journal-only"]
 checking-only = ["evalvium-engine/checking-only"]
 # Только библиотечный вход для cargo-fuzz, не режим программы.
 parser-fuzz = []
-
-[profile.release]
-opt-level = 2

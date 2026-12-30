@@ -126,7 +126,6 @@ def recipe(platform):
             p: lock_sha256(ROOT / p)
             for p in (
                 "src-tauri/Cargo.lock",
-                "tools/devserver/Cargo.lock",
                 "tools/devserver/fuzz/Cargo.lock",
             )
         },

@@ -1041,9 +1041,11 @@ function publishChatTheme() {
 
 /* @end */
 
+let interfaceLevel;
 function updateRail() {
   const st = S.state;
   if (!st) return;
+  interfaceLevel?.apply(document.documentElement, st.settings || {});
   /* @edition checking */
   const sc = st.sets.length, vc = st.sets.reduce((a, s) => a + s.variant_count, 0);
   $("#bTasks").textContent = sc ? `${vc} ${checkingText("вар.", "variants")}` : "";
@@ -1567,42 +1569,9 @@ function rerender() { if (VIEWS[S.view]) { const r = VIEWS[S.view]($("#view")); 
 
 /* @edition checking */
 // ---------------------------------------------------------------- 1. Задания
+let renderAssignments, checkingViews;
 VIEWS.tasks = (v, opts = {}) => {
-  const st = S.state;
-  const kinds = () => ({ task: checkingText("Задание", "Assignment"), key: checkingText("Ответы (эталон)", "Answer key"), example: checkingText("Образец выполнения", "Worked example") });
-  const scopes = [...new Set([...st.tasks.map((t) => t.scope || ""), ...st.sets.map((s) => s.scope || "")])];
-  const f = S.filters.tasks;
-  const fit = (scope) => f === "all" || (scope || "") === f;
-  const terms = [...new Set(st.tasks.map(t => t.semester || ""))];
-  if (!terms.includes(S.filters.taskTerm)) S.filters.taskTerm = null;
-  const visible = x => fit(x.scope) && (S.filters.taskTerm == null || S.filters.taskTerm === (x.semester || ""));
-  const shownSets = st.sets.filter(visible);
-  const shownTasks = st.tasks.filter(visible);
-  PVI18n.renderHTML(v, () => `
-    <div class="page-head"><div>
-      <h1 class="page-title">${checkingText("Задания и ответы", "Assignments and answer keys")}</h1>
-      <p class="page-lead">${checkingText("Загрузите задания всех вариантов и файл ответов и укажите, для кого они: для направления (СПО-9, СПО-11, Специалитет, Бакалавриат…) или для конкретной группы. Скрытые приписки против нейросетей приложение найдёт само.", "Upload the assignment variants and answer key, then choose who they’re for: one group or an entire program. The app detects hidden AI traps automatically.")}</p>
-    </div><div class="head-actions"><button class="btn" id="photoTaskBtn" title="${checkingText("Нейросеть перепишет задание с фото или скана — любой предмет", "Use the model to transcribe an assignment from a photo or scan, for any subject")}">${ICON.plus}${checkingText("Задание с фото…", "Assignment from photo…")}</button><button class="btn" id="genAllBtn" ${st.sets.length ? "" : "disabled"} title="${checkingText("Новые варианты для одного или всех заданий", "Create new variants of one or more assignments")}">${checkingText("Генератор вариантов…", "Variant generator…")}</button><button class="btn" id="grpBtn">${checkingText("Группы и направления", "Groups and programs")}</button>${st.tasks.length ? `<button class="btn ghost danger" id="clearTasks">${ICON.trash}${checkingText("Очистить", "Clear")}</button>` : ""}</div></div>
-    ${dropzone("tasks", checkingText("Перетащите сюда задания или папку практической работы", "Drop assignment files or a practical assignment folder here"), checkingText("Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx), PDF, ODT/ODS/ODP, RTF, CSV/TSV, TXT и Draw.io. Файлы с «Ответы» в названии станут эталоном, с «Пример» — образцом. Перед загрузкой выберите семестр и для кого задания. Одинаковые номера ПР в разных семестрах не объединяются.", "Word (.doc, .docx), Excel (.xls, .xlsx), PowerPoint (.ppt, .pptx), PDF, ODT/ODS/ODP, RTF, CSV/TSV, TXT and Draw.io. Files with “Ответы” in their names are treated as answer keys; “Пример” marks worked examples. Choose a semester and audience before uploading. The same assignment code in different semesters stays separate."))}
-    ${terms.length > 1 ? `<div class="toolbar" style="margin-top:14px"><span class="small muted">${checkingText("Семестр:", "Semester:")}</span><div class="fchips">
-      <button class="chip ${S.filters.taskTerm == null ? "on" : ""}" data-term-filter aria-pressed="${S.filters.taskTerm == null}">${checkingText("Все", "All")}</button>
-      ${terms.map((n,i) => `<button class="chip ${S.filters.taskTerm === n ? "on" : ""}" data-term-filter="${i}" aria-pressed="${S.filters.taskTerm === n}">${esc(checkingTermLabel(n) || checkingText("Без семестра", "No semester"))}</button>`).join("")}</div></div>` : ""}
-    ${scopes.length > 1 || (scopes.length === 1 && scopes[0]) ? `<div class="toolbar" style="margin-top:18px"><span class="small muted">${checkingText("Показать:", "Show:")}</span><div class="fchips">
-      <button type="button" class="chip ${f === "all" ? "on" : ""}" data-tf="all" aria-pressed="${f === "all"}">${checkingText("Все", "All")}</button>
-      ${scopes.map((sc) => `<button type="button" class="chip ${f === sc ? "on" : ""}" data-tf="${esc(sc)}" aria-pressed="${f === sc}">${sc ? esc(sc) : checkingText("Для всех групп", "All groups")}</button>`).join("")}</div></div>` : ""}
-    ${shownSets.length ? `<h3 class="sec">${checkingText("Наборы заданий", "Assignment sets")} <span class="count">${shownSets.length}</span></h3><div class="sets">${shownSets.map(setCard).join("")}</div>` : ""}
-    ${st.tasks.length ? `<h3 class="sec">${checkingText("Файлы", "Files")} <span class="count">${shownTasks.length}${shownTasks.length !== st.tasks.length ? ` ${checkingText("из", "of")} ${st.tasks.length}` : ""}</span></h3>
-      <div class="list">${shownTasks.map((t, i) => `
-        <div class="item task-file ${opts.fresh && i >= shownTasks.length - opts.fresh ? "in" : ""}" style="animation-delay:${i * 30}ms">
-          ${fileIco(t.name)}
-          <div style="min-width:0"><div class="item-title set-line" title="${esc(t.name)}">${esc(t.name)}${t.semester ? ` · ${esc(t.semester)}` : ""}</div><div class="item-sub set-line" title="${esc(t.path)}">${esc(t.path)}</div></div>
-          <select class="select input" data-kind-of="${t.id}" title="${checkingText("Что это за файл", "File type")}">${Object.entries(kinds()).map(([k, l]) => `<option value="${k}" ${t.kind === k ? "selected" : ""}>${l}</option>`).join("")}</select>
-          <select class="select input" data-scope-of="${t.id}" title="${checkingText("Для кого", "Assigned to")}">${scopeOptions(t.scope)}</select>
-          <input class="input" data-code-of="${t.id}" value="${esc(t.code)}" title="${checkingText("Код набора: объединяются только файлы с одинаковым кодом, семестром и «для кого»", "Set code. Only files with the same code, semester and audience are grouped.")}">
-          <div style="display:flex;gap:6px;align-items:center;justify-content:flex-end">${t.hidden_count ? `<span class="chip uv">${t.hidden_count} ${checkingText("скрыт.", "hidden")}</span>` : ""}${t.needs_pdf ? `<span class="chip warn">PDF…</span>` : ""}
-          <button class="btn ghost sm lock-ok" data-view-doc="${esc(t.path)}" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}</button><button class="btn ghost sm" data-del-task="${t.id}" title="${checkingText("Убрать", "Remove")}">${ICON.x}</button></div>
-        </div>`).join("")}</div>` : `<div style="margin-top:30px">${emptyArt(checkingText("Пока пусто", "Nothing here yet"), checkingText("Начните с файла заданий или папки практической работы: задания всех вариантов и файл ответов", "Start with an assignment file or a folder containing all variants and the answer key."))}</div>`}
-  `);
+  const {terms, shownSets} = renderAssignments(v, S.state, S.filters, opts.fresh || 0);
   groupWorkflowActions(v, [
     [() => checkingText("Создать и добавить", "Create and add"), "#photoTaskBtn, #genAllBtn"],
     [() => checkingText("Организация", "Organisation"), "#grpBtn"],
@@ -2430,31 +2399,12 @@ VIEWS.works = (v, opts = {}) => {
   const shown = scope.filter(statusOk);
   S.sel = new Set([...S.sel].filter((id) => st.works.some((w) => w.id === id)));
   const progs = [...new Set(groups.map((g) => g.program).filter(Boolean))];
-  PVI18n.renderHTML(v, () => `
-    <div class="page-head"><div>
-      <h1 class="page-title">${checkingText("Работы студентов", "Student submissions")}</h1>
-      <p class="page-lead">${checkingText("Выберите семестр для всей партии. «1 семестр» и «2 семестр» подходят для любого учебного года. Выберите тот же семестр, что и у набора заданий, либо проверьте работу без задания.", "Choose a semester for the whole batch. Semester 1 and Semester 2 can be reused every academic year. Choose the assignment set’s semester, or grade without an assignment.")}</p>
-    </div><div class="head-actions"><button class="btn" id="photoBtn" title="${checkingText("Фото страниц тетради одного студента — одна работа", "Group one student’s photographed pages into one submission")}">${checkingText("Работа по фото…", "Submission from photos…")}</button><button class="btn" id="moodleBtn">${ICON.down}${checkingText("Импорт из Moodle", "Import from Moodle")}</button><button class="btn" id="grpBtn">${checkingText("Группы и направления", "Groups and programs")}</button>${!AppModules.journal() && !BlindReview.active() ? `<button class="btn" id="wRoster">${checkingText("Список студентов и варианты", "Roster and variants")}</button>` : ""}<button class="btn" id="arcBtn" title="${checkingText("Локальные отпечатки работ прошлых лет", "Local fingerprints of previous years’ submissions")}">${checkingText("Архив прошлых лет", "Previous years’ archive")}</button>${st.works.length ? `<button class="btn ghost danger" id="filterWorks">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn ghost danger" id="clearWorks">${ICON.trash}${checkingText("Очистить", "Clear")}</button>` : ""}</div></div>
-    ${BlindReview.controls()}
-    ${dropzone("works", checkingText("Перетащите сюда работы, папку или архив Moodle", "Drop submissions, a folder or a Moodle archive here"), checkingText("Перетащите один ZIP из Moodle, чтобы открыть окно импорта. Для папки или нескольких файлов откроется разбор: можно исправить ФИО и задание, связать документы Word, таблицы Excel, презентации PowerPoint (включая .doc, .xls и .ppt), базы Access и схемы Draw.io в одну работу. Фото страниц одного студента («Лесовиков_1.jpg», «Лесовиков_2.jpg» или его папка) станут одной работой. Слева от кнопок выберите группу (или «Группа = папка»: «…\\Работы\\ИС-21\\Лесовиков.docx» → группа «ИС-21»).", "Drop one Moodle ZIP to import it. For folders or multiple files, review names and assignments and group related files before adding them."))}
-    ${!st.works.length ? `<div style="margin-top:30px">${emptyArt(checkingText("Работ пока нет", "No submissions yet"), checkingText("Добавьте файл или папку с работами студентов", "Add a file or a folder of student submissions"))}</div>` : `
-    <div class="toolbar" style="margin-top:18px">
-      <input class="input search lock-ok" id="wq" aria-label="${checkingText("Поиск: фамилия, файл, группа", "Search by name, file or group")}" placeholder="${checkingText("Поиск: фамилия, файл, группа", "Search by name, file or group")}" value="${esc(F.wQuery)}">
-      <select class="select input lock-ok" id="wg" aria-label="${checkingText("Фильтр по группе", "Filter by group")}">
-        <option value="all">${checkingText("Все группы (", "All groups (")}${st.works.length})</option>
-        ${progs.length ? `<optgroup label="${checkingText("Направления", "Programs")}">${progs.map((p) => `<option value="prog:${esc(p)}" ${F.wGroup === "prog:" + p ? "selected" : ""}>${esc(p)} (${st.works.filter((w) => w.program === p).length})</option>`).join("")}</optgroup>` : ""}
-        <optgroup label="${checkingText("Группы", "Groups")}">${groups.filter((g) => g.works).map((g) => `<option value="${esc(g.name)}" ${F.wGroup === g.name ? "selected" : ""}>${esc(g.name)}${g.program ? ` • ${esc(g.program)}` : ""} (${g.works})</option>`).join("")}</optgroup>
-      </select>
-      <div class="fchips">${[["all", checkingText("Все", "All")], ["new", checkingText("Не проверены", "Not graded")], ["done", checkingText("Проверены", "Graded")], ["signs", checkingText("Наблюдения", "Observations")], ["viol", checkingText("Отметки проверки", "Recorded flags")], ["look", checkingText("На ручную проверку", "Needs manual review")]].map(([k, l]) => `<button type="button" class="chip ${F.wStatus === k ? "on" : ""}" data-ws="${k}" aria-pressed="${F.wStatus === k}">${l}</button>`).join("")}</div>
-    </div>
-    ${IntegrityLabels.toolbar(scope.map(w=>integrity.get(w.id)),F.wStatus,"ws")}
-    <div data-rv-filters></div>
-    <div id="bulkBox"></div>
-    <h3 class="sec">${checkingText("Показано", "Shown")} <span class="count">${shown.length} ${checkingText("из", "of")} ${st.works.length}</span></h3>
-    <div class="table-scroll" role="region" aria-label="${checkingText("Работы студентов", "Student submissions")}" tabindex="0"><table class="table">
-      <thead><tr><th class="check"><input type="checkbox" class="cbx lock-ok" id="selAll" title="${checkingText("Выбрать все показанные", "Select all visible")}"></th><th style="width:34px"></th><th>${checkingText("Студент / файл", "Student / file")}</th><th>${checkingText("Группа", "Group")}</th><th>${checkingText("Вариант", "Variant")}</th><th>${checkingText("Задание", "Assignment")}</th><th class="num">${checkingText("Слов", "Words")}</th><th>${checkingText("Признаки", "Indicators")}</th><th style="width:60px">${checkingText("Оценка", "Grade")}</th><th></th></tr></thead>
-      <tbody>${shown.map((w, i) => workRow(w, i, opts.fresh && i >= shown.length - opts.fresh, integrity.get(w.id))).join("")}</tbody>
-    </table></div>`}`);
+  PVI18n.renderHTML(v, () => checkingViews.submissions({
+    checkingText, ICON, esc, dropzone, emptyArt, works: st.works, F, progs, groups,
+    canRoster: !AppModules.journal() && !BlindReview.active(), blindControls: BlindReview.controls(),
+    integrityToolbar: st.works.length ? IntegrityLabels.toolbar(scope.map(w => integrity.get(w.id)), F.wStatus, "ws") : "",
+    shownCount: shown.length, tableRows: shown.map((w,i) => workRow(w,i,opts.fresh && i >= shown.length - opts.fresh,integrity.get(w.id))).join(""),
+  }));
   bindPick(v);
   $("#grpBtn").onclick = openGroups;
   $("#wRoster")?.addEventListener("click", AppModules.roster);
@@ -3554,12 +3504,12 @@ async function openWork(id, order = works().map((w) => w.id), focusEvidence=fals
       <button class="btn" id="recheck">${ICON.refresh}${S.run.running ? checkingText("Добавить в очередь", "Add to queue") : checkingText("Проверить заново", "Regrade")}</button>
       <button class="btn" id="viewFile" title="${checkingText("Открыть файл внутри приложения", "Open file in the app")}">${ICON.eye}${checkingText("Открыть файл", "Open file")}</button>
       <button class="btn ghost" id="openFile" title="${checkingText("Открыть в Word, Excel или другой программе", "Open in Word, Excel or another application")}">${ICON.file}${checkingText("В программе", "Open externally")}</button>
-      <button class="btn ghost" id="showPrompt">${checkingText("Предпросмотр следующего запроса", "Preview next request")}</button>
+      <button class="btn ghost" id="showPrompt" data-professional-only>${checkingText("Предпросмотр следующего запроса", "Preview next request")}</button>
     </div>
     <h3 class="sec">${checkingText("Вопросы для устной защиты", "Oral defense questions")}</h3>
     <div id="oralBox">${oralHtml(o.oral)}</div>
     <h3 class="sec">${checkingText("Отзыв студенту", "Feedback for student")}</h3>
-    ${!BlindReview.active()&&w.review_passport_count ? '<button class="btn" type="button" id="reviewPassport">'+checkingText("История проверок и отправленных запросов","Review and request history")+'</button>' : ""}
+    ${!BlindReview.active()&&w.review_passport_count ? '<button class="btn" type="button" id="reviewPassport" data-professional-only>'+checkingText("История проверок и отправленных запросов","Review and request history")+'</button>' : ""}
     <div id="fbBox"><div class="section-actions"><button class="btn" id="fbOpen">${checkingText("Показать отзыв", "Show feedback")}</button></div></div>
     </div></section>`);
   workspace.mount($("#drawerBody"));
@@ -4263,47 +4213,7 @@ VIEWS.model = async (v) => {
   const provs = st.providers || [];
   const act = activeProvider();
   const dc = st.double_check || {};
-  PVI18n.renderHTML(v, () => `
-    <div class="page-head model-page-head"><div>
-      <h1 class="page-title">${checkingText("Нейросеть и MCP", "AI and MCP")}</h1>
-      <p class="page-lead">${checkingText("Выберите, кто будет проверять. Локальные модели работают без интернета: запустите LM Studio, Ollama или llama-server и нажмите «Найти модели». Облачные подключаются по ключу API.", "Choose a grading model. To work offline, start LM Studio, Ollama or llama-server, then choose Find models. Cloud providers require an API key.")}</p>
-    </div><div class="head-actions"><button class="btn" id="caOpen">${checkingText("Помощник проверки", "Grading assistant")}</button><button class="btn" id="modelSetup">${checkingText("Мастер подключения", "Connection wizard")}</button><button class="btn" id="detectBtn">${ICON.refresh}${checkingText("Найти локальные", "Find local models")}</button></div></div>
-    <div class="quick-bar" id="quickBar" role="toolbar" aria-label="${checkingText("Подключение в один клик", "Quick connection")}">
-      <span class="qb-label">${checkingText("В один клик:", "Quick connect:")}</span>
-      ${QUICK().map((q) => `<button class="qb" data-q="${q.id}" aria-expanded="false"><span class="qb-dot" data-qdot="${q.id}"></span>${esc(q.label)}</button>`).join("")}
-    </div>
-    <div id="quickPanel" class="quick-panel"></div>
-    <div class="providers" id="provs"></div>
-    <div id="provEdit"></div>
-    ${fold("dc", checkingText("Проверка несколькими моделями", "Multiple-model grading"), checkingText("Каждая модель проходит всю свою очередь, затем управление переходит к следующей", "Each model processes its entire queue before the next model starts."), `<div class="card pad" id="dcBox"></div>`)}
-    ${fold("ctxz", checkingText("Длинные работы и приватность", "Long submissions and privacy"), checkingText("Как сжимать работы, не влезающие в контекст; обезличивание для облака (всегда) и картинки", "Choose how to shorten submissions that exceed the context window and how to handle cloud masking and images."), `<div class="card pad" id="ctxzBox"></div>`)}
-    ${fold("mode", checkingText("Как модель работает с MCP", "How the model uses MCP"), checkingText("Прямой или агентный режим, сколько работ одновременно", "Direct or agent mode and the number of concurrent submissions"), `<div class="card pad">
-      <div class="mode-tabs" id="modeTabs"><span class="knob"></span>
-        <button data-mode="direct">${checkingText("Прямой режим", "Direct mode")}</button><button data-mode="agent">${checkingText("Агентный режим", "Agent mode")}</button></div>
-      <p class="small" id="modeHelp" style="margin:12px 0 0;max-width:80ch"></p>
-      <div class="grid3" style="margin-top:16px;max-width:760px">
-        <label class="field"><span>${checkingText("Работ одновременно", "Concurrent submissions")}</span><input class="input" type="number" min="1" max="8" id="conc" value="${st.concurrency || 1}"></label>
-        <label class="field"><span>${checkingText("Максимум символов работы", "Maximum characters per submission")}</span><input class="input" type="number" min="2000" step="1000" id="maxChars" value="${st.max_work_chars || 16000}"></label>
-      </div>
-      <p class="small muted" style="margin:8px 0 0">${checkingText("Локальная модель обычно обрабатывает работы по одной; для облака можно 3–4. Если работа не помещается в контекст модели, приложение само сократит запрос — как именно, выбирается в разделе «Длинные работы и приватность».", "Local models generally process one submission at a time; cloud services may handle 3–4. Submissions that exceed the context window are shortened.")}</p>
-      <label class="switch" style="margin-top:14px"><input type="checkbox" id="reuseCopies" ${st.reuse_copies !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Копии не проверять заново", "Skip regrading duplicates")}</b><small>${checkingText("Если работа почти целиком совпадает с уже проверенной (то же задание и вариант, те же картинки, текст совпадает на 90 % и больше), она получает её разбор без запроса к нейросети. Оценку приложение пересчитывает для каждой работы: списывание, срок сдачи, признаки ИИ — как обычно.", "For near-identical submissions (same assignment, variant and images; at least 90% matching text), reuse the previous analysis rather than calling the model again. The app still applies its grading rules.")}</small></span></label>
-      <div class="grid3" style="margin-top:16px;max-width:760px">
-        <label class="field"><span>${checkingText("Ответ модели", "Model response")}</span><select class="select input" id="ansStyle">
-          <option value="full" ${(st.answer_style || "full") === "full" ? "selected" : ""}>${checkingText("Подробный разбор", "Detailed analysis")}</option>
-          <option value="short" ${st.answer_style === "short" ? "selected" : ""}>${checkingText("Короткий — примерно вдвое быстрее", "Short answer (roughly twice as fast)")}</option></select></label>
-      </div>
-      <p class="small muted" style="margin:8px 0 0">${checkingText("Короткий ответ: до 5 главных ошибок, по каждому заданию — статус и одна фраза, итог в 1–2 предложения. Основное время модель тратит на то, что пишет, поэтому проверка идёт примерно вдвое быстрее. Строгость оценки та же.", "Return up to five main errors, a status and one sentence per task, and a one- or two-sentence summary. Shorter responses generate faster.")}</p>
-      <label class="switch" style="margin-top:14px"><input type="checkbox" id="learnOn" ${st.learn?.enabled !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Учиться на моих исправлениях", "Learn from my corrections")}</b><small>${checkingText("Когда вы ставите свою оценку вместо оценки проверки, приложение запоминает это. В следующих проверках того же задания нейросеть видит 2–3 похожих случая: что поставила она, что вы и почему. Так она привыкает к вашей строгости. Текст работ не хранится — только отпечаток для поиска похожих, итог модели и ваш комментарий.", "If you override a grade, the app remembers the correction. Future runs on the same assignment can show the model two or three similar decisions and your reasons.")} <span id="learnInfo"></span></small></span></label>
-      <label class="switch" style="margin-top:14px"><input type="checkbox" id="perfWarn" ${st.perf?.warn !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Предупреждать о падении скорости", "Warn when performance drops")}</b><small>${checkingText("Если модель вдруг стала отвечать в 3 раза медленнее обычного или перед проверкой почти заполнена видеопамять, приложение подскажет, в чём может быть дело. Скорость и видеопамять по-прежнему видны на шаге «Проверка».", "Alerts you when the model responds three times more slowly than usual or GPU memory is nearly full before grading.")}</small></span></label>
-    </div>`)}
-    ${fold("validation", checkingText("Научно-методическая валидация", "Model validation"), checkingText("Золотой набор, паспорт модели, экзамен и A/B-тест", "Gold set, model profile, exam and A/B test"), '<div class="card pad lab" id="validationLab"><div class="spinner"></div></div>')}
-    ${fold("trial", checkingText("Пробный прогон", "Trial run"), checkingText("Можно ли доверять модели — до проверки всей группы", "Compare the model with previous grades before grading the whole group."), `<div class="card pad">
-      <p class="small" style="margin:0 0 12px;max-width:80ch">${checkingText("Сменили модель или движок LM Studio? Пробный прогон заново проверит несколько уже оценённых работ текущей моделью и покажет, где она ставит иначе. Сначала берутся работы, которым вы сами поставили оценку, и работы с разными оценками. Сохранённые результаты не меняются.", "Regrade a few previously graded submissions with the current model and see where it differs. Useful after changing the model or inference engine.")}</p>
-      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
-        <select class="select input" id="trialN" style="width:auto">${[1, 3, 5, 8].map((n) => `<option value="${n}" ${n === (settings().ai_assist?.ab?1:5) ? "selected" : ""}>${n} ${checkingText("работ", "submissions")}</option>`).join("")}</select>
-        <button class="btn primary" id="trialBtn">${checkingText("Запустить пробный прогон", "Start trial run")}</button></div>
-      <div id="trialOut" style="margin-top:12px"></div></div>`)}
-    ${fold("mcp", checkingText("MCP-сервер приложения", "Application MCP server"), checkingText("Подключить инструменты проверки к LM Studio, Claude Desktop, Cursor", "Connect grading tools to LM Studio, Claude Desktop or Cursor"), `<div class="card pad" id="mcpBox"><div class="spinner"></div></div>`)}`);
+  PVI18n.renderHTML(v, () => checkingViews.model({ checkingText, ICON, quick: QUICK(), esc, fold, st, trialDefault: settings().ai_assist?.ab ? 1 : 5 }));
   setupFolds(v);
   const labFold = $('[data-fold="validation"]',v);
   const showLab = () => {
@@ -4347,7 +4257,7 @@ function isPrivate(p, model = p?.model) {
 const FOLD_DEFAULT = { validation: false, trial: false, dc: true, mode: false, mcp: false, ctxz: false };
 function foldOpen(id) { try { const v = localStorage.getItem("fold:" + id); return v == null ? FOLD_DEFAULT[id] ?? true : v === "1"; } catch (e) { return FOLD_DEFAULT[id] ?? true; } }
 function fold(id, title, sub, body) {
-  return `<details class="fold" data-fold="${id}" ${foldOpen(id) ? "open" : ""}><summary><span class="fold-t">${esc(title)}</span><span class="fold-sub">${esc(sub)}</span><span class="fold-chev" aria-hidden="true"></span></summary><div class="fold-body">${body}</div></details>`;
+  return `<details class="fold"${id === "validation" ? " data-professional-only" : ""} data-fold="${id}" ${foldOpen(id) ? "open" : ""}><summary><span class="fold-t">${esc(title)}</span><span class="fold-sub">${esc(sub)}</span><span class="fold-chev" aria-hidden="true"></span></summary><div class="fold-body">${body}</div></details>`;
 }
 function setupFolds(root) {
   $$("details.fold", root).forEach((d) => d.addEventListener("toggle", () => {
@@ -4544,7 +4454,7 @@ onEvent("local_progress", (e) => {
 function modelAdvHtml(o, kind, ph = {}) {
   const num = (f, label, step, hint, min = "", max = "") => `<label class="field" title="${esc(hint)}"><span>${label}</span><input class="input" type="number" data-f="${f}" step="${step}" ${min !== "" ? `min="${min}"` : ""} ${max !== "" ? `max="${max}"` : ""} value="${o[f] ?? ""}" placeholder="${esc(ph[f] ?? checkingText("как у сервера", "Server default"))}"></label>`;
   const cloud = !["lmstudio", "ollama", "llamacpp", "basalt"].includes(kind);
-  return `<details class="adv" ${o.__open ? "open" : ""}><summary>${checkingText("Все настройки модели", "All model settings")}</summary>
+  return `<details class="adv" data-professional-only ${o.__open ? "open" : ""}><summary>${checkingText("Все настройки модели", "All model settings")}</summary>
     <div class="adv-body">
       <div class="adv-t">${checkingText("Выбор слов", "Token sampling")}</div>
       <div class="adv-grid">
@@ -5202,29 +5112,7 @@ VIEWS.check = (v) => {
           </div>
         </div>
 
-        <h3 class="sec">${checkingText("Ограничения оценки", "Grade limits")}</h3>
-        <div class="card pad">
-          <p class="small muted" style="margin-top:0">${checkingText("Ищутся в имени файла и папки. Отметки вроде «(Позже сроков)» или «не было на паре» можно дописать прямо в название файла.", "The app checks file and folder names. To flag a late or missed submission, add one of your rule’s keywords to its filename.")}</p>
-          <div class="list" id="caps">${(st.caps || []).filter(c=>c.pattern!=="позже срок|после срок|опоздан|просроч|не в срок").map(capRow).join("")}</div>
-          <button class="btn sm" id="addCap" style="margin-top:10px">${ICON.plus}${checkingText("Добавить правило", "Add rule")}</button>
-          <div style="display:grid;gap:12px;margin-top:16px">
-            <label class="switch"><input type="checkbox" id="halfG" ${st.half_grades !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Оценки с половинками", "Allow half grades")}</b><small>${checkingText("Шкала 2–5 с шагом 0,5: нейросеть и вы можете ставить «4,5», «3,5» и т. д. В Excel оценка выгружается числом.", "Use a 2–5 scale with 0.5 increments. Both you and the model can assign grades such as 3.5 and 4.5. Excel exports them as numbers.")}</small></span></label>
-            <label class="switch"><input type="checkbox" id="compl" ${st.completeness_rules !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Учитывать объём", "Consider completeness")}</b><small>${checkingText("Сдана половина работы — максимум «3», меньше трети — «2».", "Half completed: maximum grade 3. Less than a third: grade 2.")}</small></span></label>
-            <label class="switch"><input type="checkbox" id="cacheOn" ${st.cache_results !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Не перепроверять работы без изменений", "Reuse results for unchanged submissions")}</b><small>${checkingText("Если файл работы, задание, критерии и модель те же, берётся прошлый результат (даже после перезапуска или повторной загрузки файлов) — без нейросети и токенов. Правила оценки применяются заново.", "Reuse the previous result if the file, assignment, criteria and model are unchanged, even after restarting or reimporting. No model call or tokens are needed. Grading rules are applied again.")}</small></span></label>
-            <label class="switch"><input type="checkbox" id="varCap" ${st.variant_missing_cap ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Номер варианта обязателен", "Require a variant number")}</b><small>${checkingText("Если варианта нет ни в названии файла, ни в тексте работы — максимум «3». Вариант из списка группы не спасает: студент должен его указать.", "If the number is missing from the filename and text, cap the grade at 3. A variant inferred from roster order does not count.")}</small></span></label>
-            <label class="switch"><input type="checkbox" data-rule="min_words" ${R.min_words?.enabled ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Отметить малый объём извлечённого текста", "Flag short extracted text")}</b><small>${checkingText("Сверить текст и визуальные материалы. Автоматического штрафа нет.", "Review the text and visual materials. No automatic penalty.")}</small></span></label>
-            <div class="rule-row" style="margin-left:54px"><span class="muted small">${checkingText("меньше", "fewer than")}</span><input class="input" type="number" min="10" step="10" data-rule-v="min_words.words" value="${R.min_words?.words ?? 150}"><span class="muted small">${checkingText("слов — ручная сверка", "words — review manually")}</span></div>
-            <label class="switch"><input type="checkbox" data-rule="excel_checks" ${R.excel_checks?.enabled !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Проверка Excel без нейросети", "Check Excel without AI")}</b><small>${checkingText("Если условие требует расчётов формулами («выполняйте только формулами»), приложение само ищет числа, вбитые вручную: в столбцах, где соседние ячейки считаются формулами, и в строках «Итого», «Сумма», «Среднее». Если нужна диаграмма (например, круговая), проверяет, что она есть и нужного вида. Найденное пишется в ведомость.", "If formulas are required, look for manually typed numbers among formula cells and on total or average rows. If a chart is required, check its type as well.")}</small></span></label>
-            <div class="rule-row" style="margin-left:54px"><span class="muted small">${checkingText("максимум", "maximum")}</span>${gradeSel("excel_checks.max", R.excel_checks?.max ?? 4)}</div>
-            <div class="card pad small">${checkingText("Срок сдачи: правило, льготный период и предложение штрафа настраиваются в карточке работы → «Оформление и полнота». Оценку подтверждает преподаватель.", "Deadline: configure grace periods and suggested penalties under the submission card → Document and completeness. The instructor confirms the grade.")}</div>
-            <label class="switch"><input type="checkbox" data-rule="missing_files" ${R.missing_files?.enabled !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Не сдан файл, который требует задание", "Required file missing")}</b><small>${checkingText("В условии сказано, какие файлы сдать (например, «docx и xlsx»), а одного из них нет — ни среди файлов студента, ни вставленным в документ, ни ссылкой на Google Таблицу. Нейросеть тоже предупреждается: задания из несданного файла считаются невыполненными.", "A file required by the assignment is absent from the student’s files, embedded documents and linked spreadsheets. The model is told to treat the corresponding tasks as incomplete.")}</small></span></label>
-            <div class="rule-row" style="margin-left:54px"><span class="muted small">${checkingText("максимум", "maximum")}</span>${gradeSel("missing_files.max", R.missing_files?.max ?? 3)}</div>
-            <label class="switch"><input type="checkbox" data-rule="screenshots" ${R.screenshots?.enabled ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Нет скриншотов, хотя они нужны", "Required screenshot missing")}</b><small>${checkingText("В условии просят скриншот или рисунок, а в работе нет ни одного изображения.", "The assignment requests a screenshot or illustration, but the submission contains no images.")}</small></span></label>
-            <div class="rule-row" style="margin-left:54px"><span class="muted small">${checkingText("максимум", "maximum")}</span>${gradeSel("screenshots.max", R.screenshots?.max ?? 4)}</div>
-            <label class="switch"><input type="checkbox" data-rule="wrong_variant" ${R.wrong_variant?.enabled ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Выполнен чужой вариант", "Wrong variant submitted")}</b><small>${checkingText("По содержанию работа совпадает с другим вариантом, чем указан. Если выключено — только пометка в ведомости.", "The content matches a different variant from the one stated. When disabled, the app only flags it in the grade report.")}</small></span></label>
-            <div class="rule-row" style="margin-left:54px"><span class="muted small">${checkingText("максимум", "maximum")}</span>${gradeSel("wrong_variant.max", R.wrong_variant?.max ?? 2)}</div>
-          </div>
-        </div>
+        ${checkingViews.gradeLimits({checkingText, ICON, gradeSel, st, capRow, R})}
 
         <h3 class="sec">${checkingText("Ссылки в работах студентов", "Links in student submissions")} <span class="count">${ws.filter((w) => w.links?.length).length ? `${checkingText("работ со ссылками:", "submissions with links:")} ${ws.filter((w) => w.links?.length).length}` : ""}</span></h3>
         <div class="card pad">
@@ -5240,8 +5128,8 @@ VIEWS.check = (v) => {
           <div class="rule-row" style="margin:12px 0 0 0" title="${checkingText("Фото с телефона (4000×3000) некоторые модели превращают в тысячи токенов. Уменьшенная копия распознаётся в разы быстрее, а почерк читается так же. Касается и фото рукописей, и картинок в документах, и заданий и списков с фото.", "Large phone photos can consume thousands of tokens. A resized copy is typically faster to process.")}"><span class="muted small">${checkingText("Большие фото перед отправкой нейросети уменьшать до", "Resize large photos before sending to the model")}</span><select class="select input" id="mediaSide">${[[0, checkingText("не уменьшать", "Keep original size")], [1024, checkingText("1024 px — быстрее всего", "1024 px (fastest)")], [1280, "1280 px"], [1600, checkingText("1600 px — рекомендуется", "1600 px (recommended)")], [2048, checkingText("2048 px — мелкий почерк", "2048 px (fine handwriting)")]].map(([v, t]) => `<option value="${v}" ${+(st.media?.max_side ?? 1600) === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         </div>
 
-        <h3 class="sec">${checkingText("Критерии для нейросети", "Model grading criteria")}</h3>
-        <div class="card pad">
+        <h3 class="sec" data-professional-only>${checkingText("Критерии для нейросети", "Model grading criteria")}</h3>
+        <div class="card pad" data-professional-only>
           <textarea class="input" id="crit" rows="9">${esc(st.criteria || "")}</textarea>
           <label class="field" style="margin-top:12px"><span>${checkingText("Дополнительные указания (необязательно)", "Additional instructions (optional)")}</span><textarea class="input" id="extra" rows="3" style="min-height:70px" placeholder="${checkingText("Например: в задании 4 принимать любые отечественные аналоги", "For example: accept equivalent local software in task 4")}">${esc(st.extra_instructions || "")}</textarea></label>
           <label class="field" style="margin-top:12px"><span>${checkingText("Свои слова-маркеры ИИ (через запятую)", "Your own AI marker words (separate with commas)")}</span><input class="input" id="markers" value="${esc((st.custom_markers || []).join(", "))}"></label>
@@ -5534,67 +5422,10 @@ setInterval(() => {
 }, 5000);
 
 // ---------------------------------------------------------------- 7. Журнал MCP
-const ML = { filter: "all", q: "", work: "", follow: true };
-VIEWS.mcplog = (v) => {
-  if (BlindReview.guard(v,checkingText("Журнал MCP", "MCP log"))) return;
-  const tags = [...new Set(S.mcpLog.filter((m) => m.tag).map((m) => m.tag))];
-  PVI18n.renderHTML(v, () => `
-    <div class="page-head"><div>
-      <h1 class="page-title">${checkingText("Журнал MCP", "MCP log")}</h1>
-      <p class="page-lead">${checkingText("Всё, что проверяющая модель запрашивала у приложения и что получала в ответ (JSON-RPC), и служебные сообщения проверки. Пригодится, если оценка кажется странной: видно, какой текст и условие получила модель.", "Requests sent to the app by the grading model, JSON-RPC responses and grading events. Use this log to see how MCP tools were called.")}</p>
-    </div><div class="head-actions">
-      <button class="btn" id="mlCopy">${ICON.copy}${checkingText("Копировать", "Copy")}</button>
-      <button class="btn" id="mlSave">${ICON.down}${checkingText("Сохранить в файл", "Save to file")}</button>
-      <button class="btn ghost" id="mlClear">${checkingText("Очистить", "Clear")}</button>
-    </div></div>
-    <div class="ml-top">
-      <div class="card pad" id="mlSpeed"></div>
-      <div class="card pad ml-stats" id="mlStats"></div>
-    </div>
-    <div class="ml-bar">
-      <div class="seg" role="tablist">${[["all", checkingText("Всё", "All")], ["mcp", checkingText("Запросы MCP", "MCP requests")], ["log", checkingText("Сообщения", "Messages")], ["err", checkingText("Ошибки", "Errors")]].map(([k, t]) => `<button class="${ML.filter === k ? "on" : ""}" data-mlf="${k}">${t}</button>`).join("")}</div>
-      <input class="input" id="mlQ" placeholder="${checkingText("Поиск по журналу", "Search log")}" value="${esc(ML.q)}" style="max-width:260px">
-      ${tags.length > 1 ? `<select class="select input" id="mlTag" style="max-width:200px"><option value="">${checkingText("все потоки", "All streams")}</option>${tags.map((t) => `<option ${ML.work === t ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>` : ""}
-      <label class="switch sm"><input type="checkbox" id="mlFollow" ${ML.follow ? "checked" : ""}><span class="track"></span><span class="lbl">${checkingText("Прокручивать к новым", "Follow new entries")}</span></label>
-    </div>
-    <div class="console tall" id="console"></div>`);
-  renderSpeed();
-  renderConsole();
-  $$("[data-mlf]").forEach((b) => (b.onclick = () => { ML.filter = b.dataset.mlf; $$("[data-mlf]").forEach((x) => x.classList.toggle("on", x === b)); renderConsole(); }));
-  $("#mlQ").oninput = (e) => { ML.q = trimText(e.target.value).toLowerCase(); renderConsole(); };
-  $("#mlTag")?.addEventListener("change", (e) => { ML.work = e.target.value; renderConsole(); });
-  $("#mlFollow").onchange = (e) => { ML.follow = e.target.checked; };
-  const plain = () => mlFiltered().map((m) => m.kind === "log" ? `• ${m.line}` : `[${m.tag}] ${m.dir === "→" ? checkingText("клиент →", "client →") : checkingText("← сервер", "← server")} ${m.msg}`).join("\n");
-  $("#mlCopy").onclick = async () => { if (await copyText(plain())) toast(checkingText("Журнал скопирован", "Log copied")); };
-  $("#mlSave").onclick = async () => {
-    const path = await pickSave(`${checkingText("Журнал_MCP_", "MCP_log_")}${new Date().toISOString().slice(0, 10)}.txt`, "txt");
-    if (!path) return;
-    try { await saveTextRequest({ path, text: plain(), bom: true }); showSavedResult(checkingText("Журнал MCP", "MCP log"), path); } catch (e) { toast(String(e), "err"); }
-  };
-  $("#mlClear").onclick = () => { S.mcpLog = []; S.speed.list = []; renderConsole(); renderSpeed(); toast(checkingText("Журнал очищен", "Log cleared")); };
-};
-const isErrLine = (m) => m.kind === "log" ? /ошибк|не удалось|не смогл|не отвеча|сбой|failed/i.test(m.line || "") : /"isError"\s*:\s*true|"error"\s*:\s*\{/.test(m.msg || "");
-function mlFiltered() {
-  return S.mcpLog.filter((m) => {
-    if (ML.filter === "mcp" && m.kind !== "mcp") return false;
-    if (ML.filter === "log" && m.kind !== "log") return false;
-    if (ML.filter === "err" && !isErrLine(m)) return false;
-    if (ML.work && m.kind === "mcp" && m.tag !== ML.work) return false;
-    if (ML.q && !(m.kind === "log" ? m.line : `${m.tag} ${m.msg}`).toLowerCase().includes(ML.q)) return false;
-    return true;
-  });
-}
-function renderMlStats() {
-  const el = $("#mlStats");
-  if (!el) return;
-  const mcp = S.mcpLog.filter((m) => m.kind === "mcp");
-  const calls = mcp.filter((m) => m.dir === "→");
-  const tools = {};
-  for (const m of calls) { const t = (String(m.msg).match(/"name"\s*:\s*"([a-z_]+)"/) || [])[1]; if (t) tools[t] = (tools[t] || 0) + 1; }
-  const top = Object.entries(tools).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  PVI18n.renderHTML(el, () => `<b>${checkingText("Сводка", "Summary")}</b><div class="ml-nums"><span><b>${calls.length}</b> ${checkingText("запросов", "requests")}</span><span><b>${S.mcpLog.filter(isErrLine).length}</b> ${checkingText("ошибок", "errors")}</span><span><b>${S.mcpLog.filter((m) => m.kind === "log").length}</b> ${checkingText("сообщений", "messages")}</span></div>
-    ${top.length ? `<div class="ml-tools">${top.map(([t, n]) => `<span class="chip"><code>${esc(t)}</code> ×${n}</span>`).join("")}</div>` : ""}`);
-}
+// Экран и его фильтры создаются при запуске модуля; события ядра живут в оболочке.
+let mcpScreen;
+VIEWS.mcplog = (view) => mcpScreen.show(view);
+function renderConsole() { mcpScreen?.refresh(); }
 
 function removeByFilter(scope) {
   if (!scope.length) return toast(checkingText("Фильтру не соответствует ни одна работа", "No submissions match the filter"));
@@ -6012,21 +5843,8 @@ function updateProgress() {
     $("#progEta").textContent = "";
   }
 }
-function renderConsole() {
-  renderMlStats();
-  const c = $("#console");
-  if (!c) return;
-  const list = mlFiltered();
-  PVI18n.renderHTML(c, () => list.slice(-400).map(consoleLine).join("") || `<div class="ln tag">${S.mcpLog.length ? checkingText("Ничего не найдено — измените фильтр.", "No results. Try a different filter.") : checkingText("Здесь появятся сообщения MCP во время проверки.", "MCP messages will appear here during grading.")}</div>`);
-  if (ML.follow) c.scrollTop = c.scrollHeight;
-}
 let mlTimer = null;
 function mlLater() { if (mlTimer) return; mlTimer = setTimeout(() => { mlTimer = null; if (S.view === "mcplog") renderConsole(); }, 200); }
-function consoleLine(m) {
-  if (m.kind === "log") return `<div class="ln lg">• ${esc(m.line)}</div>`;
-  return `<div class="ln ${m.dir === "→" ? "out" : "in"}"><span class="tag">[${esc(m.tag)}] ${m.dir === "→" ? checkingText("клиент →", "client →") : checkingText("← сервер", "← server")}</span> ${esc(m.msg)}${m.len > 600 ? ` <span class="tag">…(${m.len} ${checkingText("байт)", "bytes)")}</span>` : ""}</div>`;
-}
-
 // ---------------------------------------------------------------- события ядра
 let refreshTimer = null;
 function scheduleRefresh() {
@@ -6134,7 +5952,7 @@ onEvent("log", (l) => {
   mlLater();
   mlBadge();
 });
-function mlBadge() { const b = $("#bMcp"); if (b) { const n = S.mcpLog.filter(isErrLine).length; b.textContent = n ? n : ""; b.classList.toggle("warn", n > 0); } }
+function mlBadge() { const b = $("#bMcp"); if (b) { const n = mcpScreen?.errorCount() ?? 0; b.textContent = n ? n : ""; b.classList.toggle("warn", n > 0); } }
 
 // ---------------------------------------------------------------- решение по признакам ИИ
 const aiPending = (w) => !!(w?.outcome?.ai_suspect && w.outcome.ai_suspect.content_grade && !w.outcome.ai_decision);
@@ -6365,40 +6183,13 @@ VIEWS.report = async (v) => {
   const integrityCounts=IntegrityLabels.counts([...integrity.values()]);
   const rows = reportScope.filter((r) => IntegrityLabels.keys.includes(f) ? IntegrityLabels.matches(f,integrity.get(r.id)) : f === "all" || (f === "viol" ? (r.violation_kind != null ? !!r.violation_kind : /^(Да|Yes)\b/u.test(r.violation) || String(r.violation).startsWith("Да")) : f === "none" ? r.grade == null : f === "quotes" ? r.hallucinations > 0 : f === "look" ? byId(r.id)?.outcome.manual_review : String(Math.floor(r.grade)) === f));
   const groups = [...new Set(rep.rows.map((r) => r.group))];
-  PVI18n.renderHTML($("#repBody"), () => `
-    <div class="stats">
-      <div class="card stat"><div class="dist">${[5, 4, 3, 2].map((g) => `<div class="bar"><i data-h="${(s["g" + g] / max) * 100}" style="background:var(--g${g})"></i><span style="color:var(--g${g})">${g}</span></div>`).join("")}</div><div class="k">${checkingText("Распределение оценок", "Grade distribution")}</div></div>
-      <div class="card stat"><div class="v" data-count="${s.avg}" data-dec="2">0</div><div class="k">${checkingText("средний балл", "average grade")}</div></div>
-      <div class="card stat"><div class="v" data-count="${s.checked}">0</div><div class="k">${checkingText("проверено из", "graded of")} ${s.total}</div></div>
-      <div class="card stat"><div class="v" data-count="${integrityCounts['integrity-ai']}">0</div><div class="k">${checkingText("ИИ: признаки или отметки", "AI: indicators or flags")}</div></div>
-      <div class="card stat"><div class="v" data-count="${integrityCounts['integrity-copy']}">0</div><div class="k">${checkingText("Списывание: сходство или отметки", "Copying: similarity or flags")}</div></div>
-    </div>
-    <div class="filters" style="margin-bottom:6px">
-      ${[["all", checkingText("Все", "All")], ["5", "«5»"], ["4", "«4»"], ["3", "«3»"], ["2", "«2»"], ["viol", checkingText("Отметки проверки", "Recorded flags")], ["look", checkingText("На ручную проверку", "Needs manual review")], ["quotes", `${checkingText("Галлюцинации ·", "Unsupported claims ·")} ${s.hallucinations} ${checkingText("из", "of")} ${s.quotes_checked} ${checkingText("цитат", "quotes")}`], ["none", checkingText("Не проверены", "Not graded")]].map(([k, l]) => `<button type="button" class="chip lock-ok ${f === k ? "on" : ""}" data-f="${k}" aria-pressed="${f===k}">${l}</button>`).join("")}
-      <span class="small muted" style="margin-left:auto">${rows.length} ${checkingText("строк", "rows")}</span>
-    </div>
-    ${IntegrityLabels.toolbar([...integrity.values()],f,"f")}
-    <div data-rv-filters></div>
-    <div class="section-actions"><button class="btn sm" id="filterReport">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn sm" id="repTeacherExports" ${rows.length ? "" : "disabled"}>${checkingText("Экспорт и анализ","Exports and analysis")}</button><button class="btn sm" id="repFgos" ${rows.length ? "" : "disabled"}>${checkingText("Матрица компетенций ФГОС", "Competency matrix (FGOS)")}</button></div>
-    <div class="section-actions research-actions">
-      <b class="small">${checkingText("Обезличенные данные", "Anonymized data")}</b>
-      ${["json", "csv"].map((fmt) => `<button class="btn sm" data-research="${fmt}" ${rows.length ? "" : "disabled"}>${ICON.down}${fmt.toUpperCase()}</button>`).join("")}
-      <span class="muted small">${checkingText("Только завершённые проверки из видимых строк. Без ФИО, имён файлов и текста работ.", "Only completed reviews from visible rows. Excludes names and submissions themselves.")}</span>
-    </div>
-    <div class="table-scroll" role="region" aria-label="${checkingText("Итоговая ведомость", "Final grade report")}" tabindex="0"><table class="table report-table">
-      <thead><tr><th><input type="checkbox" class="cbx" id="repAll" aria-label="${checkingText("Выделить видимые работы", "Select visible submissions")}"></th><th style="width:36px">№</th><th>${checkingText("Работа", "Submission")}</th>${groups.length > 1 ? checkingText("<th>Группа</th>", "<th>Group</th>") : ""}<th>${checkingText("Вар.", "Var.")}</th><th>${checkingText("ИИ / списывание", "AI / copying")}</th><th style="width:60px">${checkingText("Оценка", "Grade")}</th><th>${checkingText("Обоснование и замечания", "Explanation and comments")}</th></tr></thead>
-      <tbody>${rows.map((r, i) => {
-        const w = byId(r.id);
-        return `<tr class="row in" data-id="${w?.id}" style="animation-delay:${Math.min(i, 25) * 22}ms">
-          <td><input type="checkbox" class="cbx" data-rep-check="${esc(r.id)}" aria-label="${checkingText("Выбрать работу", "Select submission")}" ${S.sel.has(r.id)?"checked":""}></td>
-          <td class="num muted">${r.n}</td>
-          <td style="max-width:220px"><button type="button" class="item-title review-open lock-ok">${esc(BlindReview.reportName(r,w))}</button>${ReviewFilters.badges(w)}</td>
-          ${groups.length > 1 ? `<td>${esc(r.group)}</td>` : ""}
-          <td>${esc(r.variant)}</td>
-          <td class="integrity-report-cell">${integrity.get(r.id)?.length?IntegrityLabels.badges(integrity.get(r.id),{button:!!w}):`<span class="muted small">${checkingText("Нет отметок", "No flags")}</span>`}${w?.outcome.review?.length ? `<div><span class="chip look" title="${esc(w.outcome.review.join("\n"))}">${w.outcome.manual_review ? checkingText("На ручную проверку", "Needs manual review") : checkingText("Проверено вручную", "Reviewed manually")}</span></div>` : ""}</td>
-          <td>${gradeSvg(r.grade, w ? "r" + w.id : null, "sm")}</td>
-          <td class="comment">${r.hallucinations ? `<div>${quoteBadge()}</div>` : ""}${esc(r.comment)}</td></tr>`;
-      }).join("")}</tbody></table></div>`);
+  PVI18n.renderHTML($("#repBody"), () => checkingViews.report({
+    checkingText, ICON, esc, s, max, integrityCounts, f, rows, multipleGroups: groups.length > 1,
+    byId, isSelected: id => S.sel.has(id), reportName: (r,w) => BlindReview.reportName(r,w), reviewBadges: w => ReviewFilters.badges(w),
+    integrityToolbar: IntegrityLabels.toolbar([...integrity.values()],f,"f"),
+    integrityBadges: (id,hasWork) => integrity.get(id)?.length ? IntegrityLabels.badges(integrity.get(id),{button:hasWork}) : "",
+    gradeSvg, quoteBadge,
+  }));
   requestAnimationFrame(() => {
     $$(".dist i").forEach((i) => (i.style.height = Math.max(4, +i.dataset.h) + "%"));
     $$("[data-count]").forEach((el) => countUp(el, +el.dataset.count, 900, +(el.dataset.dec || 0)));
@@ -7382,113 +7173,45 @@ VIEWS.journal = async (v) => {
     journalWarning(S.state);
     return;
   }
-  PVI18n.renderHTML(v, () => `<div class="page-head"><div>
-      <h1 class="page-title">${JText("Журнал группы", "Group gradebook")}</h1>
-      <p class="page-lead">${JText("Оценки за семестр по работам и тестам, свои столбцы (пропуски, посещения), календарь заданий.", "Semester grades, custom columns and attendance")} ${AppModules.full() ? JText("Оценки проверки попадают сюда кнопкой «Записать текущую проверку».", "Use “Record grades” to add reviewed work to the gradebook.") : JText("Вносите оценки вручную или загружайте из Excel и Moodle.", "Enter grades manually or import them from Excel or Moodle.")}</p>
-    </div><div class="head-actions">
-      <!-- @edition full -->
-      ${AppModules.full() ? `<button class="btn primary" id="jAdd">${JText("Записать текущую проверку", "Record current review")}</button>` : ""}
-      <!-- @end -->
-      <button class="btn" id="jAttestation">${JText("Аттестация", "Assessment")}</button>
-      <button class="btn" id="jCal">${ICON.cal || ""}${JText("Календарь", "Calendar")}</button>
-      <!-- @edition full -->
-      <button class="btn" id="jMoodle" title="${JText("Загрузить оценки из Moodle в журнал или выгрузить журнал в Moodle", "Import grades from Moodle or export gradebook grades to Moodle.")}">${JText("Moodle ⇄ журнал", "Moodle ⇄ gradebook")}</button>
-      <!-- @end -->
-      <button class="btn" id="jSched" title="${JText("Даты выдачи и сроки сдачи — по графику занятий из Word, Excel", "Use a class schedule to set issue dates and deadlines")}${AppModules.checking() ? JText(" или с фото", " or from a photo") : ""}${JText("; создать график; выгрузить график групп", "; create a schedule or export group schedules")}">${JText("График занятий", "Class schedule")}</button>
-      <!-- @edition full -->
-      <button class="btn" id="jDates" title="${JText("Даты открытия и сроки сдачи заданий и тестов из Moodle — с сайта или из экспорта календаря (.ics)", "Opening dates and deadlines for Moodle assignments and tests")}">${JText("Сроки из Moodle", "Moodle deadlines")}</button>
-      <!-- @end -->
-      <button class="btn" id="jTeacherExports">${JText("Экспорт и анализ","Exports and analysis")}</button>
-      <button class="btn" id="jTeacherOverview">${JText("Обзор преподавателя", "Teacher overview")}</button>
-      <button class="btn" id="jAn" title="${JText("Средние, успеваемость, качество, СОУ, графики по темам и студентам, группа риска — с выгрузкой в Word, Excel и HTML", "Averages, pass rates, proficiency, charts and breakdowns")}">${JText("Статистика", "Statistics")}</button>
-      <button class="btn" id="jGroups">${JText("Группы и направления", "Groups and programmes")}</button>
-      <button class="btn" id="jImp" title="${JText("Готовый журнал из Excel — оценки и посещаемость сразу в журнал группы", "Import grades and attendance from an Excel gradebook.")}">${ICON.plus}${JText("Из Excel…", "Import from Excel…")}</button>
-      <button class="btn" data-jexp="preview">${ICON.eye}${JText("Предпросмотр выгрузки", "Preview export")}</button>
-      <button class="btn" data-jexp="xlsx">${ICON.down}Excel</button>
-      <button class="btn" data-jexp="docx">${ICON.down}Word</button>
-    </div></div>
-    <div id="jBody" aria-busy="true"><div class="thinking" role="status"><div class="spinner" aria-hidden="true"></div>${JText("Загружаю журнал…", "Loading gradebook…")}</div></div>`);
-  $("#jGroups").onclick = openGroups;
-  JournalWorkbench.addTools($("#jGroups"));
-  groupWorkflowActions(v, [
-    [() => JText("Ведение журнала", "Manage gradebook"), "#jAdd, #jGroups, #jwTools, #jAttestation, #jImp, #jMoodle"],
-    [() => JText("Занятия и сроки", "Schedule and deadlines"), "#jCal, #jSched, #jDates"],
-    [() => JText("Анализ группы", "Group analysis"), "#jTeacherOverview, #jAn"],
-    [() => JText("Экспорт", "Export"), "#jTeacherExports, [data-jexp]"]
-  ]);
-  /* @edition full */
-  $("#jMoodle").onclick = () => openMoodleJournal();
-  /* @edition full */
-  CanvasSync.add($("#jMoodle"));
-  /* @end */
-  /* @end */
-  $("#jAttestation").onclick = () => Attestation.open();
-  $("#jCal").onclick = () => openCalendar();
-  $("#jTeacherExports").onclick = () => TeacherExports.open("journal");
-  $("#jTeacherOverview").onclick = () => TeacherAnalytics.open();
-  $("#jAn").onclick = () => openJournalStats();
-  $("#jSched").onclick = () => openSchedule();
-  /* @edition full */
-  $("#jDates").onclick = () => openMoodleDates();
-  /* @end */
-  $("#jImp").onclick = () => importJournalXlsx();
-  /* @edition full */
-  if ($("#jAdd")) $("#jAdd").onclick = async () => {
-    // проверенные работы нескольких групп — спросить, писать ли только открытую
-    const term = S.jFilter.semester;
-    const graded = works().filter(w => w.outcome.final_grade != null && (!term || (w.journal_semester ?? w.semester) === term));
-    let selected = graded;
-    if (S.batch) {
-      selected = graded.filter(w => S.batch.ids.has(w.id));
-      if (selected.length !== graded.length) {
-        const scope = await askChoice(JText("Какие работы перенести?", "Which submissions should be transferred?"), [
-          ...(selected.length ? [["batch", `${JText("Только последняя партия (", "Latest batch only (")}${selected.length})`]] : []),
-          ["all", `${JText("Все работы по фильтру, включая прежние (", "All matching submissions, including earlier ones (")}${graded.length})`]
-        ]);
-        if (!scope) return;
-        if (scope === "all") selected = graded;
-      }
-    }
-    if (!selected.length) return toast(JText("По этому фильтру нет оценок для записи", "No grades match this filter."), "err");
-    const gs = [...new Set(selected.map(w => w.group || JText("Без группы", "No group")))];
-    let only = "";
-    if (gs.length > 1) {
-      const cur = S.jGroup && gs.includes(S.jGroup) ? S.jGroup : "";
-      const how = await askChoice(JText("Какие оценки записать в журнал?", "Which grades should be recorded?"), [...(cur ? [[cur, `${JText("Только группу", "Only group")} ${cur}`]] : []), ...gs.filter((x) => x !== cur).map((x) => [x, `${JText("Только группу", "Only group")} ${x}`]), ["__all", `${JText("Все группы (", "All groups (")}${gs.join(", ")})`]]);
-      if (!how) return;
-      only = how === "__all" ? "" : how;
-    }
-    const scope = "__batch:" + selected.map(w => w.id).join(",");
-    const r = await transferGrades(only, scope);
-    if (!r) return;
-    S.journal = r;
-    toast(`${JText("Записано оценок", "Grades recorded")}${only ? ` (${only})` : ""}: ${r.added}${skippedGrades(r)}`); SND.play("add"); renderJournal();
-  };
-  /* @end */
-  const exportButtons = $$("[data-jexp]", v);
-  exportButtons.forEach((b) => (b.onclick = () => exportJournal(b.dataset.jexp)));
-  const body = $("#jBody");
-  const read = async () => {
-    // The toolbar exists before the asynchronous gradebook read. Export needs
-    // the period list, including any historical keys restored from an XLSX preset.
-    for (const button of exportButtons) button.disabled = true;
-    body.setAttribute("aria-busy","true");
-    body.innerHTML = journalWaitHtml(JText("Загружаю журнал…", "Loading gradebook…"));
-    try {
-      await loadJournal();
-      if ($("#jBody") !== body) return;
-      body.removeAttribute("aria-busy");
-      renderJournal();
-      for (const button of exportButtons) button.disabled = false;
-    } catch (e) {
-      if ($("#jBody") !== body) return;
-      body.removeAttribute("aria-busy");
-      body.innerHTML = `<p class="bad-t">${esc(String(e))}</p><button class="btn" id="jReadRetry">${JText("Повторить загрузку", "Retry")}</button>`;
-      $("#jReadRetry", body).onclick = read;
-    }
-  };
-  await read();
+  await journalPage(v);
 };
+
+/* @edition full */
+// Записываем оценки лишь из явно выбранной преподавателем области.
+async function recordFilteredGrades() {
+  // проверенные работы нескольких групп — спросить, писать ли только открытую
+  const term = S.jFilter.semester;
+  const graded = works().filter(w => w.outcome.final_grade != null && (!term || (w.journal_semester ?? w.semester) === term));
+  let selected = graded;
+  if (S.batch) {
+    selected = graded.filter(w => S.batch.ids.has(w.id));
+    if (selected.length !== graded.length) {
+      const scope = await askChoice(JText("Какие работы перенести?", "Which submissions should be transferred?"), [
+        ...(selected.length ? [["batch", `${JText("Только последняя партия (", "Latest batch only (")}${selected.length})`]] : []),
+        ["all", `${JText("Все работы по фильтру, включая прежние (", "All matching submissions, including earlier ones (")}${graded.length})`]
+      ]);
+      if (!scope) return;
+      if (scope === "all") selected = graded;
+    }
+  }
+  if (!selected.length) return toast(JText("По этому фильтру нет оценок для записи", "No grades match this filter."), "err");
+  const gs = [...new Set(selected.map(w => w.group || JText("Без группы", "No group")))];
+  let only = "";
+  if (gs.length > 1) {
+    const cur = S.jGroup && gs.includes(S.jGroup) ? S.jGroup : "";
+    const how = await askChoice(JText("Какие оценки записать в журнал?", "Which grades should be recorded?"), [...(cur ? [[cur, `${JText("Только группу", "Only group")} ${cur}`]] : []), ...gs.filter((x) => x !== cur).map((x) => [x, `${JText("Только группу", "Only group")} ${x}`]), ["__all", `${JText("Все группы (", "All groups (")}${gs.join(", ")})`]]);
+    if (!how) return;
+    only = how === "__all" ? "" : how;
+  }
+  const scope = "__batch:" + selected.map(w => w.id).join(",");
+  const r = await transferGrades(only, scope);
+  if (!r) return;
+  S.journal = r;
+  toast(`${JText("Записано оценок", "Grades recorded")}${only ? ` (${only})` : ""}: ${r.added}${skippedGrades(r)}`); SND.play("add"); renderJournal();
+}
+/* @end */
+let journalPage;
+
 
 /** Темы группы по порядку: работы, тесты, свои столбцы. */
 function orderedTopics(g) {
@@ -8852,92 +8575,7 @@ function moveTopics(group, codes, after) {
 function openCalendar(start) {
   return withPendingAction("calendar", JText("Загружаю календарь…", "Loading calendar…"), () => loadCalendar(start)).catch(e => toast(String(e), "err"));
 }
-async function loadCalendar(start) {
-  let items = [];
-  const load = async () => { items = (await api("journal_calendar")).items || []; };
-  await load();
-  const groups = (S.journal?.groups || []).map((g) => g.name);
-  const today = new Date();
-  let cur = start || new Date(today.getFullYear(), today.getMonth(), 1);
-  const m = document.createElement("div");
-  m.className = "modal-veil";
-  m.innerHTML = `<div class="modal cal-modal" role="dialog" aria-modal="true"><div class="modal-head"><h2>${JText("Календарь заданий", "Assignment calendar")}</h2>
-      <div class="cal-nav"><button class="icon-btn" id="calPrev" title="${JText("Предыдущий месяц", "Previous month")}">‹</button><b id="calMonth"></b><button class="icon-btn" id="calNext" title="${JText("Следующий месяц", "Next month")}">›</button><button class="btn sm ghost" id="calToday">${JText("Сегодня", "Today")}</button></div></div>
-    <div class="modal-body"><div class="cal-filter"><select class="select input sm" id="calGroup"><option value="">${JText("все группы", "all groups")}</option>${groups.map((x) => `<option ${x === S.jGroup ? "" : ""}>${esc(x)}</option>`).join("")}</select>
-      <span class="small muted">${JText("Щёлкните по дню, чтобы выдать задание. Срок сдачи необязателен; если он есть, работы, сданные позже, получат ограничение по правилу «Сдано позже срока».", "Click a day to issue an assignment. The deadline is set separately.")}</span></div>
-      <div class="cal-grid" id="calGrid"></div><div id="calList"></div></div>
-    <div class="modal-foot"><button class="btn" id="calAdd">${ICON.plus}${JText("Выдать задание", "Issue assignment")}</button><span style="flex:1"></span><button class="btn ghost" id="calClose">${JText("Закрыть", "Close")}</button></div></div>`;
-  document.body.appendChild(m);
-  requestAnimationFrame(() => m.classList.add("on"));
-  const close = async () => { m.classList.remove("on"); setTimeout(() => m.remove(), 250); if (S.view === "journal") { await loadJournal(); renderJournal(); } };
-  $("#calClose", m).onclick = close;
-  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  const draw = () => {
-    const gsel = $("#calGroup", m).value;
-    const its = items.filter((x) => !gsel || x.group === gsel);
-    $("#calMonth", m).textContent = cur.toLocaleDateString(JText("ru-RU", "en-GB"), { month: "long", year: "numeric" });
-    const first = new Date(cur.getFullYear(), cur.getMonth(), 1);
-    const shift = (first.getDay() + 6) % 7;
-    const days = new Date(cur.getFullYear(), cur.getMonth() + 1, 0).getDate();
-    const cells = [];
-    for (let i = 0; i < shift; i++) cells.push(`<div class="cal-d empty"></div>`);
-    for (let d = 1; d <= days; d++) {
-      const key = ymd(new Date(cur.getFullYear(), cur.getMonth(), d));
-      const iss = its.filter((x) => x.issued === key), due = its.filter((x) => (x.deadline || "").slice(0, 10) === key);
-      cells.push(`<button class="cal-d ${key === ymd(today) ? "today" : ""}" data-day="${key}"><span class="cal-n">${d}</span>
-        ${iss.map((x) => `<span class="cal-it k-${x.kind}" data-ci="${items.indexOf(x)}" title="${esc(`${x.group}: ${journalCode(x)}${x.title ? " — " + x.title : ""} ${JText("(выдано)", "(issued)")}`)}">${esc(journalCode(x))}<i>${esc(x.group)}</i></span>`).join("")}
-        ${due.map((x) => `<span class="cal-it due" data-ci="${items.indexOf(x)}" title="${esc(`${x.group}: ${journalCode(x)} ${JText("— срок сдачи", "— deadline")} ${x.deadline.slice(11, 16)}`)}">⏰ ${esc(journalCode(x))}<i>${esc(x.group)}</i></span>`).join("")}</button>`);
-    }
-    $("#calGrid", m).innerHTML = [JText("пн", "Mon"), JText("вт", "Tue"), JText("ср", "Wed"), JText("чт", "Thu"), JText("пт", "Fri"), JText("сб", "Sat"), JText("вс", "Sun")].map((d) => `<div class="cal-h">${d}</div>`).join("") + cells.join("");
-    const mon = ymd(first).slice(0, 7);
-    const list = its.filter((x) => (x.issued || "").startsWith(mon) || (x.deadline || "").startsWith(mon)).sort((a, b) => (a.issued || a.deadline).localeCompare(b.issued || b.deadline));
-    $("#calList", m).innerHTML = list.length ? `<h3 class="sec">${JText("В этом месяце", "This month")} <span class="count">${list.length}</span></h3><div class="cal-rows">${list.map((x) => `<button class="cal-row" data-ci="${items.indexOf(x)}"><b>${esc(journalCode(x))}</b><span>${esc(x.group)}</span><span class="small muted">${esc(x.title || KIND_NAME()[x.kind] || "")}${x.subject ? ` • ${esc(x.subject)}` : ""}</span><span class="small">${x.issued ? `${JText("выдано", "issued")} ${esc(fmtDay(x.issued))}` : ""}${x.deadline ? ` ${JText("• до", "· due")} ${esc(fmtDay(x.deadline))} ${esc(x.deadline.slice(11, 16))}` : ""}${x.auto ? JText(" • по первой оценке", " · from first grade") : ""}</span></button>`).join("")}</div>` : `<p class="small muted" style="margin-top:12px">${JText("В этом месяце заданий нет.", "No assignments this month.")}</p>`;
-    $$("[data-day]", m).forEach((b) => (b.onclick = (e) => { const it = e.target.closest("[data-ci]"); if (it) edit(items[+it.dataset.ci]); else edit(null, b.dataset.day); }));
-    $$(".cal-row", m).forEach((b) => (b.onclick = () => edit(items[+b.dataset.ci])));
-  };
-  const edit = (it, day = "") => {
-    const codes = [...new Set([...sets().map(termCaption), ...(S.journal?.codes || []).map(journalCode)])];
-    const f = document.createElement("div");
-    f.className = "modal-veil";
-    f.innerHTML = `<div class="modal" role="dialog" aria-modal="true" style="width:min(560px,100%)"><div class="modal-head"><h2>${it ? `${esc(journalCode(it))} — ${esc(it.group)}` : JText("Выдать задание", "Issue assignment")}</h2></div>
-      <div class="modal-body"><div class="grid2">
-        ${it ? "" : `<div class="field" style="grid-column:1/-1"><span>${JText("Группы", "Groups")}</span><div class="cal-gs">${groups.map((x) => `<label class="idea"><input type="checkbox" class="cbx" value="${esc(x)}" ${x === ($("#calGroup", m).value || S.jGroup) ? "checked" : ""}><span>${esc(x)}</span></label>`).join("") || `<span class="small muted">${JText("Групп пока нет — добавьте их в журнале.", "No groups yet. Add them in the gradebook.")}</span>`}</div></div>`}
-        <label class="field"><span>${JText("Задание (шифр)", "Assignment code")}</span><input class="input" id="ceCode" list="ceCodes" value="${esc(journalCode(it))}" ${it ? "readonly" : ""} placeholder="ПР3"><datalist id="ceCodes">${codes.map((c) => `<option value="${esc(c)}">`).join("")}</datalist></label>
-        <label class="field"><span>${JText("Вид", "Type")}</span><select class="select input" id="ceKind"><option value="">${JText("по названию", "from title")}</option><option value="work" ${it?.kind === "work" && !it.auto ? "selected" : ""}>${JText("работа", "assignment")}</option><option value="test" ${it?.kind === "test" ? "selected" : ""}>${JText("тест", "test")}</option><option value="exam" ${it?.kind === "exam" ? "selected" : ""}>${JText("итоговая (зачёт, экзамен)", "final assessment (pass/fail or exam)")}</option></select></label>
-        <label class="field" style="grid-column:1/-1"><span>${JText("Название", "Name")}</span><input class="input" id="ceTitle" value="${esc(it?.title || "")}" placeholder="${JText("Практическая работа 3. Сетевые протоколы", "Practical assignment 3. Network protocols")}"></label>
-        <label class="field"><span>${JText("Предмет", "Subject")}</span><input class="input" id="ceSubj" list="ceSubjs" value="${esc(it?.subject || S.jFilter?.subject || "")}"><datalist id="ceSubjs">${(S.journal?.subjects || []).map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
-        <label class="field"><span>${JText("Выдано", "Issued")}</span><input class="input" type="date" id="ceIssued" value="${esc(it?.issued || day)}"></label>
-        <label class="field"><span>${JText("Срок сдачи (необязательно)", "Due date (optional)")}</span><input class="input" type="datetime-local" id="ceDeadline" value="${esc(it?.deadline || "")}"></label>
-        <label class="field"><span>${JText("Заметка", "Note")}</span><input class="input" id="ceNote" value="${esc(it?.note || "")}"></label>
-      </div></div>
-      <div class="modal-foot">${it && !it.auto ? `<button class="btn ghost danger" id="ceDel">${JText("Убрать из календаря", "Remove from calendar")}</button>` : ""}<span style="flex:1"></span><button class="btn ghost" id="ceNo">${JText("Отмена", "Cancel")}</button><button class="btn primary" id="ceOk">${JText("Сохранить", "Save")}</button></div></div>`;
-    document.body.appendChild(f);
-    requestAnimationFrame(() => f.classList.add("on"));
-    const done = () => { f.classList.remove("on"); setTimeout(() => f.remove(), 250); };
-    $("#ceNo", f).onclick = done;
-    $("#ceOk", f).onclick = async () => {
-      const code = it?.code || trimText($("#ceCode", f).value);
-      const gs = it ? [it.group] : $$(".cal-gs input:checked", f).map((x) => x.value);
-      if (!code || !gs.length) { toast(code ? JText("Отметьте группу", "Select a group") : JText("Укажите задание", "Enter an assignment"), "err"); return; }
-      const g0 = S.journal?.groups.find((x) => x.name === gs[0]);
-      const old = (g0?.topics || []).find((t) => t.code === code) || {};
-      try {
-        await api("journal_topic", { groups: gs, code, action: "set", by_scope: !it, topic: { kind: $("#ceKind", f).value || old.kind_set || "", title: trimText($("#ceTitle", f).value), subject: trimText($("#ceSubj", f).value), semester: it ? (it.semester || old.semester_set || "") : (S.jFilter?.semester || ""), issued: $("#ceIssued", f).value, deadline: $("#ceDeadline", f).value, note: trimText($("#ceNote", f).value), unit: old.unit || "" } });
-        await loadJournal(); await load(); done(); draw(); toast(JText("Сохранено", "Saved"));
-      } catch (e) { toast(String(e), "err"); }
-    };
-    $("#ceDel", f)?.addEventListener("click", async () => {
-      await api("journal_topic", { group: it.group, code: it.code, action: "set", topic: { kind: it.kind_set || "", title: it.title, subject: it.subject, semester: it.semester || "", unit: it.unit || "" } });
-      await loadJournal(); await load(); done(); draw(); toast(JText("Даты убраны — оценки остались", "Dates removed; grades kept."));
-    });
-  };
-  $("#calPrev", m).onclick = () => { cur = new Date(cur.getFullYear(), cur.getMonth() - 1, 1); draw(); };
-  $("#calNext", m).onclick = () => { cur = new Date(cur.getFullYear(), cur.getMonth() + 1, 1); draw(); };
-  $("#calToday", m).onclick = () => { cur = new Date(today.getFullYear(), today.getMonth(), 1); draw(); };
-  $("#calGroup", m).onchange = draw;
-  $("#calAdd", m).onclick = () => edit(null, ymd(today));
-  draw();
-}
+let loadCalendar;
 
 // ---------------------------------------------------------------- статистика журнала: графики и выгрузка
 const ST_COL = { 5: "#2f9e44", 4: "#1c7ed6", 3: "#f59f00", 2: "#e03131", 0: "#adb5bd" };
@@ -12493,7 +12131,7 @@ function perfHtml2() {
   const prof = perfProfile();
   const sel = (id, opts, cur) => `<select class="select input sm" id="${id}" style="width:auto">${opts.map(([val, t]) => `<option value="${val}" ${String(val) === String(cur) ? "selected" : ""}>${t}</option>`).join("")}</select>`;
   const chk = (id, on, t, small) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${t}</b>${small ? `<small>${small}</small>` : ""}</span></label>`;
-  const row = (t, ctl, small) => `<div class="pf-row"><div><b>${t}</b>${small ? `<small class="muted">${small}</small>` : ""}</div>${ctl}</div>`;
+  const row = (t, ctl, small, expert = false) => `<div class="pf-row"${expert ? " data-professional-only" : ""}><div><b>${t}</b>${small ? `<small class="muted">${small}</small>` : ""}</div>${ctl}</div>`;
   return `<h3>${PVI18n.t("Производительность","Performance")}</h3>
     <div class="seg pf-seg" id="pfSeg" role="radiogroup">${[...Object.entries(PERF_PRESETS).map(([k, p]) => [k, p.name]), ["custom", PVI18n.t("Свой","Custom")]].map(([k, t]) => `<button type="button" data-pf="${k}" class="${prof === k ? "on" : ""}" role="radio" aria-checked="${prof === k}">${t}</button>`).join("")}</div>
     <p class="small muted" id="pfHint" style="margin:6px 0 0">${prof === "custom" ? PVI18n.t("Свои настройки — ниже можно поменять любую.","Custom settings: change individual options below.") : esc(PERF_PRESETS[prof].hint)}</p>
@@ -12513,7 +12151,7 @@ function perfHtml2() {
       ${row(PVI18n.t("Ответ модели","Model response"), sel("pfAns", [["full", PVI18n.t("подробный разбор","detailed feedback")], ["short", PVI18n.t("короткий — примерно вдвое быстрее","short (roughly twice as fast)")]], v.answer))}
       ${row(PVI18n.t("Вторая модель проверяет","Second model reviews"), sel("pfDc", [["all", PVI18n.t("каждую работу","every submission")], ["disputed", PVI18n.t("только спорные","only disputed submissions")]], v.dc_when), PVI18n.t("если включена проверка несколькими моделями","when multi-model review is enabled"))}
       ${chk("pfArc", v.archive, PVI18n.t("Сравнивать с архивом прошлых лет","Compare with prior years"), PVI18n.t("Поиск списывания у прошлогодних студентов","Look for copying from earlier students"))}
-      ${row(PVI18n.t("Примеров ваших исправлений в запросе","Examples of your corrections per prompt"), sel("pfEx", [[0, PVI18n.t("не давать","none")], [2, "2"], [3, "3"], [5, "5"]], v.examples), PVI18n.t("больше примеров — точнее манера оценивания, но длиннее запрос","more examples match your grading style more closely but make the prompt longer"))}
+      ${row(PVI18n.t("Примеров ваших исправлений в запросе","Examples of your corrections per prompt"), sel("pfEx", [[0, PVI18n.t("не давать","none")], [2, "2"], [3, "3"], [5, "5"]], v.examples), PVI18n.t("больше примеров — точнее манера оценивания, но длиннее запрос","more examples match your grading style more closely but make the prompt longer"), true)}
     </div></details>`;
 }
 function bindPerf(box) {
@@ -12981,6 +12619,7 @@ async function loadSettings({ installSubject = false } = {}) {
   openDrawer(() => `
     <h2>${PVI18n.t("Настройки","Settings")}</h2>
     ${languageSettingsHtml()}
+    ${interfaceLevel.control(PVI18n.t, st)}
     ${st.enterprise_policy?.managed || st.enterprise_policy?.portable ? `<div class="set-sec" id="sEnterprise"><h3>${PVI18n.t("Управление развёртыванием","Deployment management")}</h3>
       ${st.enterprise_policy.portable?`<p>${PVI18n.t("Изолированная portable-копия: отдельный профиль и браузер. Защита паролем, без сохранения системных ключей. Для смены папки закройте приложение и укажите --portable-path.","Isolated portable copy: separate profile and browser. Use password protection; system keys are not saved. Close the app and use --portable-path to choose another folder.")}</p>`:""}
       <p class="small muted">${PVI18n.t("Машинная политика имеет приоритет; пользовательские предпочтения не перезаписываются.","Machine policy takes precedence without overwriting user preferences.")}</p>
@@ -13084,7 +12723,7 @@ async function loadSettings({ installSubject = false } = {}) {
       <p class="small muted" style="margin:0">${PVI18n.t("Раз в день там появляется файл «Evalvium ГГГГ-ММ-ДД.evalvium»: данные приложения и настройки без ключей API. Восстановить — «Перенос → Импорт». Если компьютер сломается, журнал останется в облаке или на флешке.","This folder receives one dated Evalvium YYYY-MM-DD.evalvium file a day with your data and settings but no API keys. Use Transfer → Import to restore it. An external copy can protect your gradebook if the computer fails.")}</p>
     </div>
     <div class="set-sec" id="sAbout"><h3>${PVI18n.t("О программе","About")}</h3>
-      <div class="small">${PVI18n.brand(settings().app_edition)}${info.build ? ` <b>${esc(info.build)}</b>` : info.version ? `${PVI18n.t(", версия",", version")} ${esc(info.version)}` : ""}</div>
+      <div class="small">${PVI18n.brand(settings().app_edition)}${info.build ? ` <b data-professional-only>${esc(info.build)}</b>${info.version ? `<b data-basic-only>${esc(info.version)}</b>` : ""}` : info.version ? `${PVI18n.t(", версия",", version")} ${esc(info.version)}` : ""}</div>
       <div class="small">${PVI18n.t("Автор —","Author:")} <b>Spezio</b>${PVI18n.t(". Вопросы, ошибки и идеи:",". Questions, issues and ideas:")} <a href="#" id="sTg">Telegram @ASpezio</a></div>
       <!-- @edition checking -->
       ${AppModules.checking() ? `<div class="small muted">${PVI18n.t("Оценки, отзывы и признаки ИИ предлагает нейросеть — она может ошибаться. Окончательное решение остаётся за преподавателем.","The model suggests grades and feedback and flags possible AI use. It can make mistakes. The teacher makes the final decision.")}</div>` : ""}
@@ -13141,6 +12780,7 @@ async function loadSettings({ installSubject = false } = {}) {
     if(!await askConfirm(PVI18n.t("Очистить локальные административные записи?","Clear local administrative records?")))return;
     try{await api("enterprise_audit_clear",{confirmed:true});toast(PVI18n.t("Административный журнал очищен","Admin log cleared"));}catch(e){toast(uiBackendText(e),"err");}
   });
+  interfaceLevel.bind($("#sInterfaceLevel"), settings, patch => saveSettings(patch, true, false));
   const picker=$("#sLanguage");
   picker.onchange=async()=>{
     if(picker.dataset.saving){picker.value=picker.dataset.saving;return;}
@@ -13419,9 +13059,26 @@ document.addEventListener("click", (e) => {
 /* @end */
 
 async function startApp(features) {
+  interfaceLevel = features.interfaceLevel;
   firstRunWizard = features.showFirstRun;
   formatReleaseNotes = features.mdToHtml;
   /* @edition checking */
+  checkingViews = features.checkingViews;
+  renderAssignments = features.createAssignmentScreen({
+    checkingText, ICON, renderHTML: (node,html) => PVI18n.renderHTML(node,html),
+    dropzone, esc, checkingTermLabel, setCard, fileIco, scopeOptions, emptyArt,
+  });
+  mcpScreen = features.createMcpLog({
+    entries: () => S.mcpLog, clear: () => { S.mcpLog = []; S.speed.list = []; mlBadge(); },
+    guard: (view,title) => BlindReview.guard(view,title), renderSpeed, checkingText, esc,
+    renderHTML: (node,html) => PVI18n.renderHTML(node,html), icons: ICON, copyText, toast,
+    save: async (name,text) => {
+      const path = await pickSave(name, "txt");
+      if (!path) return;
+      await saveTextRequest({ path, text, bom: true });
+      showSavedResult(checkingText("Журнал MCP", "MCP log"), path);
+    },
+  });
   ({
     photoPath, stopThumbnails, workThumbnails, openPictures, openDocView, dvPlaceFloats, dvBlocks,
     dvParaEdits, dvDrawWord, dvSlide, dvAlign, xlCol, xlRef, xlPos, xlPreviewMerges,
@@ -13433,6 +13090,33 @@ async function startApp(features) {
   }));
   /* @end */
   /* @edition journal */
+  journalPage = features.createGradebookScreen({
+    JText, ICON, full: () => AppModules.full(), checking: () => AppModules.checking(),
+    renderHTML: (node,html) => PVI18n.renderHTML(node,html), groupWorkflowActions,
+    actions: {
+      jGroups: openGroups, jAttestation: () => Attestation.open(), jCal: () => openCalendar(),
+      jTeacherExports: () => TeacherExports.open("journal"), jTeacherOverview: () => TeacherAnalytics.open(),
+      jAn: () => openJournalStats(), jSched: () => openSchedule(), jImp: () => importJournalXlsx(),
+      /* @edition full */
+      jMoodle: () => openMoodleJournal(), jDates: () => openMoodleDates(), jAdd: recordFilteredGrades,
+      /* @end */
+    },
+    addTools: node => JournalWorkbench.addTools(node),
+    /* @edition full */
+    addCanvas: node => CanvasSync.add(node),
+    /* @end */
+    read: loadJournal, draw: renderJournal, exportJournal, waitHtml: journalWaitHtml, esc,
+  });
+  loadCalendar = features.createCalendar({
+    loadItems: async () => (await api("journal_calendar")).items || [],
+    saveTopic: payload => api("journal_topic", payload),
+    groupNames: () => (S.journal?.groups || []).map(g => g.name),
+    group: () => S.jGroup, filter: () => S.jFilter || {}, subjects: () => S.journal?.subjects || [],
+    codes: () => [...new Set([...sets().map(termCaption), ...(S.journal?.codes || []).map(journalCode)])],
+    oldTopic: (group, code) => S.journal?.groups?.find(g => g.name === group)?.topics?.find(t => t.code === code) || {},
+    refresh: loadJournal, onClose: async () => { if (S.view === "journal") { await loadJournal(); renderJournal(); } },
+    JText, esc, journalCode, kindName: kind => KIND_NAME()[kind] || "", fmtDay, plus: ICON.plus, toast,
+  });
   ({ clip, svgBars, svgHBars, svgStacks, svgLines, svgToPng, svgGroupBars, svgHMulti, svgScatter } = features.journalCharts);
   /* @end */
   splash(PVI18n.t("Запускаю ядро…","Starting the engine…"), 0.15);
@@ -13496,7 +13180,7 @@ async function startApp(features) {
     const b = info.build || "";
     let last = "";
     try { last = localStorage.getItem("lastBuild") || ""; localStorage.setItem("lastBuild", b); } catch (_) { /* хранилище недоступно */ }
-    if (b && last && last !== b) toast(`${PVI18n.t("Приложение обновлено:","Application updated:")} ${b}`, "ok");
+    if (b && last && last !== b) toast(`${PVI18n.t("Приложение обновлено:","Application updated:")} ${interfaceLevel.levelOf(settings()) === "basic" ? (info.version || b.split(" · ")[0]) : b}`, "ok");
     const v = $("#appVer");
     if (v) v.textContent = b ? b.split(" · ")[0] : info.version ? "v"+String(info.version) : "";
   }).catch(() => {});

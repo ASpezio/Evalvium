@@ -1,3 +1,4 @@
+import {approximateNote, mountOfficeOriginal, officeApp, officeLayout} from "./office-original.mjs";
 import {officeView} from "../desktop-commands.mjs";
 import { createPptReference } from "./ppt-reference-controls.mjs";
 import { createPictureGallery } from "./picture-gallery.mjs";
@@ -141,7 +142,7 @@ export function createDocumentWorkspace({
       $("#dvGallery", m)?.addEventListener("click", gallery);
       // Do not hand executable student source to the system file association.
       const external=$("#dvExt",m);
-      if(/\.(?:mdb|accdb|pyw?|mjs|cjs|js|ts|c|cc|cpp|cxx|h|hpp|hh|hxx|tex|bib|cls|sty|sql|html?|ipynb)$/i.test(path))external.remove();
+      if(officeLayout(path) || /\.(?:mdb|accdb|pyw?|mjs|cjs|js|ts|c|cc|cpp|cxx|h|hpp|hh|hxx|tex|bib|cls|sty|sql|html?|ipynb)$/i.test(path))external.remove();
       else external.onclick=()=>api("open_path",{path}).catch(e=>toast(String(e),"err"));
       m.addEventListener("mousedown", (e) => { if (e.target === m) close(); });
     }
@@ -175,14 +176,8 @@ export function createDocumentWorkspace({
       st.dirty = false; st.cells = {};
       const M = st.M;
       const old = LegacyOfficeView.active(M);
-      const notice = $(".lo-notice", m);
-      notice.hidden = !(old || M.sourceLabel);
-      if (old || M.sourceLabel) {
-        M.editable = false; st.edit = false;
-        const badge = document.createElement("b");
-        badge.textContent = uiText("Только чтение", "Read only");
-        notice.replaceChildren(badge, String(M.kind==="legacy-doc" && Array.isArray(M.blocks)?uiText("Встроенный макет: таблицы восстановлены по границам строк и ячеек DOC. Шрифты, сложная вёрстка и разбивка на страницы могут отличаться.","Built-in layout: tables use the DOC row and cell boundaries. Fonts, complex layout and pagination may differ."):M.note || uiText("Упрощённое представление. Исходный файл не изменяется.", "Simplified view. The source file is not changed.")));
-      }
+      if (old || M.sourceLabel) { M.editable = false; st.edit = false; }
+      updateNotice();
       if (M.kind === "pdf") releasePdf(); // После сохранения или отката читаем новую версию файла.
       if (inline && M.kind === "docx" && M.page?.w > 0) st.zoom = Math.max(.4,Math.min(1,(body.clientWidth - 32) / M.page.w));
       st.codeText = null;
@@ -199,7 +194,33 @@ export function createDocumentWorkspace({
       } else draw();
     };
 
+    let noticeModel, noticeEditing;
+    function updateNotice() {
+      const M = st.M;
+      if (!M) return;
+      const notice = $(".lo-notice", m);
+      if (st.officeOriginal || M.reference) { notice.hidden=true;noticeModel=null;return; }
+      const app = officeLayout(path), old = LegacyOfficeView.active(M), editing = !!(st.edit || st.dirty || st.saving);
+      notice.hidden = !(old || M.sourceLabel || app);
+      if (notice.hidden || (noticeModel === M && noticeEditing === editing)) return;
+      noticeModel = M; noticeEditing = editing;
+      const badge = document.createElement("b");
+      badge.textContent = app ? uiText("Приблизительный просмотр", "Approximate preview") : uiText("Только чтение", "Read only");
+      notice.replaceChildren(badge);
+      if (app) notice.append(approximateNote(app, uiText));
+      if (old || M.sourceLabel) {
+        const description = M.kind==="legacy-doc" && Array.isArray(M.blocks)
+          ? uiText("Таблицы восстановлены по границам строк и ячеек DOC.", "Tables are reconstructed from DOC row and cell boundaries.")
+          : M.note || uiText("Исходный файл не изменяется.", "The source file is not changed.");
+        notice.append(" ", app ? uiText("Только чтение. ", "Read only. ") : "", description);
+      }
+      if (officeApp(path)) {
+        const action = document.createElement("span"); action.className="office-original-action";notice.append(action);
+        mountOfficeOriginal(action,M,path,{t:uiText,api,askConfirm,current:()=>!st.disposed && st.M===M && !st.officeOriginal,editing:()=>!!(st.edit || st.dirty || st.saving)});
+      }
+    }
     const drawTools = () => {
+      updateNotice();
       if (criterion) return;
       const M = st.M; if (!M) return;
       const fmt = st.edit && !st.saving && (M.kind === "docx" || M.kind === "pptx");
@@ -221,7 +242,7 @@ export function createDocumentWorkspace({
       if(st.officeOriginal){
         referenceButton(uiText("К встроенному просмотру","Back to built-in view"),()=>{
           releasePdf();st.M=st.officeOriginal;st.officeOriginal=null;
-          $(".lo-notice",m).hidden=!(LegacyOfficeView.active(st.M)||st.M.sourceLabel);
+          updateNotice();
           $("#dvSub",m).textContent=st.officeSubtitle;draw();
         });
       }else if(!st.edit && !st.dirty && M.source_revision && (legacyFormat || ["docx","xlsx","pptx"].includes(M.kind)) && (M.work || M.task)){
@@ -481,6 +502,7 @@ export function createDocumentWorkspace({
       const textMode = !st.edit && (st.pptText === true || (legacy && !hasLayout));
       const ref = !criterion && !legacy && !st.edit && !st.dirty && !!s;
       const shot = ref && pptRef.src();
+      if (ref) $(".lo-notice",m).hidden = !!shot;
       const slideWords=(shapes,out=[])=>{
         for(const sh of shapes||[]){
           if(sh.objectText)out.push(sh.objectText);
@@ -600,7 +622,7 @@ export function createDocumentWorkspace({
       <div class="dv-tabs">${M.sheets.map((x, i) => `<button class="dv-tab ${i === st.sheet ? "on" : ""}${x.hidden ? " muted" : ""}" data-sh="${i}">${esc(x.name)}${x.hidden ? uiText(" (скрыт)", " (hidden)") : ""}${st.cells[i] && Object.keys(st.cells[i]).length ? " •" : ""}</button>`).join("")}</div>
       ${st.edit ? `<p class="small muted dv-xnote">${uiText("Excel пересчитает формулы при открытии файла; здесь у изменённых ячеек видно введённое значение. Двойной щелчок или ввод с клавиатуры — правка ячейки, Enter — записать, Esc — отменить.", "Excel recalculates formulas when you open the file. Edited cells here show the entered value. Double-click or type to edit; Enter saves, Esc cancels.")}</p>` : ""}</div>`;
       placeDrawings(sh, body, st.M.sheets || []);
-      const inspect = M.kind === "xlsx" && !M.legacy && !M.sourceLabel && !criterion ? ExcelReview.attach(body, st, drawSheet) : null;
+      const inspect = M.kind === "xlsx" && !M.legacy && !M.sourceLabel && !criterion ? ExcelReview.attach(body, st, drawSheet, (host,book,current)=>mountOfficeOriginal(host,book,book.path || "",{t:uiText,api,askConfirm,current})) : null;
       $("#dvMore", body)?.addEventListener("click", () => { st.rowsShown = Math.min(sh.rows, limit + 1000); drawSheet(); });
       $$("[data-sh]", body).forEach((b) => (b.onclick = () => { st.sheet = +b.dataset.sh; st.sel = null; st.rowsShown = 0; drawSheet(); }));
       const fx = $("#dvFx", body);

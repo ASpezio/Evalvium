@@ -9,7 +9,7 @@ const names={
   review:["assignment_scope_smoke","reusable_checking_semesters_smoke","check_safety_smoke","document_review_smoke","grading_gate_smoke","group_reference_smoke","integrity_labels_smoke","evidence_navigation_smoke","photo_annotation_smoke","queue_filters_smoke","lms_archive_smoke","manual_quick_errors_smoke","revision_smoke","review_drafts_transfer_smoke","review_ux_smoke","review_voice_smoke","source_project_import_smoke","export_result_smoke"],
   formats:["diagram_formats_smoke","drawio_smoke","legacy_office_smoke","open_formats_smoke","ppt_reference_smoke","pptx_fidelity_smoke","raster_formats_smoke","smartart_grid_smoke","source_formats_smoke","xlsx_chart_dashboard_smoke","pptx_chart_smoke","ppt_table_preview_smoke"],
   ai:["basalt_provider_smoke","course_assist_advisory_smoke","course_assist_pdf_smoke","course_assist_smoke","course_assist_transfer_smoke","curriculum_transfer_smoke","ollama_onboarding_smoke","passport_intervals_smoke","chat_language_smoke"],
-  shell:["drawer_scroll_smoke","editions_smoke","evalvium_brand_smoke","evalvium_ui_brand_smoke","platform_smoke","precision_appearance_smoke","precision_workflow_smoke","sidebar_history_links_smoke","ui_language_smoke"]
+  shell:["interface_level_smoke","screen_modules_smoke","drawer_scroll_smoke","editions_smoke","evalvium_brand_smoke","evalvium_ui_brand_smoke","platform_smoke","precision_appearance_smoke","precision_workflow_smoke","sidebar_history_links_smoke","ui_language_smoke"]
 };
 const entries=Object.entries(names).flatMap(([group,tests])=>tests.map(id=>({group,id,command:process.execPath,args:[path.join("tools",id+".js")]})));
 entries.push({group:"formats",id:"office_chart_render_unit",command:process.execPath,args:["--test","tools/office_chart_render_unit.cjs"]});

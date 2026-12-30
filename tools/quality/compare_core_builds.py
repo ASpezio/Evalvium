@@ -15,7 +15,7 @@ def source_fingerprint(root: Path) -> str:
     paths = {p for target in targets for p in target.rglob("*.rs")}
     paths.update(p for p in [root / "src-tauri/src/engine/Cargo.toml",
                              root / "tools/devserver/Cargo.toml",
-                             root / "tools/devserver/Cargo.lock"] if p.is_file())
+                             root / "src-tauri/Cargo.lock", root / "tools/devserver/Cargo.lock"] if p.is_file())
     h = hashlib.sha256()
     for path in sorted(paths):
         h.update(str(path.relative_to(root)).encode())
@@ -30,7 +30,7 @@ def measure(before: Path, after: Path, jobs: int) -> dict:
               "rustc": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
               "jobs": jobs, "profile": "test, no debug information, no incremental",
               "command": ["cargo", "test", "--offline", "--locked", "--no-run",
-                          "--manifest-path", "tools/devserver/Cargo.toml"]}
+                          "--manifest-path", "tools/devserver/Cargo.toml", "-p", "devserver", "-p", "evalvium-engine"]}
     for kind, root in (("before", before), ("after", after)):
         if not (root / "tools/devserver/Cargo.toml").is_file():
             raise ValueError(f"{kind}: not an Evalvium checkout")

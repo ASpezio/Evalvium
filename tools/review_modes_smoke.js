@@ -63,7 +63,7 @@ async function listen(fn) {
     await page.evaluate(async ({names, files, url})=>{
       const providers = (await api("state")).settings.providers;
       providers[0] = {...providers[0],base_url:url,model:"sample",num_ctx:8192};
-      await api("set_settings",{settings:{providers, journal_auto:true, sound:false, animations:false}});
+      await api("set_settings",{settings:{providers, ui:{detail_level:"professional"}, journal_auto:true, sound:false, animations:false}});
       const group = "Т-1";
       // Синтетическая настройка стенда: API снимка и применения без ожидания модального окна внутри evaluate.
       const rosterParams={group,names};

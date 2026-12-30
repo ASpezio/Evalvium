@@ -20,7 +20,7 @@ const inventory = dir => fs.readdirSync(dir,{recursive:true})
 const size = dir => inventory(dir).reduce((n,name)=>n+fs.statSync(path.join(dir,name)).size,0);
 
 const checking = {
-  files:["chat-preview-host.js","modules/checking/ppt-geometry.mjs","modules/checking/ppt-presets.mjs","modules/checking/document-workspace.mjs","modules/checking/office-renderer.mjs","modules/checking/office-charts.mjs","modules/checking/word-edits.mjs","modules/checking/workbook-grid.mjs","modules/checking/picture-gallery.mjs","chat.html","chat.js","chat.css","chat-appearance.js","chat-markdown.js","chat-sounds.js","chat-dictation.js","blind-review.js","review-filters.js","review-ux.js","review-ux.css","review-voice.js","free-rubric.js","review-modes.css","sound-studio.js",
+  files:["modules/checking/submissions-screen.mjs","modules/checking/model-screen.mjs","modules/checking/check-rules.mjs","modules/checking/report-screen.mjs","modules/checking/assignment-screen.mjs","modules/checking/mcp-log.mjs","chat-preview-host.js","modules/checking/ppt-geometry.mjs","modules/checking/ppt-presets.mjs","modules/checking/document-workspace.mjs","modules/checking/office-renderer.mjs","modules/checking/office-charts.mjs","modules/checking/word-edits.mjs","modules/checking/workbook-grid.mjs","modules/checking/picture-gallery.mjs","chat.html","chat.js","chat.css","chat-appearance.js","chat-markdown.js","chat-sounds.js","chat-dictation.js","blind-review.js","review-filters.js","review-ux.js","review-ux.css","review-voice.js","free-rubric.js","review-modes.css","sound-studio.js",
     "evidence-workspace.js","evidence-workspace.css","excel-review.js","excel-review.css",
     "access-preview.js","access-preview.css","drawio-preview.js","drawio-preview.css","legacy-office.js","legacy-office.css","check-safety.js","course-assist.js","check-safety.css","lms-import.js"],
   views:["tasks","works","model","check","report","mcplog"],
@@ -30,7 +30,7 @@ const checking = {
   css:[".prov-model {", ".q-item {", ".dv-veil .dv-modal {"]
 };
 const journal = {
-  files:["modules/journal/charts.mjs","journal-preview.js","journal-workbench.js","journal-versions.js","attestation.js","attestation.css"],
+  files:["modules/journal/calendar.mjs","modules/journal/gradebook-screen.mjs","modules/journal/charts.mjs","journal-preview.js","journal-workbench.js","journal-versions.js","attestation.js","attestation.css"],
   views:["journal"],
   source:["function renderJournal(","function openJournalStats(","function openPracticeChart(","function exportJournal(",
     'api("journal_preview"', 'api("journal_export"', 'id="jAttestation"', 'id="jImp"', 'part("journal",'],
@@ -64,7 +64,7 @@ function inspect(edition,present,absent) {
     let starts = 0;
     globalThis.startApp = features => {
       starts++;
-      assert.deepEqual(Object.keys(features), process.argv[1] === "journal" ? ["showFirstRun","mdToHtml","journalCharts"] : ["showFirstRun","mdToHtml","createDocumentWorkspace"]);
+      assert.deepEqual(Object.keys(features), process.argv[1] === "journal" ? ["interfaceLevel","showFirstRun","mdToHtml","createGradebookScreen","createCalendar","journalCharts"] : ["interfaceLevel","showFirstRun","mdToHtml","checkingViews","createAssignmentScreen","createMcpLog","createDocumentWorkspace"]);
     };
     await import(process.argv[2]);
     assert.equal(starts, 1);

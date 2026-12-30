@@ -20,7 +20,7 @@ cd tools/devserver
 work="$(mktemp -d)"
 cp fuzz/seeds/* "$work/"
 cargo +nightly-2026-12-23 fetch --locked --manifest-path fuzz/Cargo.toml
-CFLAGS=-O0 CARGO_NET_OFFLINE=true cargo +nightly-2026-12-23 fuzz run --codegen-units 16 parser_formats "$work/" -- \
+CARGO_TARGET_DIR="$PWD/fuzz/target" CFLAGS=-O0 CARGO_NET_OFFLINE=true cargo +nightly-2026-12-23 fuzz run --codegen-units 16 parser_formats "$work/" -- \
     -max_len=4097 -runs=10000 -max_total_time=120 -timeout=5 -rss_limit_mb=1024
 ```
 
@@ -34,4 +34,4 @@ CFLAGS=-O0 ускоряет сборку вспомогательной библ
 CI запускает ту же цель с копией синтетических примеров. Короткий прогон
 контролирует грубые регрессии, не является доказательством безопасности или
 полноты покрытия. Для детерминированных проверок чтения поддерживаются
-также обычные `cargo test parser_compatibility`.
+также обычные `cargo test -p evalvium-engine parser_compatibility`.

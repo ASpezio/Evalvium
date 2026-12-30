@@ -5,7 +5,7 @@ const assert=require("node:assert/strict"),fs=require("node:fs"),os=require("nod
 const {once}=require("node:events"),{chromium}=require("playwright"),pool=require("./audit_smoke_server")();
 const temp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-model-capture-"));
 const out=path.resolve(process.argv[2]||"docs/screenshots"),errors=[],requests=[],agentCalls=[],repeats=new Map();
-const appearance={onboarded:true,look_style:"precision",theme:"precision-light",font_ui:"Golos Text",font_head:"Golos Text",font_size:14.5,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"},concurrency:1,cache_results:false,journal_auto:false,reuse_copies:false};
+const appearance={onboarded:true,ui:{detail_level:"professional"},look_style:"precision",theme:"precision-light",font_ui:"Golos Text",font_head:"Golos Text",font_size:14.5,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"},concurrency:1,cache_results:false,journal_auto:false,reuse_copies:false};
 const grade=(g=4,c=.83)=>({variant:"1",grade:g,grade_confidence:c,completeness:100,tasks:[{n:"1",status:"верно",comment:"Учебная сверка."}],ai_detected:false,ai_evidence:[],ai_confidence:0,rubric:[],errors:[],summary:"Учебный пример проверки."});
 const answer=(message)=>({choices:[{finish_reason:message.tool_calls?"tool_calls":"stop",message:{role:"assistant",...message}}],usage:{prompt_tokens:120,completion_tokens:40,total_tokens:160}});
 const server=http.createServer(async(req,res)=>{

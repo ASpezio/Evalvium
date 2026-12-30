@@ -1,0 +1,4 @@
+# Файлы crates.io и эталонный diff сравниваются побайтно независимо от core.autocrlf.
+src-tauri/vendor/tauri/notification/** -text
+src-tauri/vendor/tauri/single-instance/** -text
+tools/quality/vendor-patches/*.diff -text whitespace=-trailing-space,-space-before-tab

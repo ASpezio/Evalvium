@@ -1,6 +1,6 @@
 [package]
 name = "evalvium"
-version = "3.0.3"
+version = "3.1.0"
 description = "Evalvium — local assignment grading and gradebook"
 authors = ["Spezio"]
 edition = "2021"
@@ -41,9 +41,8 @@ codegen-units = 1
 strip = true
 panic = "unwind"
 
-# Проверки локальных портов используют тот же lock-файл, что и приложение.
+# Приложение, проверенные порты, ядро и стенд разрешаются одним Cargo.lock.
 [workspace]
 resolver = "2"
-members = ["vendor/tauri/single-instance", "vendor/tauri/notification"]
+members = ["src/engine", "../tools/devserver", "vendor/tauri/single-instance", "vendor/tauri/notification"]
 default-members = ["."]
-exclude = ["src/engine"]

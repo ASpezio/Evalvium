@@ -36,7 +36,7 @@
   по длинам только разрешённые типы свойств. Для разбора использованы
   сведения о формате из [документации jetdb](https://github.com/dominion525/jetdb/blob/56f33177e6d3185b3ab364bd776bba0947088134/docs/form-design.md).
   В приложение не добавлены сторонние программы и библиотеки.
-- `cargo test --release --manifest-path tools/devserver/Cargo.toml`:
+- `cargo test --release --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine`:
   проверки повреждённых записей, зацикленных ссылок, неизвестных свойств
   и заглушки ActiveX. `tools/ui_smoke.js` создаёт только синтетические
   байты каталога и макетов (`tools/access_fixture.js`), проверяет путь из

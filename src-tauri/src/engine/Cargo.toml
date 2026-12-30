@@ -1,10 +1,9 @@
 [package]
 name = "evalvium-engine"
-version = "3.0.3"
+version = "3.1.0"
 edition = "2021"
 publish = false
 description = "Переносимое ядро Evalvium для приложения, стенда и тестов"
-workspace = "../../../tools/devserver"
 
 [lib]
 path = "lib.rs"

@@ -11,12 +11,15 @@ export type WorkImage = { id: string, page: number, preview?: boolean, };
 export type Image = { src: string, path?: string, transcript?: string, };
 export type OfficeView = { confirmed: boolean, backend: OfficeBackend, path: string, source_revision: string, };
 export type OfficeRendered = { kind: OfficeKind, app: string, b64: string, };
+export type OfficeLaunch = { confirmed: boolean, path: string, source_revision: string, };
+export type OfficeLaunched = { protected_view: boolean, };
 export interface Commands {
   app_info: { request: NoArgs; response: AppInfo };
   open_path: { request: OpenPath; response: Opened };
   save_text: { request: SaveText; response: Saved };
   work_image: { request: WorkImage; response: Image };
   office_reference_view: { request: OfficeView; response: OfficeRendered };
+  office_open_original: { request: OfficeLaunch; response: OfficeLaunched };
 }
 export type BackendError = string;
 export type Transport = (method: string, payload: object) => Promise<unknown>;

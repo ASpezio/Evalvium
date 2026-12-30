@@ -19,7 +19,7 @@ const {once}=require("node:events"),{chromium}=require("playwright");
   try {
     fake.listen(0,"127.0.0.1");await once(fake,"listening");
     const {base,api}=await servers.server(path.join(tmp,"profile"));
-    await api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"},sound:false,animations:false,active_provider:"p",
+    await api("set_settings",{settings:{onboarded:true,ui:{detail_level:"professional"},updates:{mode:"manual"},sound:false,animations:false,active_provider:"p",
       providers:[{id:"p",kind:"openai",name:"Тестовый провайдер",model:"passport-test",structured:true,base_url:"http://127.0.0.1:"+fake.address().port+"/v1",retries:0}]}});
     const write=(name,body)=>{const f=path.join(tmp,name);fs.writeFileSync(f,body);return f;};
     await api("add_paths",{kind:"tasks",paths:[write("ПР1.txt","Вариант 1\nПосчитайте сумму."),write("Ответы ПР1.txt","Вариант 1\nОтвет: 5.")]});

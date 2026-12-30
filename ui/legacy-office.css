@@ -39,3 +39,7 @@
 .lo-table-wrap{max-width:100%;overflow-x:auto;margin-block:.6em}
 .lo-table{border-collapse:collapse;font:inherit;color:inherit;background:inherit}
 .lo-table td{border:1px solid currentColor;padding:.25em .45em;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;min-width:3ch}
+
+.office-original-action {display:inline-flex;flex-wrap:wrap;align-items:center;gap:.45rem;margin-inline-start:.55rem;}
+.xr-original {margin:0;grid-column:1/-1;}
+.xr-original:empty {display:none;}

@@ -135,7 +135,7 @@ const ExcelReview = (() => {
     return parts.join(" ");
   }
 
-  function attach(body,st,drawSheet) {
+  function attach(body,st,drawSheet,attachOriginal) {
     const bar=$(".dv-fbar",body);
     bar.insertAdjacentHTML("beforeend",`<button type="button" class="btn sm lock-ok" id="xlCompare">${uiTextExcelReview("Сравнить Excel", "Compare Excel files")}</button>`);
     bar.insertAdjacentHTML("afterend",'<div class="xr-inspector" aria-live="polite"></div>');
@@ -143,7 +143,7 @@ const ExcelReview = (() => {
     $("#xlCompare",bar).onclick = () => {
       if (Object.values(st.cells).some(ch=>Object.keys(ch).length))
         return toast(uiTextExcelReview("Сначала сохраните правки или откройте копию: сравниваются файлы с диска.", "Save your edits first or open a copy: the comparison uses files on disk."));
-      openCompare(st.M,st.sheet);
+      openCompare(st.M,st.sheet,attachOriginal);
     };
     info.onclick = e => {
       const btn=e.target.closest("button");
@@ -357,7 +357,7 @@ const ExcelReview = (() => {
     };
   }
 
-  function openCompare(opened,index) {
+  function openCompare(opened,index,attachOriginal) {
     const fromTask=opened.task && !opened.work;
     const books=fromTask ? [opened,null] : [null,opened];
     const titles=[uiTextExcelReview("Эталон", "Reference"),uiTextExcelReview("Работа", "Submission")];
@@ -374,7 +374,8 @@ const ExcelReview = (() => {
       </div>
       <div class="xr-stage">${titles.map((title,i)=>`<section class="xr-pane" aria-label="${title}">
         <div class="xr-files"><b>${title}</b><span class="xr-name"></span>
-          <button type="button" class="btn sm" id="xrFile${i}">${uiTextExcelReview("Выбрать файл", "Choose file")}</button></div>
+          <button type="button" class="btn sm" id="xrFile${i}">${uiTextExcelReview("Выбрать файл", "Choose file")}</button>
+          <div class="office-original-action xr-original"></div></div>
         <label class="xr-sheet">${uiTextExcelReview("Лист", "Sheet")} <select class="select input sm" id="xrSheet${i}"></select></label>
         <div class="xr-scroll" tabindex="0" role="grid" aria-label="${title} ${uiTextExcelReview("· ячейки", "· cells")}"></div>
         <div class="xr-detail" tabindex="0"></div>
@@ -402,6 +403,7 @@ const ExcelReview = (() => {
       previous?.focus({preventScroll:true});
     };
     function key(e) {
+      if (modal.inert || document.querySelector(".ask-veil:not([inert])")) return;
       if (e.key==="Escape") { e.preventDefault(); e.stopPropagation(); close(); }
       if ((e.ctrlKey || e.metaKey) && /^(s|ы)$/i.test(e.key)) { e.stopPropagation(); e.preventDefault(); }
       if (e.key!=="Tab") return;
@@ -464,6 +466,8 @@ const ExcelReview = (() => {
       const name=window.BlindReview?.active() ? uiTextExcelReview("Файл выбран", "File selected") : book?.name || uiTextExcelReview("Книга Excel", "Excel workbook");
       label.textContent=book ? name : uiTextExcelReview("Нет файла", "No file");
       label.title=label.textContent;
+      const original=$(".xr-original",panes[i]); original.replaceChildren();
+      if (book && attachOriginal) attachOriginal(original,book,()=>modal.isConnected && book===books[i]);
       buttons[i].textContent=book ? uiTextExcelReview("Изменить", "Edit") : uiTextExcelReview("Выбрать файл", "Choose file");
       select.innerHTML=`<option disabled value="-1">${uiTextExcelReview("Нет пары", "No match")}</option>`+(book?.sheets || []).map((s,k)=>
         `<option value="${k}">${esc(s.name)}${s.hidden?uiTextExcelReview(" (скрыт)", " (hidden)"):""}</option>`).join("");

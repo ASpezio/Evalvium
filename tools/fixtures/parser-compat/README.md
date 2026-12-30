@@ -6,5 +6,5 @@
 TSV генерируются ограниченно из слов, кавычек, разделителей и разных переводов
 строки; также проверяется обработка нескольких неполных загрузок.
 
-Запуск: `cargo test --manifest-path tools/devserver/Cargo.toml parser_compatibility`.
+Запуск: `cargo test --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine parser_compatibility`.
 Ничего не загружается, не исполняется и не отправляется модели.

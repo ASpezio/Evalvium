@@ -16,6 +16,15 @@ pub(super) fn set_settings(core: &Arc<Core>, p: &Json) -> Result<Json, String> {
     let mut new = p.get("settings").clone();
     new.remove("platform_capabilities");
     new.remove("enterprise_policy");
+    let ui = new.get("ui");
+    if ui.as_obj().iter().any(|(key, _)| key == "detail_level")
+        && !matches!(
+            ui.get("detail_level").as_str(),
+            Some("basic" | "professional")
+        )
+    {
+        return Err("Неизвестный вид интерфейса / Unsupported interface detail level".into());
+    }
     if new.as_obj().iter().any(|(key, _)| key == "ui_language")
         && !matches!(new.get("ui_language").as_str(), Some("en" | "ru"))
     {

@@ -26,6 +26,8 @@ It is designed for both individual submissions and batches of work from multiple
 
 ## Key capabilities
 
+Switch between the **Basic / Professional** interface without changing saved grading settings or the gradebook. The built-in Office view is for quick inspection; open the original in installed Office when needed.
+
 ### <img src="ui/brand/checking.svg" width="32" alt=""> Student work assessment
 
 - **Rubrics and assignment variants.** Custom criteria, reference answers, required sections, formatting rules and configurable assessment parameters.

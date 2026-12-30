@@ -458,6 +458,11 @@ async function checkSubjectLaunch(browser) {
     await page.waitForTimeout(700);
     const empty = await page.$eval("#view", (el) => el.innerText.trim().length === 0);
     if (v === "model") {
+      // Валидация моделей — профессиональный инструмент. Открываем его тем же путём, что преподаватель.
+      await page.click("#setBtn");
+      await page.selectOption("#sInterfaceLevel", "professional");
+      await page.locator('html[data-interface-level="professional"]').waitFor({state:"attached"});
+      await page.click("#drawerClose");
       await page.locator('[data-fold="validation"]').evaluate(el => {el.open = true;});
       await page.fill("#labSubject", "Математика");
       await page.press("#labSubject", "Enter");

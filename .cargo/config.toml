@@ -1,0 +1,3 @@
+# Стенд запускается из корня или tools/devserver. Сохраняем путь его скриптов и smoke-тестов.
+[build]
+target-dir = "tools/devserver/target"

@@ -11,3 +11,5 @@ In **Settings → Appearance**, Precision can follow the Windows setting or stay
 5. AI chat can stay in the main window or be detached from its header. Dictation requires microphone permission; selecting an interface language does not send files to a translation service.
 
 **Check the original layout.** The built-in DOC view recognises table cells but cannot reproduce Word pagination. For a legacy DOC, XLS or PPT, open and save it in the corresponding Microsoft Office application, then select **Office window** to see the visible portion of one window, not the entire document. For supported modern Word/Excel formats use a PDF from the open document; for PowerPoint use a native slide or import an exported PNG. [More about previews and updates (RU)](../NATIVE-REFERENCE-AND-UPDATES.md).
+
+In the **Approximate preview** notice, choose **Open in Word**, **Open in Excel** or **Open in PowerPoint**. When you confirm, the installed application opens the original in Protected View. Without Office you can continue in the built-in viewer; no files or grades are changed.

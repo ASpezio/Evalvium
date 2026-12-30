@@ -115,7 +115,7 @@ version = "2.7.1"
 features = ["build"]
 
 [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.zbus]
-version = "=6.9.0"
+version = "=6.10.0"
 default-features = false
 features = ["default-rt"]
 
@@ -140,6 +140,6 @@ name = "linux_dbus"
 path = "tests/linux_dbus.rs"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies.zbus]
-version = "=6.9.0"
+version = "=6.10.0"
 default-features = false
 features = ["default-rt", "service"]

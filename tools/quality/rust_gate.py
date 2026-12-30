@@ -27,7 +27,7 @@ def formatting():
 
 def lint():
     # Report existing deny-by-default Clippy diagnostics as well; compiler errors still fail.
-    p = subprocess.run(['cargo', 'clippy', '--all-targets', '--locked', '--message-format=json',
+    p = subprocess.run(['cargo', 'clippy', '-p', 'devserver', '-p', 'evalvium-engine', '--all-targets', '--locked', '--message-format=json',
                         '--manifest-path', str(MANIFEST), '--', '--cap-lints', 'warn'], cwd=MANIFEST.parent,
                        stdout=subprocess.PIPE, text=True)
     counts = collections.Counter()
@@ -52,6 +52,8 @@ def lint():
         path = (owner / raw).resolve()
         if not path.is_file():
             path = (MANIFEST.parent / raw).resolve()
+        if not path.is_file() and (ROOT / 'src-tauri' / raw).is_file():
+            path = (ROOT / 'src-tauri' / raw).resolve()
         name = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else span['file_name']
         counts[f'{name} {code}'] += 1
         print(f'{name}:{span["line_start"]}: {code}: {msg["message"]}')

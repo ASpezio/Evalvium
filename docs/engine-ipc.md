@@ -18,12 +18,12 @@
 cargo run --quiet --locked --manifest-path tools/devserver/Cargo.toml -p evalvium-engine --example ipc_types --features ipc-codegen > ui/modules/ipc.d.mts
 npm ci --prefix tools/quality
 npm run --prefix tools/quality typecheck
-cargo test --locked --manifest-path tools/devserver/Cargo.toml
+cargo test --locked --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine
 cargo test --locked --manifest-path tools/devserver/Cargo.toml -p evalvium-engine --lib --features checking-only engine::ipc::tests
 cargo test --locked --manifest-path tools/devserver/Cargo.toml -p evalvium-engine --lib --features journal-only engine::ipc::tests
 ```
 
-Первая команда тестирования запускает и ядро, и стенд. Тест сравнивает сгенерированный TypeScript с файлом в репозитории; компилятор TypeScript проверяет действующий клиент и примеры неправильных вызовов. Пример генерации не запускает Tauri. При обновлении версии синхронизируйте манифест ядра и lock-файлы десктопа, стенда и адаптера парсеров.
+Первая команда тестирования запускает и ядро, и стенд. Тест сравнивает сгенерированный TypeScript с файлом в репозитории; компилятор TypeScript проверяет действующий клиент и примеры неправильных вызовов. Пример генерации не запускает Tauri. При обновлении версии синхронизируйте манифест ядра и общий lock приложения и стенда и отдельный fuzz lock.
 
 Для сравнения времени сборки запустите `python3 tools/quality/compare_core_builds.py <каталог-до> <каталог-после>` на одном незагруженном компьютере с заранее загруженными зависимостями. Команда и профиль одинаковы; временные каталоги сборки удаляются, текущие каталоги разработчика не затрагиваются. «Чистая» означает пустой target, а не очищенный системный файловый кэш. В сравнении всего рабочего пространства учитывается и изменившийся состав тестовых бинарников; результат не измеряет время линковки Tauri или ожидания исполнителя CI.
 

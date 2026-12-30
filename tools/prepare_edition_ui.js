@@ -39,7 +39,7 @@ function prepare(edition, destination) {
     throw Error("node tools/prepare_edition_ui.js checking|journal <папка сборки>");
   const dist = path.resolve(destination);
   const files = new Map();
-  const isModule = name => /^modules\/(?:start|first-run|ipc|desktop-commands|passive-markdown|(?:checking|journal)\/[a-z][a-z0-9-]*)\.mjs$/.test(name);
+  const isModule = name => /^modules\/(?:start|first-run|interface-level|ipc|desktop-commands|passive-markdown|(?:checking|journal)\/[a-z][a-z0-9-]*)\.mjs$/.test(name);
   function add(name) {
     if (!isModule(name) && !/^(?:(?:vendor|fonts|brand)\/)?[\w][\w.-]*$/.test(name)) throw Error("Неверное имя ресурса: " + name);
     const data = fs.readFileSync(path.join(ui,name));
@@ -69,6 +69,7 @@ function prepare(edition, destination) {
   const index = addEntry("index.html");
   if (!files.has("modules/start.mjs")) throw Error("Нет точки входа ES-модулей");
   add("modules/first-run.mjs");
+  add("modules/interface-level.mjs");
   add("modules/ipc.mjs");
   add("modules/desktop-commands.mjs");
   add("modules/passive-markdown.mjs");

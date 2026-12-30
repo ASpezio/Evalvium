@@ -8,7 +8,7 @@
 <pre><code>git clone https://github.com/ASpezio/Evalvium.git
 cd Evalvium
 cargo fetch --locked --manifest-path tools/devserver/Cargo.toml
-cargo test --release --locked --offline --manifest-path tools/devserver/Cargo.toml
+cargo test --release --locked --offline --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine
 $env:EVALVIUM_DATA = Join-Path ([System.IO.Path]::GetTempPath()) ("evalvium-dev-" + [guid]::NewGuid())
 cargo run --release --locked --manifest-path tools/devserver/Cargo.toml -- serve 8790 ui</code></pre>
 <p>Дождитесь строки <code>devserver: http://127.0.0.1:8790</code>, откройте этот адрес в браузере. В безоконном Linux-стенде вместо строки PowerShell выполните <code>export EVALVIUM_DATA="$(mktemp -d)"</code>. Остановите стенд сочетанием <kbd>Ctrl</kbd>+<kbd>C</kbd>. Данные остаются в выбранной папке. Чтобы продолжить с ними, на следующем запуске укажите тот же путь.</p>
@@ -112,8 +112,8 @@ cargo run --release --locked --manifest-path tools/devserver/Cargo.toml -- serve
 <h2 id="test-pyramid">Что запускать перед изменением и после него</h2>
 <p>Сначала воспроизведите конкретный симптом на синтетическом примере, затем запустите минимальный тест и соседние сценарии. Общий зелёный прогон без нового теста не объясняет, почему старая версия ошибалась.</p>
 <table><thead><tr><th scope="col">Уровень</th><th scope="col">Команды или вход</th><th scope="col">Что считать результатом</th></tr></thead><tbody>
-<tr><td>Расчёты и хранение</td><td><code>cargo test --release --locked --manifest-path tools/devserver/Cargo.toml</code></td><td>Все обязательные Rust-тесты зелёные. <code>ignored</code> означает «не запускался», а не «прошёл».</td></tr>
-<tr><td>Узкий тест</td><td><code>cargo test --release --locked --manifest-path tools/devserver/Cargo.toml uninstall_backup_publishes_only_complete_snapshot</code></td><td>Проверьте число запущенных тестов: результат с нулём тестов не подтверждает сценарий.</td></tr>
+<tr><td>Расчёты и хранение</td><td><code>cargo test --release --locked --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine</code></td><td>Все обязательные Rust-тесты зелёные. <code>ignored</code> означает «не запускался», а не «прошёл».</td></tr>
+<tr><td>Узкий тест</td><td><code>cargo test --release --locked --manifest-path tools/devserver/Cargo.toml -p devserver -p evalvium-engine uninstall_backup_publishes_only_complete_snapshot</code></td><td>Проверьте число запущенных тестов: результат с нулём тестов не подтверждает сценарий.</td></tr>
 <tr><td>Состав UI</td><td><code>node tools/test_edition_ui.js</code></td><td>Отдельные сборки действительно исключают ненужные ресурсы; общие файлы на месте, JS парсится.</td></tr>
 <tr><td>Сквозной браузерный тест</td><td>Запущенный пустой devserver, затем <code>node tools/ui_smoke.js http://127.0.0.1:8790</code></td><td>Открываются экраны, отрабатывают события и проверки на тестовых данных. Для снимков добавьте путь к созданной пустой папке последним аргументом.</td></tr>
 <tr><td>Нативное окно и упаковка</td><td><code>tools/windows_edition_smoke.ps1</code>, <code>tools/windows_glass_smoke.ps1</code>, <code>tools/editions_archive_smoke.ps1</code>; порядок вызова и аргументы в workflow</td><td>Проверяются собранные EXE, WebView2 и содержимое инсталлеров; это Windows-ветка, а не имитация в Chromium.</td></tr>

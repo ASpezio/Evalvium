@@ -35,16 +35,20 @@ jobs:
         run: |
           python3 tools/quality/install_ci_tools.py "$RUNNER_TEMP/quality-tools" cargo-audit cargo-deny
           echo "$RUNNER_TEMP/quality-tools" >> "$GITHUB_PATH"
-      - name: RustSec (application, test harness and fuzz target)
+      - name: Reproduce reviewed vendor deltas from verified crates.io archives
+        run: |
+          python3 -m unittest discover -s tools/quality -p test_vendor_diff.py -v
+          python3 tools/quality/vendor_diff.py --emit-dir "$RUNNER_TEMP/vendor-diffs"
+      - name: Keep workspace and headless dependency boundary explicit
+        run: python3 tools/quality/workspace_contract.py
+      - name: RustSec (shared workspace and isolated fuzz target)
         run: |
           cargo audit --file src-tauri/Cargo.lock
-          cargo audit --file tools/devserver/Cargo.lock
           cargo audit --file tools/devserver/fuzz/Cargo.lock
       - name: Enforce approved crate sources (all graphs)
         if: "${{ !cancelled() }}"
         run: |
-          cargo deny --manifest-path src-tauri/Cargo.toml --config tools/quality/deny.toml check sources
-          cargo deny --manifest-path tools/devserver/Cargo.toml --config tools/quality/deny.toml check sources
+          cargo deny --workspace --manifest-path src-tauri/Cargo.toml --config tools/quality/deny.toml check sources
           cargo deny --manifest-path tools/devserver/fuzz/Cargo.toml --config tools/quality/deny.toml check sources
   coverage:
     runs-on: ubuntu-latest
@@ -65,10 +69,10 @@ jobs:
           rustup component add llvm-tools-preview
           python3 ../quality/install_ci_tools.py "$RUNNER_TEMP/quality-tools" cargo-llvm-cov
           export PATH="$RUNNER_TEMP/quality-tools:$PATH"
-          cargo llvm-cov --workspace --locked --lcov --output-path coverage.lcov
+          cargo llvm-cov -p devserver -p evalvium-engine --locked --lcov --output-path coverage.lcov
           grep -q '^DA:' coverage.lcov
           grep -q '^SF:.*src-tauri/src/engine/' coverage.lcov
-          cargo llvm-cov report --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
+          cargo llvm-cov report -p devserver -p evalvium-engine --summary-only | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: core-coverage-lcov
@@ -79,10 +83,12 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - name: Dependabot auto-merge policy (synthetic cases)
         run: python3 tools/quality/test_dependabot_policy.py
       - name: JSDoc contracts for UI modules
+        env:
+          CHECKJS_BASE: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || '' }}
         working-directory: tools/quality
         run: |
           npm ci --ignore-scripts

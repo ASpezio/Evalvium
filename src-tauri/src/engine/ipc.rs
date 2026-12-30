@@ -110,6 +110,14 @@ strings!(OfficeKind {
     Image: "image",
     Pdf: "pdf"
 });
+record!(OfficeLaunch {
+    confirmed: bool,
+    path: String,
+    source_revision: String
+});
+record!(OfficeLaunched {
+    protected_view: bool
+});
 record!(OfficeView {
     confirmed: bool,
     backend: OfficeBackend,
@@ -164,6 +172,7 @@ commands!(
     SaveCmd: "save_text"(SaveText) => Saved,
     ImageCmd: "work_image"(WorkImage) => Image,
     OfficeCmd: "office_reference_view"(OfficeView) => OfficeRendered,
+    OfficeLaunchCmd: "office_open_original"(OfficeLaunch) => OfficeLaunched,
 );
 #[cfg(test)]
 mod tests {
@@ -260,7 +269,11 @@ mod tests {
     #[test]
     fn journal_mode_refuses_new_work_details_before_opening_a_profile() {
         use crate::engine::app_mode::Mode;
-        for method in ["office_reference_view", "review_passports"] {
+        for method in [
+            "office_reference_view",
+            "office_open_original",
+            "review_passports",
+        ] {
             let payload = Json::obj().with("id", "example").with("confirmed", true);
             assert!(Mode::Journal.check(method, &payload).is_err());
             assert!(Mode::Checking.check(method, &payload).is_ok());

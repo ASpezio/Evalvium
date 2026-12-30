@@ -56,6 +56,7 @@
 </details>
 
 <h2 id="быстрый-старт">Быстрый старт</h2>
+<p>В <strong>Настройки → Вид интерфейса</strong> доступны «Базовый» и «Профессиональный». Для новых профилей выбран базовый вид: повседневные действия остаются, технические сведения и расширенные настройки скрыты. Существующие профили сохраняют привычный вид. Переключение не меняет оценки, правила, сохранённые настройки модели и журнал.</p>
 <p>Справочник проекта: <strong>Настройки → О программе → Документация</strong>. Кнопка открывает сайт в браузере. После выгрузки ведомости или журнала появляется окно результата: открыть сохранённый файл, показать в папке или закрыть.</p>
 <p><strong>У меня уже есть журнал в Excel.</strong> Откройте <strong>Журнал группы → Из Excel…</strong>. Сверьте имена, даты и обозначения пропусков в предпросмотре. Если начинаете с нуля, нажмите <strong>Добавить группу</strong> и вставьте список студентов. Для ручного ведения журнала нейросеть не нужна.</p>
 <p><strong>Хочу проверить первую работу.</strong> Возьмите для пробы один учебный файл без персональных данных.</p>
@@ -429,7 +430,7 @@
 <summary><b>Сборка, тесты и установщики Windows</b></summary>
 
 <p>Понадобятся <a href="https://rustup.rs">Rust</a> с целью <code>stable-x86_64-pc-windows-msvc</code> и Visual Studio C++ Build Tools. Для сборки отдельных модулей нужен Node.js, для установщиков также нужен NSIS 3.</p>
-<div id="cb2"><pre><code><span id="cb2-1"><a href="#cb2-1"></a>cargo test <span>--</span>release <span>--</span>manifest-path tools<span>/</span>devserver<span>/</span>Cargo<span>.</span><span>toml</span></span>
+<div id="cb2"><pre><code><span id="cb2-1"><a href="#cb2-1"></a>cargo test -p devserver -p evalvium-engine <span>--</span>release <span>--</span>manifest-path tools<span>/</span>devserver<span>/</span>Cargo<span>.</span><span>toml</span></span>
 <span id="cb2-2"><a href="#cb2-2"></a><span>&amp;</span> <span>&quot;.\Сделать установщик.bat&quot;</span></span></code></pre></div>
 <p><a href="https://github.com/ASpezio/Evalvium/blob/main/tools/make_setup.ps1">Сценарий сборки</a> создаёт в <code>dist</code> три программы и три установщика. Если нужна только полная программа без установщика, запустите <code>Собрать.bat</code>. Для отдельного модуля добавьте к <code>cargo build --release --manifest-path src-tauri/Cargo.toml</code> один флаг: <code>--features journal-only</code> или <code>--features checking-only</code>. <a href="https://github.com/ASpezio/Evalvium/blob/main/.github/workflows/release.yml">GitHub Actions</a> проверяет состав и размер файлов перед публикацией.</p>
 </details>

@@ -105,7 +105,7 @@ version = "1"
 features = ["rt-multi-thread"]
 
 [target.'cfg(target_os = "linux")'.dependencies.zbus]
-version = "=6.9.0"
+version = "=6.10.0"
 default-features = false
 features = ["default-rt", "service"]
 

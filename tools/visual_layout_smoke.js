@@ -38,7 +38,7 @@ module.exports = async function visualLayout(browser, _base, shots) {
     const group = "ИС-99", student = "Лесовикова Марфа";
     const file = path.join(dir, student + " ПР1_практическая_работа_по_информационным_технологиям.txt");
     fs.writeFileSync(file, "Учебная работа");
-    await api("set_settings", { settings: { onboarded: true, updates: { mode: "manual" },
+    await api("set_settings", { settings: { onboarded: true, ui: {detail_level: "professional"}, updates: { mode: "manual" },
       font_size: 18, look_style: "brutal", sound: false, animations: false, half_grades: true } });
     await api("journal_roster", { group, names: [student] });
     await api("journal_topic", { group, code: "ПР1", action: "set", topic: { kind: "work", title: "Работа с таблицами" } });

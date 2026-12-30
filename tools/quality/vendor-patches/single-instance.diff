@@ -1,0 +1,425 @@
+file Cargo.toml
+  upstream 6de6ad77122cda3dee8dba7d386f776c88e13bf5d880484250d23239a0332423
+  vendor   d7c1defca6ddeff3b09697f5d6d25848f17f7ed025a3195548ddf15b934f6ad8
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -100,8 +100,14 @@
+ features = ["test"]
+ default-features = false
+ 
++[target.'cfg(target_os = "linux")'.dependencies.tokio]
++version = "1"
++features = ["rt-multi-thread"]
++
+ [target.'cfg(target_os = "linux")'.dependencies.zbus]
+-version = "5.9"
++version = "=6.10.0"
++default-features = false
++features = ["default-rt", "service"]
+ 
+ [target.'cfg(target_os = "windows")'.dependencies.windows-sys]
+ version = "0.61"
+file README.md
+  upstream 4f42b3fd691c18b73c2c9327fd4e865467e63da1e51efbb49e66d558c5c838a5
+  vendor   0e7a02b7296de9d13f74832c237f7831a241c37f4e96c3d806ec95ab37c39a95
+--- a/README.md
++++ b/README.md
+@@ -59,6 +59,8 @@
+ 
+ Note that currently, plugins run in the order they were added in to the builder, so make sure that this plugin is registered first.
+ 
++On Linux the callback runs on the thread that serves the plugin's D-Bus connection. Don't call blocking `zbus`-based APIs (such as `notify-rust`'s `Notification::show`) or `tauri_plugin_single_instance::destroy` from it; spawn a thread for that work instead. The [crate documentation](https://docs.rs/tauri-plugin-single-instance/latest/tauri_plugin_single_instance/#linux) lists what the callback can and can't do.
++
+ ## Usage with Flatpak/Snap
+ 
+ If you use Flatpak/Snap to publish your package and your Tauri identifier doesn't match the package id, set the `DBUS_ID` variable using the builder for the plugin, look at example.
+file src/lib.rs
+  upstream b1f2ae5569f04b1266b3c2293596476c37572373d11a4789e188af9fc274fbe2
+  vendor   941ec58ea212cb4f2e35ad04430d98904a9f48eed2d01a6fb79a8085ebb3534b
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,6 +8,53 @@
+ //!
+ //! - **semver**: Allows the app with SemVer incompatible versions to run alongside each other.
+ //! - **deep-link**: Trigger [`tauri-plugin-deep-link`](https://crates.io/crates/tauri-plugin-deep-link) event before invoking the single-instance callback.
++//!
++//! ## Linux
++//!
++//! The plugin owns a name on the D-Bus session bus, and a second instance calls a method on it.
++//! The callback runs inside that method call, on the thread that serves the plugin's D-Bus
++//! connection, and the second instance waits for it to return before it exits.
++//!
++//! In the callback you can use the app handle as usual (emit events, show and focus windows, use
++//! state, show a notification with `tauri-plugin-notification`), spawn tasks and threads, and
++//! call [`tauri::async_runtime::block_on`].
++//!
++//! In the callback you can't:
++//!
++//! - call a blocking API built on `zbus`, such as `zbus::block_on` or `notify-rust`'s
++//!   `Notification::show`. It panics, the second instance gets no answer and keeps waiting.
++//! - call [`destroy`]. It waits for a reply that only the thread it is on can read, so it never
++//!   returns.
++//!
++//! Both happen to work when some crate in the app enables zbus's `tokio` feature (`ashpd` does by
++//! default), because the connection then runs on Tauri's async runtime. Don't rely on that: do
++//! such work on another thread instead, which works in every build.
++//!
++//! ```
++//! fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
++//!     tauri_plugin_single_instance::init(|app, _argv, _cwd| {
++//!         let app = app.clone();
++//!         std::thread::spawn(move || {
++//!             // blocking D-Bus calls are fine here, and so is releasing the lock
++//!             tauri_plugin_single_instance::destroy(&app);
++//!         });
++//!     })
++//! }
++//! ```
++//!
++//! The second instance then exits as soon as the callback returns, without waiting for that work.
++//! There is no way to keep it waiting for work that has to happen off the callback's thread.
++//!
++//! Two more limits:
++//!
++//! - When zbus's `tokio` feature is enabled and you pass a current-thread runtime to
++//!   [`tauri::async_runtime::set`], a thread of its own must drive that runtime. If the thread
++//!   that builds the app drives it, as under `#[tokio::main(flavor = "current_thread")]`, the app
++//!   hangs while the plugin is set up. Use a multi-thread runtime, or keep Tauri's default one.
++//!   Don't call [`destroy`] from a task of such a runtime either.
++//! - A session bus with a `unixexec:` address (one reached through a helper program such as
++//!   `systemd-stdio-bridge`) is not supported. The plugin logs a warning and every instance starts
++//!   normally, as when there is no session bus.
+ 
+ #![doc(
+     html_logo_url = "https://github.com/tauri-apps/tauri/raw/dev/app-icon.png",
+@@ -45,6 +92,9 @@
+ /// forwarded to [`tauri-plugin-deep-link`](https://crates.io/crates/tauri-plugin-deep-link)
+ /// before `f` runs.
+ ///
++/// On Linux `f` must not call blocking `zbus`-based APIs or [`destroy`]; see the
++/// [crate documentation](crate#linux).
++///
+ /// The second instance never reaches [`tauri::Builder::run`]: it hands its arguments and working
+ /// directory off to the first instance and exits immediately.
+ pub fn init<R: Runtime, F: FnMut(&AppHandle<R>, Vec<String>, String) + Send + Sync + 'static>(
+@@ -63,6 +113,9 @@
+ /// before terminating the process through means that skip [`AppHandle::cleanup_before_exit`], such
+ /// as [`std::process::exit`], so a future instance of the app isn't mistaken for a still-running
+ /// one.
++///
++/// On Linux, don't call this from the single-instance callback, where it never returns. Spawn a
++/// thread for it there; see the [crate documentation](crate#linux).
+ pub fn destroy<R: Runtime, M: Manager<R>>(manager: &M) {
+     if let Some(lock) = manager.try_state::<InstanceLockId>() {
+         let _ = manager.resources_table().close(lock.0);
+@@ -112,6 +165,9 @@
+ 
+     /// Function to call when a secondary instance was opened by the user and killed by the plugin.
+     /// If the `deep-link` feature is enabled, the plugin triggers the deep-link plugin before executing the callback.
++    ///
++    /// On Linux the callback must not call blocking `zbus`-based APIs or [`destroy`]; see the
++    /// [crate documentation](crate#linux).
+     pub fn callback<F: FnMut(&AppHandle<R>, Vec<String>, String) + Send + Sync + 'static>(
+         mut self,
+         mut f: F,
+file src/platform_impl/linux.rs
+  upstream d42465721642f4ed5a7e9dae76a60c0ec534274eee4cfaffc4a5f9d713fb248f
+  vendor   034f9685b2c213fe44d8f2e15c283c87ac25d77590c0fc58d8a1b6c5fbfccd67
+--- a/src/platform_impl/linux.rs
++++ b/src/platform_impl/linux.rs
+@@ -5,26 +5,55 @@
+ #[cfg(feature = "semver")]
+ use crate::semver_compat::semver_compat_string;
+ 
++use std::{future::Future, thread};
++
+ use crate::{SingleInstanceCallback, manage_instance_lock};
+ use tauri::{
+     AppHandle, Resource, Runtime,
+     plugin::{self, TauriPlugin},
+ };
+-use zbus::{blocking::Connection, interface, names::WellKnownName};
++use tokio::runtime::{Handle, RuntimeFlavor};
++use zbus::{Connection, ObjectPath, connection, interface, names::WellKnownName};
++
++/// Runs `future` on Tauri's async runtime. A connection built in it keeps being served after this
++/// returns: on Tauri's runtime when zbus's `tokio` feature is enabled anywhere in the app, and on
++/// zbus's own runtime otherwise. Unlike `zbus::block_on`, this works with either feature. The
++/// short-lived thread is there because [`tauri::async_runtime::block_on`] panics on a thread that
++/// is already inside a Tokio runtime.
++fn block_on<F: Future + Send>(future: F) -> F::Output
++where
++    F::Output: Send,
++{
++    thread::scope(|scope| {
++        let thread = scope.spawn(|| tauri::async_runtime::block_on(future));
++        // The future may need the runtime's workers, such as for the task that reads the
++        // connection's replies, while this thread could be the only one.
++        block_in_place(|| thread.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
++    })
++}
++
++/// Tells Tokio that `f` may block when this thread is a worker of a multi-thread runtime, which
++/// hands the worker's other duties, such as polling for I/O, to another thread in the meantime.
++fn block_in_place<T>(f: impl FnOnce() -> T) -> T {
++    match Handle::try_current() {
++        Ok(handle) if handle.runtime_flavor() == RuntimeFlavor::MultiThread => {
++            tokio::task::block_in_place(f)
++        }
++        _ => f(),
++    }
++}
+ 
+ /// Owns the D-Bus name, released when the app exits (see [`crate::destroy`]).
+ struct InstanceLock {
+     connection: Connection,
+-    name: String,
++    name: WellKnownName<'static>,
+ }
+ 
+ impl Resource for InstanceLock {}
+ 
+ impl Drop for InstanceLock {
+     fn drop(&mut self) {
+-        if let Ok(name) = WellKnownName::try_from(self.name.as_str()) {
+-            let _ = self.connection.release_name(name);
+-        }
++        let _ = block_on(self.connection.release_name(&self.name));
+     }
+ }
+ 
+@@ -36,7 +65,9 @@
+ #[interface(name = "org.SingleInstance.DBus")]
+ impl<R: Runtime> SingleInstanceDBus<R> {
+     fn execute_callback(&mut self, argv: Vec<String>, cwd: String) {
+-        (self.callback)(&self.app_handle, argv, cwd);
++        // The callback runs in a task on Tauri's runtime, or on zbus's own runtime when zbus's
++        // `tokio` feature is not enabled.
++        block_in_place(|| (self.callback)(&self.app_handle, argv, cwd));
+     }
+ }
+ 
+@@ -60,58 +91,51 @@
+                 dbus_path = format!("/{dbus_path}");
+             }
+ 
++            // Checked here so that an invalid `dbus_id` fails setup rather than reading as a
++            // missing bus, since the connection builder reports both from `build()`.
++            let name = WellKnownName::try_from(dbus_name)?;
++            let path = ObjectPath::try_from(dbus_path)?;
++
+             let single_instance_dbus = SingleInstanceDBus {
+                 callback,
+                 app_handle: app.clone(),
+             };
+ 
+-            let builder = match zbus::blocking::connection::Builder::session() {
+-                Ok(builder) => builder,
+-                Err(error) => {
+-                    tracing::warn!(
+-                        "single-instance: invalid D-Bus session address, launching normally: {error}"
+-                    );
+-                    return Ok(());
+-                }
+-            };
+-
+-            match builder
+-                .name(dbus_name.as_str())?
+-                .replace_existing_names(false)
+-                .allow_name_replacements(false)
+-                .serve_at(dbus_path.as_str(), single_instance_dbus)?
+-                .build()
+-            {
++            match block_on(
++                connection::Builder::session()
++                    .name(&name)
++                    .replace_existing_names(false)
++                    .allow_name_replacements(false)
++                    .serve_at(&path, single_instance_dbus)
++                    .build(),
++            ) {
+                 Ok(connection) => {
+-                    manage_instance_lock(
+-                        app,
+-                        InstanceLock {
+-                            connection,
+-                            name: dbus_name,
+-                        },
+-                    );
++                    manage_instance_lock(app, InstanceLock { connection, name });
+                 }
+                 Err(zbus::Error::NameTaken) => {
+-                    let connection = Connection::session()?;
+-                    connection
+-                        .call_method(
+-                            Some(dbus_name.as_str()),
+-                            dbus_path.as_str(),
+-                            Some("org.SingleInstance.DBus"),
+-                            "ExecuteCallback",
+-                            &(
+-                                std::env::args_os()
+-                                    .map(|arg| arg.to_string_lossy().into_owned())
+-                                    .collect::<Vec<String>>(),
+-                                std::env::current_dir()
+-                                    .unwrap_or_default()
+-                                    .to_string_lossy()
+-                                    .as_ref(),
+-                            ),
+-                        )
+-                        .map_err(|error| {
+-                            format!("failed to forward arguments to the running instance: {error}")
+-                        })?;
++                    block_on(async {
++                        Connection::session()
++                            .await?
++                            .call_method(
++                                Some(&name),
++                                &path,
++                                Some("org.SingleInstance.DBus"),
++                                "ExecuteCallback",
++                                &(
++                                    std::env::args_os()
++                                        .map(|arg| arg.to_string_lossy().into_owned())
++                                        .collect::<Vec<String>>(),
++                                    std::env::current_dir()
++                                        .unwrap_or_default()
++                                        .to_string_lossy()
++                                        .as_ref(),
++                                ),
++                            )
++                            .await
++                    })
++                    .map_err(|error| {
++                        format!("failed to forward arguments to the running instance: {error}")
++                    })?;
+                     // Exit successfully only after the primary accepted the arguments.
+                     app.cleanup_before_exit();
+                     std::process::exit(0);
+file tests/dbus_errors.rs
+  upstream e7bf4fe7ae2c4e94766e2fc74e85dd2e436e9220bac6a0d429f8dd228c95e912
+  vendor   723ed858fdf5e27ccc4a77ecedfacc3738709d483a4d4fcebb030c368c3a8cb1
+--- a/tests/dbus_errors.rs
++++ b/tests/dbus_errors.rs
+@@ -143,14 +143,14 @@
+     let name = format!("{id}.SingleInstance");
+     let path = format!("/{}", name.replace('.', "/"));
+     let (tx, rx) = mpsc::channel();
+-    let owner = zbus::blocking::connection::Builder::session()
+-        .unwrap()
+-        .name(name.as_str())
+-        .unwrap()
+-        .serve_at(path.as_str(), RejectCallback(tx))
+-        .unwrap()
+-        .build()
+-        .unwrap();
++    // Built on Tauri's runtime, which keeps serving the connection once `block_on` returns.
++    let owner = tauri::async_runtime::block_on(
++        zbus::connection::Builder::session()
++            .name(name.as_str())
++            .serve_at(path.as_str(), RejectCallback(tx))
++            .build(),
++    )
++    .unwrap();
+     let failure = assert_setup_error(TestChild::spawn(&id, &address).wait());
+     assert!(failure.contains("test primary rejected delivery"));
+     rx.recv_timeout(Duration::from_secs(1)).unwrap();
+file tests/instance_lock.rs
+  upstream f434e175ef4ae6c3ecf569d2cc21f0cd565e2663eb0db1d6e12105b7378e8a64
+  vendor   d8197229362a289bd15e66fc790be4c75965012df8b9f36f528cfbb0c582ee53
+--- a/tests/instance_lock.rs
++++ b/tests/instance_lock.rs
+@@ -216,3 +216,94 @@
+     // `App::run` cleans up after the exit event.
+     assert_started(launch_second_instance(&identifier), &forwarded);
+ }
++
++/// Tauri's runtime is set up once per process, so each case runs in a process of its own: the
++/// default runtime with a single worker, as on a machine with one CPU, and a current-thread
++/// runtime passed to [`tauri::async_runtime::set`].
++#[cfg(target_os = "linux")]
++#[test]
++#[ignore = "needs a D-Bus session bus"]
++fn other_runtimes() {
++    const RUNTIME_ENV: &str = "TAURI_SINGLE_INSTANCE_TEST_RUNTIME";
++    let Ok(runtime) = env::var(RUNTIME_ENV) else {
++        for runtime in ["one-worker", "current-thread"] {
++            let output = Command::new(env::current_exe().unwrap())
++                .args(["--ignored", "--exact", "other_runtimes", "--nocapture"])
++                .env(RUNTIME_ENV, runtime)
++                .env("TOKIO_WORKER_THREADS", "1")
++                .output()
++                .unwrap();
++            assert!(output.status.success(), "{runtime}: {output:?}");
++        }
++        return;
++    };
++    // Fails rather than hangs on a deadlock.
++    thread::spawn(|| {
++        thread::sleep(Duration::from_secs(60));
++        eprintln!("timed out");
++        std::process::exit(1);
++    });
++    if runtime == "current-thread" {
++        let runtime = tokio::runtime::Builder::new_current_thread()
++            .enable_all()
++            .build()
++            .unwrap();
++        tauri::async_runtime::set(runtime.handle().clone());
++        thread::spawn(move || runtime.block_on(std::future::pending::<()>()));
++    }
++
++    let identifier = unique_identifier();
++    let (app, forwarded) = primary(&identifier);
++    assert_forwarded(launch_second_instance(&identifier), &forwarded);
++
++    if runtime == "one-worker" {
++        // As in an async command, which holds the only worker while the name is released.
++        let app = app.handle().clone();
++        tauri::async_runtime::block_on(tauri::async_runtime::spawn(async move {
++            tauri_plugin_single_instance::destroy(&app);
++        }))
++        .unwrap();
++    } else {
++        tauri_plugin_single_instance::destroy(&app);
++    }
++    assert_started(launch_second_instance(&identifier), &forwarded);
++}
++
++/// What the crate documentation tells apps to do with work the callback itself cannot do on
++/// Linux: a blocking D-Bus call and [`tauri_plugin_single_instance::destroy`], on another thread.
++#[cfg(target_os = "linux")]
++#[test]
++#[ignore = "needs a D-Bus session bus"]
++fn callback_hands_off_blocking_work() {
++    let identifier = unique_identifier();
++    let (tx, forwarded) = mpsc::channel();
++    let mut context = mock_context(noop_assets());
++    context.config_mut().identifier = identifier.clone();
++    let _app = mock_builder()
++        .plugin(tauri_plugin_single_instance::init(move |app, args, cwd| {
++            let (app, tx) = (app.clone(), tx.clone());
++            thread::spawn(move || {
++                zbus::block_on(async {
++                    zbus::Connection::session()
++                        .await
++                        .unwrap()
++                        .call_method(
++                            Some("org.freedesktop.DBus"),
++                            "/org/freedesktop/DBus",
++                            Some("org.freedesktop.DBus"),
++                            "GetId",
++                            &(),
++                        )
++                        .await
++                        .unwrap();
++                });
++                tauri_plugin_single_instance::destroy(&app);
++                let _ = tx.send((args, cwd));
++            });
++        }))
++        .build(context)
++        .unwrap();
++
++    assert_forwarded(launch_second_instance(&identifier), &forwarded);
++    assert_started(launch_second_instance(&identifier), &forwarded);
++}

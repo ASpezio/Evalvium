@@ -36,7 +36,7 @@ jobs:
           from pathlib import Path
           rules = {
               'cargo-routine': ({'tempfile','tauri-plugin-dialog','tauri-plugin-notification','tauri-plugin-single-instance'},
-                               {f'{d}/Cargo.{s}' for d in ('src-tauri','tools/devserver','tools/devserver/fuzz') for s in ('toml','lock')}),
+                               {f'{d}/Cargo.{s}' for d in ('src-tauri','tools/devserver/fuzz') for s in ('toml','lock')}),
               'quality-routine': ({'typescript'}, {'tools/quality/package.json','tools/quality/package-lock.json'}),
           }
           deps = json.loads(os.environ['UPDATES'] or '[]')

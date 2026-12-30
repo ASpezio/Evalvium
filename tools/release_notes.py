@@ -38,6 +38,11 @@ def release_notes(root: Path) -> str:
     engine_locked = [p["version"] for p in locked if p["name"] == engine["name"] and "source" not in p]
     if engine["version"] != version or engine_locked != [version]:
         raise ValueError("Версия ядра отличается от версии выпуска; проверьте его манифест и lock-файл приложения")
+    with (root / "tools/devserver/Cargo.toml").open("rb") as src:
+        stand = tomllib.load(src)["package"]
+    stand_locked = [p["version"] for p in locked if p["name"] == stand["name"] and "source" not in p]
+    if stand["version"] != version or stand_locked != [version]:
+        raise ValueError("Версия стенда отличается от версии выпуска или общего Cargo.lock")
     tauri = json.loads((app / "tauri.conf.json").read_text(encoding="utf-8"))
     if versions != [version] or tauri["version"] != version:
         raise ValueError("Версии Cargo.toml, Cargo.lock и tauri.conf.json не совпадают")

@@ -39,6 +39,7 @@ pub fn defaults() -> Json {
             ]),
         )
         .with("ui_language", "ru")
+        .with("ui", Json::obj().with("detail_level", "basic"))
         .with("active_provider", "lmstudio")
         .with("mode", "direct")
         .with("concurrency", 1)
@@ -195,6 +196,17 @@ pub fn complete_saved_appearance(saved: &mut Json) {
 
 pub fn merge_profile(saved: &Json) -> Json {
     let mut saved = saved.clone();
+    // Первое открытие с диска не должно скрывать привычные инструменты после обновления.
+    if matches!(saved, Json::Obj(_)) {
+        let mut ui = saved.get("ui").clone();
+        if ui.is_null() || matches!(ui, Json::Obj(_)) {
+            if ui.is_null() { ui = Json::obj(); }
+            if !matches!(ui.get("detail_level").as_str(), Some("basic" | "professional")) {
+                ui.set("detail_level", "professional");
+            }
+            saved.set("ui", ui);
+        }
+    }
     complete_saved_appearance(&mut saved);
     merge(&defaults(), &saved)
 }
@@ -202,6 +214,19 @@ pub fn merge_profile(saved: &Json) -> Json {
 #[cfg(test)]
 mod appearance_defaults_tests {
     use super::*;
+    #[test]
+    fn interface_level_defaults_preserve_pre_upgrade_settings() {
+        assert_eq!(merge_profile(&Json::Null).get("ui").get("detail_level").as_str(), Some("basic"));
+        let saved = Json::obj().with("extra_instructions", "test").with("ui", Json::obj().with("glass_percent", 17));
+        let existing = merge_profile(&saved);
+        assert_eq!(existing.get("ui").get("detail_level").as_str(), Some("professional"));
+        for level in ["basic", "professional"] {
+            let next = merge(&existing, &Json::obj().with("ui", Json::obj().with("detail_level", level)));
+            assert_eq!(next.get("ui").get("glass_percent"), &Json::from(17));
+            assert_eq!(next.get("extra_instructions"), saved.get("extra_instructions"));
+            assert_eq!(merge_profile(&next).get("ui"), next.get("ui"));
+        }
+    }
     #[test]
     fn new_profile_precision_existing_profiles_keep_their_appearance() {
         let fresh=merge_profile(&Json::Null);

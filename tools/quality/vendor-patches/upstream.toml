@@ -1,0 +1,9 @@
+[ports.notification]
+crate = "tauri-plugin-notification"
+version = "2.8.1"
+sha256 = "14a226bfb8189ec4ab2c1936e66330ad06c44d9f6c54a674338208491dee177f"
+
+[ports.single-instance]
+crate = "tauri-plugin-single-instance"
+version = "2.5.5"
+sha256 = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"

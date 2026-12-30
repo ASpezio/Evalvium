@@ -1,6 +1,6 @@
 file Cargo.toml
   upstream f4271e6dc630a335c4e8763d831ec89392b0a6f88e85a026ab1a9f23cbc30b3b
-  vendor   06a523a000a1b42fbc3f464ea9f3e49180bf94902a770470661b6887231d2c3f
+  vendor   18b4f5c188b3488d7cd29684e540b92f0d0a5f49c8f2905a826241ff9df0aed8
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -107,7 +107,7 @@
@@ -17,7 +17,7 @@ file Cargo.toml
  
  [target.'cfg(any(target_os = "linux", target_os = "dragonfly", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))'.dependencies.zbus]
 -version = "5"
-+version = "=6.9.0"
++version = "=6.10.0"
 +default-features = false
 +features = ["default-rt"]
  
@@ -43,7 +43,7 @@ file Cargo.toml
 +path = "tests/linux_dbus.rs"
 +
 +[target.'cfg(target_os = "linux")'.dev-dependencies.zbus]
-+version = "=6.9.0"
++version = "=6.10.0"
 +default-features = false
 +features = ["default-rt", "service"]
 file src/desktop.rs

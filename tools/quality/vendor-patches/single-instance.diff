@@ -1,6 +1,6 @@
 file Cargo.toml
   upstream 6de6ad77122cda3dee8dba7d386f776c88e13bf5d880484250d23239a0332423
-  vendor   ed6f5410610ce7df634f9800c2f1cafd09c06607599ce3e119824fb17da21f71
+  vendor   d7c1defca6ddeff3b09697f5d6d25848f17f7ed025a3195548ddf15b934f6ad8
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -100,8 +100,14 @@
@@ -13,7 +13,7 @@ file Cargo.toml
 +
  [target.'cfg(target_os = "linux")'.dependencies.zbus]
 -version = "5.9"
-+version = "=6.9.0"
++version = "=6.10.0"
 +default-features = false
 +features = ["default-rt", "service"]
  

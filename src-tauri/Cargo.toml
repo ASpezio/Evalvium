@@ -23,7 +23,7 @@ tauri-plugin-single-instance = { version = "=2.5.5", path = "vendor/tauri/single
 ureq = "3"
 
 webview2-com = "=0.39.1"
-windows = "0.62"
+windows = "0.101"
 
 [features]
 embedded-pdfium = ["evalvium-engine/embedded-pdfium"]

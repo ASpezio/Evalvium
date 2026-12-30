@@ -23,7 +23,7 @@ async function waitDone(api,id){for(let i=0;i<120;i++){let w=(await api("state")
  const scope=t.sets[0].id;
  const w=await api("add_paths",{kind:"works",group:"QA group",semester:"1",code:scope,paths:[work]});const id=w.works[0].id;
  const url=`http://127.0.0.1:${provider.address().port}/v1`;
- await api("set_settings",{settings:{onboarded:true,ui_language:"en",updates:{mode:"manual"},sound:false,animations:false,mode:"direct",links:{enabled:false},active_provider:"fixture",providers:[{id:"fixture",kind:"llamacpp",base_url:url,model:"fixture-final",retries:0,num_ctx:16000}],ai_assist:{style:"strict",economy:true,draft_provider:"fixture",draft_model:"fixture-draft"}}});
+ await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,ui_language:"en",updates:{mode:"manual"},sound:false,animations:false,mode:"direct",links:{enabled:false},active_provider:"fixture",providers:[{id:"fixture",kind:"llamacpp",base_url:url,model:"fixture-final",retries:0,num_ctx:16000}],ai_assist:{style:"strict",economy:true,draft_provider:"fixture",draft_model:"fixture-draft"}}});
  await api("course_assist_add",{scope,name:"Synthetic lecture.pdf",pages:[{page:7,text:"Calibrate thermometer before measuring temperature. Compare repeated observations and record uncertainty in the table."}]});
  await api("course_assist_save_template",{title:"Fixture template",tags:["synthetic"],prompt:"Verify measurements",rubric:{items:[{name:"Accuracy",desc:"Check units against provided measurement",max:3}]}});
  assert.equal((await api("course_assist_state")).library.length,1);

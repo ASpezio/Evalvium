@@ -20,24 +20,26 @@ const AppModules = (() => {
   const checking = () => current() !== "journal";
   const journal = () => current() !== "checking";
   const full = () => current() === "full";
-  const allowed = view => Object.hasOwn(VIEWS,view) && (view === "journal" ? journal() : checking());
+  const allowed = view => Object.hasOwn(VIEWS,view) && (view !== "mcplog" || settings().ui?.detail_level !== "basic") && (view === "journal" ? journal() : checking());
   function home() {
     if (!checking()) return "journal";
     /* @edition checking */
     const st = S.state;
     if (!st.tasks.length && !st.works.some(w => w.free_check)) return "tasks";
-    return !st.works.length ? "works" : !activeProvider()?.model ? "model" : "check";
+    return !st.works.length ? "works" : !activeProvider()?.model && settings().ui?.detail_level !== "basic" ? "model" : "check";
     /* @end */
   }
   function rail() {
     const mode = current();
     const language = typeof PVI18n === "undefined" ? "ru" : PVI18n.getLanguage();
-    if (document.body.dataset.appMode === mode && document.body.dataset.railLanguage === language) return;
+    const level = settings().ui?.detail_level === "basic" ? "basic" : "professional";
+    if (document.body.dataset.appMode === mode && document.body.dataset.railLanguage === language && document.body.dataset.railLevel === level) return;
+    document.body.dataset.railLevel = level;
     document.body.dataset.railLanguage = language;
     document.body.dataset.appMode = mode;
     let number = 0;
     for (const step of $$("#steps .step")) {
-      step.hidden = !allowed(step.dataset.view);
+      step.hidden = !allowed(step.dataset.view) || (level === "basic" && step.dataset.view === "model");
       if (!step.hidden) $(".step-n", step).textContent = ++number;
     }
     $("#steps").setAttribute("aria-label", checking() ? uiTextAppModes("Шаги", "Steps") : uiTextAppModes("Журнал", "Gradebook"));
@@ -48,12 +50,12 @@ const AppModules = (() => {
     moveRibbon();
   }
   function section() {
-    if (fixed) return `<div class="set-sec" id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
+    if (fixed) return `<div class="set-sec" data-professional-only id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
       <b>${options()[fixed][0]}</b><p class="small">${options()[fixed][1]}</p>
       <p class="small muted">${uiTextAppModes("Для переключения модулей установите полную версию приложения.", "Install the full edition to switch between modules.")}</p>
     </div>`;
     /* @edition full */
-    return `<div class="set-sec" id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
+    return `<div class="set-sec" data-professional-only id="sModules"><h3>${uiTextAppModes("Модули", "Modules")}</h3>
       <label class="field"><span>${uiTextAppModes("Режим работы", "App mode")}</span>
       <select class="select input" id="sMode">${Object.entries(options()).map(([id, [name]]) =>
         `<option value="${id}" ${current() === id ? "selected" : ""}>${name}</option>`).join("")}</select></label>

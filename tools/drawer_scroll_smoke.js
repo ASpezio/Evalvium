@@ -12,7 +12,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), "evalvium-panel-"));
     fs.writeFileSync(work, "Пример текста документа.\n".repeat(150));
     await api("add_paths", {kind:"works",paths:[work],free_check:true});
     for (const theme of ["precision-light","precision-dark"]) {
-      await api("set_settings", {settings:{onboarded:true,look_style:"precision",theme,updates:{mode:"manual"},sound:false,animations:false,ui_language:"ru"}});
+      await api("set_settings", {settings:{ui:{detail_level:"professional"},onboarded:true,look_style:"precision",theme,updates:{mode:"manual"},sound:false,animations:false,ui_language:"ru"}});
       // Уменьшенная логическая область при том же физическом размере экрана и более крупном масштабе.
       for (const [width, height, dpr] of [[1440,900,1],[960,600,1.5],[720,450,2]]) {
         const page = await browser.newPage({viewport:{width,height},deviceScaleFactor:dpr,reducedMotion:"reduce"});

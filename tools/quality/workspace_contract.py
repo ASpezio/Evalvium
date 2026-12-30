@@ -27,7 +27,7 @@ def require(ok, message):
 
 
 def main():
-    packages = {"evalvium", "devserver", "evalvium-engine", "tauri-plugin-notification", "tauri-plugin-single-instance"}
+    packages = {"evalvium", "evalvium-local-asr", "devserver", "evalvium-engine", "tauri-plugin-notification", "tauri-plugin-single-instance"}
     require(not (STAND / "Cargo.lock").exists(), "Стенд не должен иметь свой Cargo.lock")
     for cwd, manifest in [(ROOT, "tools/devserver/Cargo.toml"), (STAND, "Cargo.toml"), (HOST, "Cargo.toml")]:
         result = metadata(cwd, manifest)
@@ -42,7 +42,7 @@ def main():
         graph = cargo(STAND, "tree", "--locked", "-p", pkg, "--target", "all", "--edges", "normal,build",
                       "--prefix", "none", "--format", "{p}")
         names = {line.split(" ", 1)[0] for line in graph.splitlines() if line}
-        require("evalvium-engine" in names and not any(n == "tauri" or n.startswith("tauri-") or n == "evalvium" for n in names),
+        require("evalvium-engine" in names and not any(n == "tauri" or n.startswith("tauri-") or n in {"evalvium","tinyasr","evalvium-local-asr"} for n in names),
                 f"{pkg}: headless код получил зависимость от настольной оболочки")
     # Защитить проверенное ребро Windows-графа при слиянии ранее отдельных резолвов.
     lock = tomllib.loads((HOST / "Cargo.lock").read_text())["package"]

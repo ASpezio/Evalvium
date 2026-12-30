@@ -305,7 +305,7 @@ async function acknowledgeMic(arm){
  if(arm?.ticket)try{await api("mic_acquired",{ticket:arm.ticket});}
  catch(e){err(uiTextChat("Доступ получен на этот раз, но разрешение не удалось запомнить: ", "Access was granted this time, but the permission could not be saved: ")+e);}
 }
-function speechMode(s){if(s.mode==="web")return "web";if(s.mode==="windows")return hostPlatform==="windows"?"windows":"setup";return s.url&&s.model?"api":"setup";}
+function speechMode(s){if(s.mode==="tinyasr")return "tinyasr";if(s.mode==="web")return "web";if(s.mode==="windows")return hostPlatform==="windows"?"windows":"setup";return s.url&&s.model?"api":"setup";}
 function micProblem(e){
  const help={NotAllowedError:(hostPlatform==="windows"?uiTextChat("Микрофон не разрешён. Проверьте разрешение окна и Windows → Параметры → Конфиденциальность и безопасность → Микрофон → Разрешить классическим приложениям доступ.", "Microphone access was not granted. Check the app prompt and Windows Settings → Privacy & security → Microphone → Let desktop apps access your microphone."):uiTextChat("Доступ к микрофону не разрешён. Проверьте разрешение приложения и системные настройки конфиденциальности.", "Microphone access was not granted. Check app permissions and system privacy settings.")),SecurityError:(hostPlatform==="windows"?uiTextChat("Доступ к микрофону запрещён настройками Windows или WebView2.", "Microphone access was blocked by Windows or WebView2 settings."):uiTextChat("Операционная система или окно приложения блокирует доступ к микрофону.", "The operating system or app window is blocking microphone access.")),NotFoundError:(hostPlatform==="windows"?uiTextChat("Микрофон не найден. Подключите устройство и проверьте Параметры Windows → Система → Звук → Ввод.", "No microphone found. Connect a device and check Windows Settings → System → Sound → Input."):uiTextChat("Микрофон не найден. Подключите устройство и проверьте вход в настройках звука.", "Microphone not found. Connect a device and check the input selected in your sound settings.")),NotReadableError:uiTextChat("Микрофон занят другим приложением или отключён. Освободите устройство и повторите.", "The microphone is busy or disabled. Make it available and try again."),OverconstrainedError:uiTextChat("Выбранный микрофон больше не доступен. В «Диктовке» выберите другое устройство или системный вход.", "The selected microphone is no longer available. Choose another device or the default input in Dictation."),AbortError:uiTextChat("Подключение микрофона прервано. Проверьте устройство и повторите.", "Microphone connection interrupted. Check the device and try again.")};
  return help[e?.name]||e?.message||String(e);
@@ -319,14 +319,15 @@ async function configureStt(){
  remember.type="checkbox";remember.id="rememberMicPermission";remember.checked=micPref?.remember===true;rememberLabel.prepend(remember);
  if(micPref){prefSection.append(rememberLabel,el("p",uiTextChat("Первый запрос подтвердите в окне приложения. Потом микрофон будет включаться только по вашему нажатию. Чтобы снова спрашивать, снимите галочку и сохраните. Это не разрешение передавать звук; настройки Windows по-прежнему действуют.", "Confirm the first prompt in the app. After that, the microphone only turns on when you click it. Uncheck and save to ask again. This does not allow sending audio; Windows permissions still apply.")));}
  const d=el("div"),modeLabel=el("label",uiTextChat("Как распознавать речь", "Speech recognition method"),"form-field"),select=el("select");select.id="dictationMode";modeLabel.append(select);
- opt(select,"api",uiTextChat("Сервис распознавания · диктовка по фразам", "Speech recognition service · phrase-by-phrase dictation"));opt(select,"web",uiTextChat("Web Speech · системный микрофон", "Web Speech · default microphone"));if(hostPlatform==="windows")opt(select,"windows",uiTextChat("Запасной вариант · Win+H", "Fallback · Win+H"));select.value=speechMode(stt)==="setup"?"api":speechMode(stt);
+ const tiny=ChatTinyAsr.panel(api);
+ if(TAURI)opt(select,"tinyasr",uiTextChat("На этом компьютере · TinyASR","On this computer · TinyASR"));opt(select,"api",uiTextChat("Сервис распознавания · диктовка по фразам", "Speech recognition service · phrase-by-phrase dictation"));opt(select,"web",uiTextChat("Web Speech · системный микрофон", "Web Speech · default microphone"));if(hostPlatform==="windows")opt(select,"windows",uiTextChat("Запасной вариант · Win+H", "Fallback · Win+H"));select.value=speechMode(stt)==="setup"?(TAURI?"tinyasr":"api"):speechMode(stt);
  const osHelp=el("p",uiTextChat("Без настройки сервера. Поставьте курсор в поле сообщения и нажмите Win+H. Распознавание выполняет Windows и может использовать интернет (Microsoft). Выберите вход в Параметры Windows → Система → Звук → Ввод. Остановка — кнопкой микрофона на панели Windows.", "No server setup is needed. Focus the message box and press Win+H. Windows recognizes speech and may use the internet (Microsoft). Choose the input under Windows Settings → System → Sound → Input. Stop using the microphone button in the Windows toolbar."));
  const webHelp=el("p",(hostPlatform==="windows"?uiTextChat("Web Speech сам выбирает микрофон и может передавать звук службе браузера; поддерживается не во всех версиях WebView2. Чтобы указать конкретный вход, выберите «Сервис распознавания».", "Web Speech chooses its own microphone and may send audio to the browser’s service. Not all WebView2 versions support it. Choose Speech recognition service to select a specific input."):uiTextChat("Web Speech использует системный микрофон и может передавать звук службе браузера. Поддержка зависит от системы. Чтобы указать вход, выберите «Сервис распознавания».", "Web Speech uses the default microphone and may send audio to the browser’s service. Support varies by system. Choose Speech recognition service to select an input.")));
- const setup=el("div"),devLabel=el("label",uiTextChat("Устройство ввода", "Input device"),"form-field"),devices=el("select"),hint=el("p"),meter=el("meter");devices.id="dictationDevice";meter.min=0;meter.max=1;meter.value=0;meter.hidden=true;meter.setAttribute("aria-label",uiTextChat("Уровень сигнала микрофона", "Microphone signal level"));hint.setAttribute("role","status");devLabel.append(devices);
+ const setup=el("div"),devLabel=el("label",uiTextChat("Устройство ввода", "Input device"),"form-field"),devices=el("select"),hint=el("p"),meter=el("meter");devices.id="dictationDevice";hint.id="dictationDeviceStatus";meter.min=0;meter.max=1;meter.value=0;meter.hidden=true;meter.setAttribute("aria-label",uiTextChat("Уровень сигнала микрофона", "Microphone signal level"));hint.setAttribute("role","status");devLabel.append(devices);
  const refresh=btn(uiTextChat("Показать микрофоны", "Show microphones"),e=>probe(false,e)),test=btn(uiTextChat("Проверить микрофон · 3 сек", "Test microphone · 3 sec"),e=>probe(true,e));
  let ended=false,attempt=0,stream=null,ctx=null,timer=0,frame=0,busyProbe=false,listEpoch=0;
  function stopProbe(){attempt++;clearTimeout(timer);cancelAnimationFrame(frame);releaseTracks(stream);stream=null;if(ctx){ctx.close().catch(()=>{});ctx=null;}meter.hidden=true;busyProbe=false;refresh.disabled=test.disabled=false;}
- function safe(){return !ended&&select.value==="api";}
+ function safe(){return !ended&&["tinyasr","api"].includes(select.value);}
  async function list(id){
   const epoch=++listEpoch;let found=[];try{found=await navigator.mediaDevices?.enumerateDevices()||[];}catch(_){}if(ended||epoch!==listEpoch)return;
   devices.replaceChildren();opt(devices,"",(hostPlatform==="windows"?uiTextChat("Системный микрофон Windows", "Windows default microphone"):uiTextChat("Системный микрофон", "System default microphone")));
@@ -359,7 +360,7 @@ async function configureStt(){
  const clearLabel=el("label",uiTextChat(" Удалить сохранённый ключ", " Delete saved key")),clear=el("input");clear.type="checkbox";clearLabel.prepend(clear);
  const clearDelivery=btn(uiTextChat("Сбросить запомненный выбор передачи голоса", "Reset saved voice transmission choice"),()=>{forgetDelivery();clearDelivery.textContent=uiTextChat("Выбор сброшен. При следующей диктовке спросим снова.", "Choice reset. You will be asked next time you dictate.");clearDelivery.disabled=true;});
  const extra=el("details"),validation=el("p");extra.append(el("summary",uiTextChat("Ключ доступа (если нужен)", "Access key (if required)")),l3,clearLabel);validation.setAttribute("role","alert");
- setup.append(devLabel,refresh,test,meter,hint,el("p",uiTextChat("Проверка ненадолго включает микрофон, но не сохраняет и не передаёт звук. Для диктовки нужна модель распознавания речи, не обычная текстовая модель.", "The test briefly activates the microphone without saving or transmitting audio. Dictation requires a speech recognition model, not an ordinary text model.")),l1,l2,extra,validation);
+ const service=el("div");service.append(l1,l2,extra,validation);setup.append(devLabel,refresh,test,meter,hint,el("p",uiTextChat("Проверка ненадолго включает микрофон, но не сохраняет и не передаёт звук. Для диктовки нужна модель распознавания речи, не обычная текстовая модель.", "The test briefly activates the microphone without saving or transmitting audio. Dictation requires a speech recognition model, not an ordinary text model.")),service);
  function valid(){
   validation.textContent="";if(select.value!=="api")return true;
   const candidate=url.value.trim();let u;try{u=new URL(candidate);}catch(_){}
@@ -368,12 +369,12 @@ async function configureStt(){
   }
   if(!model.value.trim()){validation.textContent=uiTextChat("Введите имя модели, которую использует ваш сервис распознавания.", "Enter the name of the model used by your recognition service.");model.focus();return false;}return true;
  }
- function switchMode(){stopProbe();osHelp.hidden=select.value!=="windows";webHelp.hidden=select.value!=="web";setup.hidden=select.value!=="api";if(!setup.hidden)list(devices.value);}
- select.onchange=switchMode;devices.onchange=stopProbe;d.append(el("p",uiTextChat("Выберите способ один раз. Нажмите микрофон, говорите и нажмите ещё раз для остановки. Локальный сервис добавляет текст по фразам с небольшой задержкой. Для внешнего сервиса вы выбираете, когда передавать звук.", "Choose a method once. Click the microphone, speak, then click again to stop. A local service adds phrases after a short delay. For an external service, you choose when to send audio.")),modeLabel,osHelp,webHelp,prefSection,setup,clearDelivery);switchMode();
- const leave=()=>{ended=true;stopProbe();};window.addEventListener("pagehide",leave);document.addEventListener("pv-chat-hidden",stopProbe);
+ function switchMode(){tiny.on(select.value==="tinyasr");stopProbe();osHelp.hidden=select.value!=="windows";webHelp.hidden=select.value!=="web";setup.hidden=!["api","tinyasr"].includes(select.value);service.hidden=select.value!=="api";if(!setup.hidden)list(devices.value);}
+ select.onchange=switchMode;devices.onchange=stopProbe;d.append(el("p",uiTextChat("Выберите способ один раз. Нажмите микрофон, говорите и нажмите ещё раз для остановки. Локальный сервис добавляет текст по фразам с небольшой задержкой. Для внешнего сервиса вы выбираете, когда передавать звук.", "Choose a method once. Click the microphone, speak, then click again to stop. A local service adds phrases after a short delay. For an external service, you choose when to send audio.")),modeLabel,tiny.root,osHelp,webHelp,prefSection,setup,clearDelivery);switchMode();
+ const leave=()=>{ended=true;stopProbe();tiny.close();};window.addEventListener("pagehide",leave);document.addEventListener("pv-chat-hidden",stopProbe);
  try{if(await confirmUi(uiTextChat("Диктовка и микрофон", "Dictation and microphone"),d,uiTextChat("Сохранить", "Save"),valid)){
    ended=true;stopProbe();const mode=select.value,p={mode,url:mode==="api"?url.value.trim():stt.url,model:mode==="api"?model.value.trim():stt.model};if(mode==="api"&&(clear.checked||key.value))p.api_key=clear.checked?"":key.value;
-   const lastScope=speechScope(stt);stt=await api("chat_stt_set",p);if(speechScope(stt)!==lastScope||p.api_key!==undefined)forgetDelivery();if(micPref&&remember.checked!==micPref.remember)await api("mic_permission_set",{remember:remember.checked});if(mode==="api")rememberMic(devices.value);msg(uiTextChat("Настройки диктовки сохранены", "Dictation settings saved"));updateButtons();
+   const lastScope=speechScope(stt);stt=await api("chat_stt_set",p);if(speechScope(stt)!==lastScope||p.api_key!==undefined)forgetDelivery();if(micPref&&remember.checked!==micPref.remember)await api("mic_permission_set",{remember:remember.checked});if(mode==="tinyasr")tiny.save();if(mode==="api"||mode==="tinyasr")rememberMic(devices.value);msg(uiTextChat("Настройки диктовки сохранены", "Dictation settings saved"));updateButtons();
   }}catch(e){err(e);}finally{leave();window.removeEventListener("pagehide",leave);document.removeEventListener("pv-chat-hidden",stopProbe);key.value="";}
 }
 // Only the selected receiving endpoint + model (or the explicit system Web Speech
@@ -385,6 +386,7 @@ function forgetDelivery(){try{localStorage.removeItem(speechChoiceKey);}catch(_)
 function saveDelivery(c,choice){try{localStorage.setItem(speechChoiceKey,JSON.stringify({scope:speechScope(c),choice}));}catch(_){}}
 function loopbackSpeech(c){try{const u=new URL(c.url);return u.hostname==="localhost"||u.hostname==="[::1]"||/^127\.\d+\.\d+\.\d+$/.test(u.hostname)&&u.hostname.split(".").every(n=>+n<=255);}catch(_){return false;}}
 async function chooseDelivery(c){
+ if(c.mode==="tinyasr")return "batch";
  if(c.mode==="api"&&loopbackSpeech(c))return "live";
  const previous=savedDelivery(c);if(previous)return previous;
  const body=el("div"),remember=el("input"),label=el("label",uiTextChat(" Запомнить мой выбор на этом компьютере", " Remember my choice on this computer"));remember.type="checkbox";remember.id="rememberSpeechChoice";label.prepend(remember);
@@ -407,7 +409,7 @@ function finishVoice(r,status){
 function endVoice(cancel){
  const r=record;if(!r){if(cancel)voiceRev++;return;}
  if(cancel){
-  ++voiceRev;r.cancel=true;r.queue.length=0;r.capture?.stop(true);try{r.speech?.abort();}catch(_){}
+  ++voiceRev;if(r.config.mode==="tinyasr"&&r.job)api("tinyasr_cancel_recording",{job:r.job}).catch(()=>{});r.cancel=true;r.queue.length=0;r.capture?.stop(true);try{r.speech?.abort();}catch(_){}
   finishVoice(r,uiTextChat("Диктовка отменена. Распознанные фразы и ваши правки остались в черновике.", "Dictation canceled. Recognized phrases and your edits remain in the draft."));return;
  }
  if(r.stopping)return;
@@ -432,6 +434,10 @@ async function consumeClips(r){
    if(!r.stopping)msg(uiTextChat("Идёт запись. Распознаём фрагмент… Текст появится в черновике.", "Recording. Transcribing a clip… Text will appear in the draft."));
    const request=speechRequestTail.then(async()=>{
     if(!voiceActive(r))return;
+    if(r.config.mode==="tinyasr"){
+     const pcm=await ChatTinyAsr.pcm(blob);if(!voiceActive(r))return;
+     return JSON.parse(await TAURI.core.invoke("chat_transcribe",pcm,{headers:{"x-chat-generation":String(window.__PV_CHAT_SESSION),"x-chat-capture":String(r.epoch),"x-asr-job":String(r.job),"x-stt-mode":"tinyasr","x-stt-language":r.language,"x-stt-mime":"audio/pcm;rate=16000"}}));
+    }
     const data=new Uint8Array(await blob.arrayBuffer());if(!voiceActive(r))return;
     return JSON.parse(await TAURI.core.invoke("chat_transcribe",data,{headers:{"x-chat-generation":String(window.__PV_CHAT_SESSION),"x-chat-capture":String(r.epoch),"x-stt-url":r.config.url,"x-stt-model":r.config.model,"x-stt-mime":blob.type,"x-stt-consent":r.authorized?"yes":"no"}}));
    });
@@ -440,7 +446,7 @@ async function consumeClips(r){
    if(result?.text?.trim()){r.writer.insert(result.text);r.count++;}
    if(!r.stopping)msg(uiTextChat("Идёт запись. ", "Recording. ")+(r.count?uiTextChat("Текст добавляется по фразам.", "Text is added phrase by phrase."):uiTextChat("Ждём следующую фразу.", "Waiting for the next phrase."))+uiTextChat(" Esc — отменить.", " Esc to cancel."));
   }
- }catch(e){if(voiceActive(r)){endVoice(true);err(uiTextChat("Ошибка распознавания: ", "Recognition error: ")+(e.message||e)+uiTextChat(". Уже распознанный текст сохранён в поле.", ". Text already recognized stays in the message field."));}return;}
+ }catch(e){if(voiceActive(r)){endVoice(true);err(uiTextChat("Ошибка распознавания: ", "Recognition error: ")+(r.config.mode==="tinyasr"?ChatTinyAsr.problem(e):(e.message||e))+uiTextChat(". Уже распознанный текст сохранён в поле.", ". Text already recognized stays in the message field."));}return;}
  finally{r.draining=false;}
  if(voiceActive(r)&&r.finished)finishVoice(r,r.limit?uiTextChat("Запись остановлена: сервис не успевал за диктовкой. Все принятые фрагменты обработаны.", "Recording stopped: the service could not keep up. All accepted clips were processed."):r.count?uiTextChat("Расшифровка готова", "Transcription ready"):uiTextChat("Речь не распознана. Проверьте микрофон и повторите.", "No speech recognized. Check the microphone and try again."));
 }
@@ -460,13 +466,18 @@ async function mic(event){
  if(micState!==1){msg((hostPlatform==="windows"?uiTextChat("Защищённый доступ WebView2 не активен. Можно выбрать голосовой ввод Windows (Win+H).", "Protected WebView2 access is inactive. You can use Windows voice typing (Win+H)."):uiTextChat("Защищённый доступ к микрофону недоступен. Можно вводить текст.", "Protected microphone access is unavailable. You can still type.")));return;}
  const tid=thread.id,config={...stt};
  if(config.mode==="web"&&!(window.SpeechRecognition||window.webkitSpeechRecognition)){msg((hostPlatform==="windows"?uiTextChat("Web Speech недоступен в этом окне. В «Диктовке» выберите сервис распознавания или Win+H.", "Web Speech is unavailable in this window. Choose a recognition service or Win+H under Dictation."):uiTextChat("Web Speech недоступен в этом окне. В «Диктовке» выберите сервис распознавания.", "Web Speech is unavailable in this window. Choose a recognition service in Dictation.")));return;}
+ if(config.mode==="tinyasr"){
+  try{const state=await api("tinyasr_status");if(thread?.id!==tid||record||run||busy||thread.archived||thread.detached)return;
+   if(!state.ready||state.busy){await configureStt();return;}
+  }catch(e){err(ChatTinyAsr.problem(e));return;}
+ }
  const delivery=await chooseDelivery(config);
  if(!delivery||record||thread?.id!==tid||run||busy||thread.archived||thread.detached)return;
- const local=config.mode==="api"&&loopbackSpeech(config);
- const r={tid,config,rev:++voiceRev,live:delivery==="live",authorized:!local&&delivery==="live",local,queue:[],count:0,writer:ChatDictation.editor(ui,()=>ui.oninput())};
+ const local=config.mode==="tinyasr"||config.mode==="api"&&loopbackSpeech(config);
+ const r={tid,config,language:config.mode==="tinyasr"?ChatTinyAsr.language():"",rev:++voiceRev,live:delivery==="live",authorized:!local&&delivery==="live",local,queue:[],count:0,writer:ChatDictation.editor(ui,()=>ui.oninput())};
  record=r;$("mic").classList.add("recording");$("mic").textContent=uiTextChat("■ Завершить", "■ Finish");msg(uiTextChat("Запрос микрофона…", "Requesting microphone…"));
  try{
-  const arm=await api("mic_arm",{action});if(!voiceActive(r))return;r.epoch=arm.capture_epoch;
+  const arm=await api("mic_arm",{action});if(!voiceActive(r))return;r.epoch=arm.capture_epoch;r.job=arm.asr_job;
   if(config.mode==="web"){
    const Speech=window.SpeechRecognition||window.webkitSpeechRecognition,sr=r.speech=new Speech();
    sr.lang=typeof PVI18n==="undefined"?"ru-RU":PVI18n.locale();sr.continuous=true;sr.interimResults=true;
@@ -492,7 +503,7 @@ async function mic(event){
    acknowledgeMic(arm);
   }
   r.timer=setTimeout(()=>{if(voiceActive(r))endVoice(false);},ChatDictation.maxMs);
-  msg(r.live?uiTextChat("Идёт запись. Текст появится по мере распознавания. Esc — отменить.", "Recording. Text will appear as it is recognized. Esc to cancel."):uiTextChat("Идёт запись. Звук не будет отправлен до остановки и подтверждения.", "Recording. Audio will not be sent until you stop and confirm."));
+  msg(r.config.mode==="tinyasr"?uiTextChat("Идёт запись на этом компьютере. Нажмите ещё раз для распознавания. Esc отменяет запись.","Recording on this computer. Click again to transcribe. Esc cancels recording."):r.live?uiTextChat("Идёт запись. Текст появится по мере распознавания. Esc — отменить.", "Recording. Text will appear as it is recognized. Esc to cancel."):uiTextChat("Идёт запись. Звук не будет отправлен до остановки и подтверждения.", "Recording. Audio will not be sent until you stop and confirm."));
  }catch(e){if(voiceActive(r)){endVoice(true);err(micProblem(e));}}
 }
 async function closeChat(){ReviewVoice.cancel();if(chatLayout==="docked")return backToApp();endVoice(true);if(run)try{await api("chat_cancel",{run_id:run});}catch(_){}if(TAURI)await api("close");else window.close();}

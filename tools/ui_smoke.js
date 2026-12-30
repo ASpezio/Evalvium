@@ -337,6 +337,8 @@ async function checkSubjectLaunch(browser) {
 
 (async () => {
   // журнал вымышленной группы: список, темы, оценки (в том числе дробные), свой столбец
+  // Этот сценарий открывает в том числе журнал MCP и профессиональные панели.
+  await api("set_settings",{settings:{ui:{detail_level:"professional"}}});
   const g = "ИС-99";
   const names = ["Громобоев Тихон", "Лесовикова Марфа", "Медовиков Савва", "Пряничкова Ульяна"];
   await api("journal_roster", { group: g, names });

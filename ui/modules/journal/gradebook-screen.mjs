@@ -23,9 +23,9 @@ export function createGradebookScreen(ctx) {
         <!-- @edition full -->
         <button class="btn" id="jMoodle" title="${JText("Загрузить оценки из Moodle в журнал или выгрузить журнал в Moodle", "Import grades from Moodle or export gradebook grades to Moodle.")}">${JText("Moodle ⇄ журнал", "Moodle ⇄ gradebook")}</button>
         <!-- @end -->
-        <button class="btn" id="jSched" title="${JText("Даты выдачи и сроки сдачи — по графику занятий из Word, Excel", "Use a class schedule to set issue dates and deadlines")}${checking ? JText(" или с фото", " or from a photo") : ""}${JText("; создать график; выгрузить график групп", "; create a schedule or export group schedules")}">${JText("График занятий", "Class schedule")}</button>
+        <button class="btn" data-professional-only id="jSched" title="${JText("Даты выдачи и сроки сдачи — по графику занятий из Word, Excel", "Use a class schedule to set issue dates and deadlines")}${checking ? JText(" или с фото", " or from a photo") : ""}${JText("; создать график; выгрузить график групп", "; create a schedule or export group schedules")}">${JText("График занятий", "Class schedule")}</button>
         <!-- @edition full -->
-        <button class="btn" id="jDates" title="${JText("Даты открытия и сроки сдачи заданий и тестов из Moodle — с сайта или из экспорта календаря (.ics)", "Opening dates and deadlines for Moodle assignments and tests")}">${JText("Сроки из Moodle", "Moodle deadlines")}</button>
+        <button class="btn" data-professional-only id="jDates" title="${JText("Даты открытия и сроки сдачи заданий и тестов из Moodle — с сайта или из экспорта календаря (.ics)", "Opening dates and deadlines for Moodle assignments and tests")}">${JText("Сроки из Moodle", "Moodle deadlines")}</button>
         <!-- @end -->
         <button class="btn" id="jTeacherExports">${JText("Экспорт и анализ","Exports and analysis")}</button>
         <button class="btn" id="jTeacherOverview">${JText("Обзор преподавателя", "Teacher overview")}</button>

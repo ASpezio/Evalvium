@@ -26,7 +26,7 @@ It is designed for both individual submissions and batches of work from multiple
 
 ## Key capabilities
 
-Switch between the **Basic / Professional** interface without changing saved grading settings or the gradebook. The built-in Office view is for quick inspection; open the original in installed Office when needed.
+**Basic** keeps the everyday assignments, submissions, grading, grade sheet and gradebook tools included in your edition. Connect a model from Settings. **Professional** adds MCP, advanced rules and bulk operations without changing saved data. The built-in Office view is for quick inspection; open the original in installed Office when needed.
 
 ### <img src="ui/brand/checking.svg" width="32" alt=""> Student work assessment
 
@@ -37,6 +37,7 @@ Switch between the **Basic / Professional** interface without changing saved gra
 - **Review history and reproducibility.** Review records contain rubric revisions, hashes, model parameters and actual requests; compare results and edit draft feedback. Set request and reserve limits for external queues.
 - **Similarity and AI indicators.** Look for potentially similar answers or signs of AI-generated text. These are review signals, not proof of copying or authorship.
 - **Models.** Local processing with Ollama, LM Studio, llama.cpp and Basalt, supported cloud providers, a library of rubrics and prompts, model comparison and conversations about assessment results.
+- **Voice input.** The AI chat offers [offline TinyASR dictation](docs/desktop/guide-en.md#offline-dictation): download the optional language pack once, then transcribe audio on your computer into an editable draft.
 
 [Review guide (RU)](https://aspezio.github.io/Evalvium/checking.html) · [LMS imports (RU)](docs/LMS-IMPORT.md) · [Extended teacher tools (RU)](docs/TEACHER-TOOLS.md)
 

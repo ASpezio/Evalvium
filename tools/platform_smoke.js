@@ -64,7 +64,7 @@ const {chromium} = require("playwright");
       {id:"lmstudio", kind:"lmstudio", name:"Первый", base_url:addr+"/first/v1", model:"alpha", num_ctx:4096},
       {id:"second", kind:"lmstudio", name:"Второй", base_url:addr+"/second/v1", model:"other-cloud", num_ctx:8192}
     ];
-    await api("set_settings", {settings:{onboarded:true, ui_language:"ru", providers, active_provider:"lmstudio", updates:{mode:"manual"}, sound:false, animations:false}});
+    await api("set_settings", {settings:{ui:{detail_level:"professional"},onboarded:true, ui_language:"ru", providers, active_provider:"lmstudio", updates:{mode:"manual"}, sound:false, animations:false}});
     browser = await chromium.launch({executablePath:process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined});
     const page = await browser.newPage({viewport:{width:1250,height:850}, reducedMotion:"reduce"});
     const errors = [];

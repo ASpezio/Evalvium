@@ -3213,5 +3213,7 @@ img.dv-sh { object-fit: fill; }
 }
 
 /* Только представление: не отправляем значения этих полей при смене вида. */
+/* В повседневной проверке сначала идут очередь и работы, а не настройки обработки. */
+html[data-interface-level="basic"] .check-grid > :last-child { order: -1; }
 html[data-interface-level="basic"] [data-professional-only],
 html:not([data-interface-level="basic"]) [data-basic-only] { display: none !important; }

@@ -1,0 +1,12 @@
+[package]
+name = "evalvium-local-asr"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+tinyasr = { path = "../../third_party/tinyasr", features = ["c-api"] }
+sha2 = "=0.10.9"
+flate2 = "1"
+tempfile = "3"

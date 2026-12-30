@@ -1,6 +1,6 @@
 [package]
 name = "evalvium"
-version = "3.1.0"
+version = "3.1.1"
 description = "Evalvium — local assignment grading and gradebook"
 authors = ["Spezio"]
 edition = "2021"
@@ -15,6 +15,7 @@ tauri-build = { version = "2", features = [] }
 
 [target.'cfg(windows)'.dependencies]
 evalvium-engine = { path = "src/engine", features = ["desktop-host"] }
+evalvium-local-asr = { path = "local-asr" }
 tempfile = "3"
 tauri = { version = "2", features = ["tray-icon", "unstable"] }
 tauri-plugin-dialog = "2"
@@ -44,5 +45,5 @@ panic = "unwind"
 # Приложение, проверенные порты, ядро и стенд разрешаются одним Cargo.lock.
 [workspace]
 resolver = "2"
-members = ["src/engine", "../tools/devserver", "vendor/tauri/single-instance", "vendor/tauri/notification"]
+members = ["local-asr", "src/engine", "../tools/devserver", "vendor/tauri/single-instance", "vendor/tauri/notification"]
 default-members = ["."]

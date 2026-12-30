@@ -736,7 +736,7 @@ function toast(text, kind = "ok", action) {
     const friendly = PVFriendlyErrors.message(text);
     if(friendly) {
       text=friendly;
-      action ||= {label:checkingText("Журнал ошибок","Troubleshooting log"),run:()=>PVFriendlyErrors.open().catch(()=>{})};
+      if (!basicInterface()) action ||= {label:checkingText("Журнал ошибок","Troubleshooting log"),run:()=>PVFriendlyErrors.open().catch(()=>{})};
     } else text = checkDisplayError(text);
   }
   /* @edition checking */
@@ -927,6 +927,10 @@ function go(view, opts = {}) {
     if (current) b.setAttribute("aria-current", "page");
     else b.removeAttribute("aria-current");
   });
+  /* @edition checking */
+  if (view === "model") $("#modelPill").setAttribute("aria-current","page");
+  else $("#modelPill").removeAttribute("aria-current");
+  /* @end */
   moveRibbon();
   const v = $("#view");
   v.classList.remove("enter");
@@ -948,6 +952,7 @@ function groupWorkflowActions(view, definitions) {
     const matched = buttons.filter(b => b.parentElement === panel && b.matches(selector));
     if (!matched.length) continue;
     const group = document.createElement("div");
+    if (matched.every(b=>b.hasAttribute("data-professional-only"))) group.dataset.professionalOnly="";
     group.className = "action-group";
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", label());
@@ -967,8 +972,9 @@ function groupWorkflowActions(view, definitions) {
 
 function moveRibbon() {
   const a = $(".step.active");
-  if (!a) return;
   const r = $("#ribbon");
+  r.hidden = !a || a.hidden;
+  if (r.hidden) return;
   r.style.transform = `translateY(${a.offsetTop}px)`;
   r.style.height = a.offsetHeight + "px";
 }
@@ -1042,10 +1048,13 @@ function publishChatTheme() {
 /* @end */
 
 let interfaceLevel;
+function basicInterface() { return settings().ui?.detail_level === "basic"; }
 function updateRail() {
   const st = S.state;
   if (!st) return;
   interfaceLevel?.apply(document.documentElement, st.settings || {});
+  // Уход с технического экрана, в том числе при обновлении профиля извне.
+  if (S.view === "mcplog" && !AppModules.allowed(S.view)) go(AppModules.home());
   /* @edition checking */
   const sc = st.sets.length, vc = st.sets.reduce((a, s) => a + s.variant_count, 0);
   $("#bTasks").textContent = sc ? `${vc} ${checkingText("вар.", "variants")}` : "";
@@ -1502,7 +1511,7 @@ function openGroups() {
         <div><b>${esc(g.name)}</b><div class="small muted">${g.works} ${checkingText("работ • в списке", "submissions • roster:")} ${g.roster} ${checkingText("чел.", "students")}${AppModules.journal() && g.grades ? ` ${checkingText("• оценок в журнале", "• grades recorded:")} ${g.grades}` : ""}${g.registered ? "" : g.works ? checkingText(" • из папки", " • from folder") : checkingText(" • из журнала", " • from gradebook")}</div></div>
         <select class="select input" data-prog>${[`<option value="">${checkingText("направление…", "Program…")}</option>`, ...programs().map((p) => `<option ${g.program === p ? "selected" : ""}>${esc(p)}</option>`)].join("")}</select>
         <button class="btn sm" data-edit>${checkingText("Изменить", "Edit")}</button>
-        <button class="btn ghost sm danger" data-del title="${checkingText("Удалить группу", "Delete group")}">${ICON.trash}</button>
+        <button class="btn ghost sm danger" data-del data-professional-only title="${checkingText("Удалить группу", "Delete group")}">${ICON.trash}</button>
       </div>`).join("") || `<p class="muted">${checkingText("Групп пока нет.", "No groups yet.")}</p>`}</div>
     <div class="section-actions" style="margin-top:12px"><button class="btn primary" id="gNew">${ICON.plus}${checkingText("Новая группа", "New group")}</button></div>
     <h3 class="sec">${checkingText("Направления", "Programs")}</h3>
@@ -1855,7 +1864,7 @@ async function subjectStatus(root, autoInstall = false) {
       } catch (e) { execution.checked = !enable; toast(String(e), "err"); }
       finally { execution.disabled = !status.student_supported; }
     };
-    root.insertAdjacentHTML("beforeend",checkingText('<button class="btn sm" id="mcOpen">MCP-плагины</button>', "<button class=\"btn sm\" id=\"mcOpen\">MCP plugins</button>"));
+    root.insertAdjacentHTML("beforeend",checkingText('<button class="btn sm" data-professional-only id="mcOpen">MCP-плагины</button>', "<button class=\"btn sm\" data-professional-only id=\"mcOpen\">MCP plugins</button>"));
     $("#mcOpen",root).onclick=editLocalServers;
     if(status.installed && status.odbc===false)root.insertAdjacentHTML("beforeend",checkingText('<button class="btn sm" id="subInstall">Добавить pyodbc для Access</button><span id="subProgress" role="status"></span>', "<button class=\"btn sm\" id=\"subInstall\">Add pyodbc for Access</button><span id=\"subProgress\" role=\"status\"></span>"));
     if (autoInstall) root.scrollIntoView({ block: "start" });
@@ -2244,7 +2253,7 @@ function openRubric(setId, enable = false) {
     <h3 class="sec">${checkingText("Пороги оценок", "Grade thresholds")}</h3>
     <div class="rb-scale">${checkingText("«5» — от", "Grade 5 from")} <input class="input sm" id="rb5" type="number" min="1" max="100" value="${sc[5]}"> ${checkingText("%, «4» — от", "%, grade 4 from")} <input class="input sm" id="rb4" type="number" min="1" max="100" value="${sc[4]}"> ${checkingText("%, «3» — от", "%, grade 3 from")} <input class="input sm" id="rb3" type="number" min="1" max="100" value="${sc[3]}"> ${checkingText("%, ниже — «2».", "%, otherwise grade 2.")}</div>
     <p class="small muted">${checkingText("Если включены оценки с половинками: выше середины между порогами — «с половиной» (например, 80 % при порогах 70 и 85 — «4,5»).", "With half grades enabled, scores above the midpoint between thresholds receive the half grade.")}</p>
-    <div class="section-actions" style="margin-top:12px"><button class="btn sm" id="caRubricCheck">${checkingText("Проверить рубрику","Check rubric")}</button><button class="btn sm" id="caRubricAI">${checkingText("Спросить локальную модель","Ask local model")}</button><button class="btn sm" id="caRubricLibrary">${checkingText("Библиотека","Library")}</button><div id="caRubricOut" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><button class="btn primary" id="rbSave">${checkingText("Сохранить и пересчитать", "Save and recalculate")}</button>${cur.items?.length ? `<button class="btn ghost danger" id="rbOff">${checkingText("Убрать рубрику", "Remove rubric")}</button>` : ""}</div>
+    <div class="section-actions" style="margin-top:12px"><button class="btn sm" id="caRubricCheck">${checkingText("Проверить рубрику","Check rubric")}</button><button class="btn sm" id="caRubricAI">${checkingText("Спросить локальную модель","Ask local model")}</button><button class="btn sm" data-professional-only id="caRubricLibrary">${checkingText("Библиотека","Library")}</button><div id="caRubricOut" class="small" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><button class="btn primary" id="rbSave">${checkingText("Сохранить и пересчитать", "Save and recalculate")}</button>${cur.items?.length ? `<button class="btn ghost danger" id="rbOff">${checkingText("Убрать рубрику", "Remove rubric")}</button>` : ""}</div>
     <div id="rbOut"></div>`);
   const draw = () => {
     const total = items.reduce((a, c) => a + (+c.max || 0), 0);
@@ -2306,15 +2315,15 @@ function setCard(s) {
     ${s.notes.length ? `<div class="small muted" style="margin-bottom:10px">${s.notes.map(note=>`<div class="set-line" title="${esc(note)}">${esc(note)}</div>`).join("")}</div>` : ""}
     ${s.has_key ? "" : `<div class="nokey"><span>${checkingText("Нет эталона ответов — нейросеть будет проверять «по смыслу».", "No answer key. The model will grade based on the content alone.")}</span><button class="btn sm" data-addkey="${esc(s.id)}">${checkingText("Добавить ответы…", "Add answers…")}</button></div>`}
     ${(() => { const r = (settings().rubrics || {})[s.id]; return r?.enabled!==false && r?.items?.length ? `<div class="small rub-sum">${checkingText("Рубрика:", "Rubric:")} ${r.items.map((c) => `${esc(c.name)} — ${fmtG(c.max)}`).join(", ")}</div>` : ""; })()}
-    ${(() => { const rule = settings().set_instructions?.[s.id]; return typeof rule === "string" && rule.trim() ? `<details class="small"><summary>${checkingText("Указания только для этого задания", "Instructions for this assignment only")}</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(rule)}</p></details>` : ""; })()}
+    ${(() => { const rule = settings().set_instructions?.[s.id]; return typeof rule === "string" && rule.trim() ? `<details class="small" data-professional-only><summary>${checkingText("Указания только для этого задания", "Instructions for this assignment only")}</summary><p style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(rule)}</p></details>` : ""; })()}
     <div class="set-actions">
     <label class="idea"><input class="cbx" type="checkbox" data-rubric-on="${esc(s.id)}" ${settings().rubrics?.[s.id]?.items?.length && settings().rubrics[s.id].enabled!==false?"checked":""}>${checkingText("Использовать критерии и баллы рубрики", "Use rubric criteria and points")}</label>
     <button class="btn sm ghost" data-learning="${esc(s.id)}">${checkingText("Компетенции предмета и результаты", "Subject competencies and learning outcomes")}</button>
-    <button class="btn sm ghost" data-trap="${esc(s.id)}">${checkingText("Сгенерировать и встроить ловушки автоматически", "Generate and embed traps automatically")}</button>
+    <button class="btn sm ghost" data-professional-only data-trap="${esc(s.id)}">${checkingText("Сгенерировать и встроить ловушки автоматически", "Generate and embed traps automatically")}</button>
     <button class="btn sm lock-ok" data-set="${esc(s.id)}">${checkingText("Показать ловушки и ответы", "Show traps and answers")}</button>
-    <button class="btn sm ghost" data-sub-check="${esc(s.id)}">${checkingText("Предметные проверки", "Subject checks")}${settings().subject_checks?.[s.id] ? " ✓" : ""}</button>
+    <button class="btn sm ghost" data-professional-only data-sub-check="${esc(s.id)}">${checkingText("Предметные проверки", "Subject checks")}${settings().subject_checks?.[s.id] ? " ✓" : ""}</button>
     <button class="btn sm ghost" data-rubric="${esc(s.id)}" title="${checkingText("Критерии с баллами: нейросеть ставит баллы по каждому, оценка считается по сумме", "The model awards points for each criterion. The total determines the grade.")}">${(settings().rubrics || {})[s.id]?.items?.length ? checkingText("Рубрика", "Rubric") : checkingText("Критерии с баллами…", "Criteria and points…")}</button>
-    <button class="btn sm ghost lock-ok" data-gen="${esc(s.id)}" title="${checkingText("Нейросеть составит новые варианты по образцу — с ответами и скрытыми ловушками", "Generate new variants based on an example, with answers and hidden traps")}">${checkingText("Новые варианты…", "New variants…")}</button>
+    <button class="btn sm ghost lock-ok" data-professional-only data-gen="${esc(s.id)}" title="${checkingText("Нейросеть составит новые варианты по образцу — с ответами и скрытыми ловушками", "Generate new variants based on an example, with answers and hidden traps")}">${checkingText("Новые варианты…", "New variants…")}</button>
     </div>
   </div>`;
 }
@@ -3409,7 +3418,7 @@ async function openWork(id, order = works().map((w) => w.id), focusEvidence=fals
   openDrawer(`${workspace.panel(hl.legend, pipeTablesHtml(hl.html))}
     ${pos >= 0 ? `<div class="small muted">${checkingText("Работа", "Submission")} ${pos + 1} ${checkingText("из", "of")} ${order.length}</div>` : ""}
     <h2>${esc(w.student_in_roster ? w.student : w.name)}</h2>
-    <div class="chat-work-action">${settings().ai_assist?.ab?`<button class="btn sm" id="caThisAB">${checkingText("A/B этой работы","A/B this submission")}</button>`:""}<button class="btn sm" id="caMicro">${checkingText("Микро-задания по пробелам", "Micro-tasks for gaps")}</button><button class="btn sm" id="caMicroAI">${checkingText("Спросить локальную модель","Ask local model")}</button><div id="caMicroOut" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><button class="btn sm" id="chatWorkBtn" data-chat-id="${esc(w.id)}">${checkingText("Обсудить с моделью", "Discuss with model")}</button></div>
+    <div class="chat-work-action">${settings().ai_assist?.ab?`<button class="btn sm" id="caThisAB" data-professional-only>${checkingText("A/B этой работы","A/B this submission")}</button>`:""}<button class="btn sm" id="caMicro">${checkingText("Микро-задания по пробелам", "Micro-tasks for gaps")}</button><button class="btn sm" id="caMicroAI">${checkingText("Спросить локальную модель","Ask local model")}</button><div id="caMicroOut" style="white-space:pre-wrap;overflow-wrap:anywhere"></div><button class="btn sm" id="chatWorkBtn" data-chat-id="${esc(w.id)}">${checkingText("Обсудить с моделью", "Discuss with model")}</button></div>
     ${ReviewFilters.editor(w)}
     ${integrityMarks.length?`<section class="integrity-work-summary" aria-label="${checkingText("ИИ и списывание","AI and copying")}">${IntegrityLabels.badges(integrityMarks)}<p class="small muted">${checkingText("Наблюдения и совпадения не доказывают нарушение. Решение принимает преподаватель.","Observations and matches do not establish misconduct. The instructor decides.")}</p><button class="btn sm ghost lock-ok" id="wkIntegrityOpen">${checkingText("К наблюдениям и сравнению","Go to observations and comparison")}</button></section>`:""}
     ${w.source_unavailable ? checkingText('<p class="review">Не удалось прочитать весь комплект. Верните исходные файлы и обновите список. Новая проверка и выгрузка отзыва пока недоступны.</p>', "<p class=\"review\">Couldn’t read all the files. Restore the originals and try again.</p>") : ""}
@@ -4218,12 +4227,12 @@ VIEWS.model = async (v) => {
   const labFold = $('[data-fold="validation"]',v);
   const showLab = () => {
     const root = $("#validationLab", labFold);
-    if (labFold.open && !root.dataset.loaded) {root.dataset.loaded = "1"; initValidation(root);}
+    if (!basicInterface() && labFold.open && !root.dataset.loaded) {root.dataset.loaded = "1"; initValidation(root);}
   };
   labFold.addEventListener("toggle", showLab);
   showLab();
   renderProviders();
-  setupQuick();
+  if (!basicInterface()) setupQuick();
   renderDoubleCheck();
   renderCtxPrivacy();
   $("#modelSetup").onclick = openModelSetup;
@@ -4235,12 +4244,12 @@ VIEWS.model = async (v) => {
   $("#ansStyle").onchange = (e) => saveSettings({ answer_style: e.target.value });
   $("#learnOn").onchange = (e) => saveSettings({ learn: { ...(settings().learn || {}), enabled: e.target.checked } });
   $("#perfWarn").onchange = (e) => saveSettings({ perf: { ...(settings().perf || {}), warn: e.target.checked } });
-  renderLearnInfo();
+  if (!basicInterface()) renderLearnInfo();
   $("#caOpen").onclick = () => CourseAssist.open().catch(e=>toast(String(e),"err"));
   $("#trialBtn").onclick = () => startTrial(+$("#trialN").value);
   if (S.trial?.rows || S.trial?.running) renderTrial();
   if (act) editProvider(act.id);
-  loadMcp();
+  if (!basicInterface()) loadMcp();
   if (!S.detect) detectLocal(false);
 };
 
@@ -4257,7 +4266,7 @@ function isPrivate(p, model = p?.model) {
 const FOLD_DEFAULT = { validation: false, trial: false, dc: true, mode: false, mcp: false, ctxz: false };
 function foldOpen(id) { try { const v = localStorage.getItem("fold:" + id); return v == null ? FOLD_DEFAULT[id] ?? true : v === "1"; } catch (e) { return FOLD_DEFAULT[id] ?? true; } }
 function fold(id, title, sub, body) {
-  return `<details class="fold"${id === "validation" ? " data-professional-only" : ""} data-fold="${id}" ${foldOpen(id) ? "open" : ""}><summary><span class="fold-t">${esc(title)}</span><span class="fold-sub">${esc(sub)}</span><span class="fold-chev" aria-hidden="true"></span></summary><div class="fold-body">${body}</div></details>`;
+  return `<details class="fold"${id !== "ctxz" ? " data-professional-only" : ""} data-fold="${id}" ${foldOpen(id) ? "open" : ""}><summary><span class="fold-t">${esc(title)}</span><span class="fold-sub">${esc(sub)}</span><span class="fold-chev" aria-hidden="true"></span></summary><div class="fold-body">${body}</div></details>`;
 }
 function setupFolds(root) {
   $$("details.fold", root).forEach((d) => d.addEventListener("toggle", () => {
@@ -4500,8 +4509,8 @@ function renderCtxPrivacy() {
   const cloud = (st.providers || []).some((p) => (p.id === st.active_provider && !isPrivate(p))
     || (st.double_check?.enabled && checkersList().some(c => c.provider === p.id && !isPrivate(p, c.model || p.model))));
   PVI18n.renderHTML(box, () => `
-    <div class="small" style="margin:0 0 10px;max-width:85ch">${checkingText("Если работа не помещается в контекст модели, её нужно сократить. Выберите как:", "Choose how to shorten a submission that exceeds the model’s context window:")}</div>
-    <div class="cmp-list" role="radiogroup">${COMPRESS().map(([k, t, d]) => `<label class="cmp ${mode === k ? "on" : ""}"><input type="radio" name="cmp" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
+    <div class="small" data-professional-only style="margin:0 0 10px;max-width:85ch">${checkingText("Если работа не помещается в контекст модели, её нужно сократить. Выберите как:", "Choose how to shorten a submission that exceeds the model’s context window:")}</div>
+    <div class="cmp-list" data-professional-only role="radiogroup">${COMPRESS().map(([k, t, d]) => `<label class="cmp ${mode === k ? "on" : ""}"><input type="radio" name="cmp" value="${k}" ${mode === k ? "checked" : ""}><span><b>${t}</b><small>${d}</small></span></label>`).join("")}</div>
     <div class="ev" style="margin-top:18px"><span class="w ok"></span><div><b>${checkingText("Маскировка текста для облака включена всегда.", "Text masking is always enabled for cloud requests.")}</b> ${checkingText("На шаге «Проверка» перед запуском видны адресаты и состав запроса. Маскировка может пропустить отдельные данные: ФИО студентов из работ и списков групп → «Студент 1», «Студент 2»; любые другие ФИО по виду («Иванов И. И.», «Выполнила: …», имя с отчеством, автор в свойствах файла) → «[ФИО]»; почта и телефоны → пометки. В ведомость и отзывы возвращаются настоящие имена. Фото списка группы облаку не отправляется вовсе. Модели на этом компьютере или в локальной сети получают работы как есть.", "Before grading, review the recipients and request contents. Masking can miss personal data. Names from rosters and submissions become Student 1, Student 2, etc.; other apparent names, emails and phone numbers are replaced with placeholders. Grade reports and feedback retain the real names. Do not send roster photos to cloud models.")}${cloud ? checkingText(" <b>Сейчас выбрана облачная модель или сервер в интернете.</b>", " <b>The selected model or server is on the internet.</b>") : ""}</div></div>
     <label class="switch" style="margin-top:12px"><input type="checkbox" id="cloudImgs" ${imgs ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Отправлять облачной модели картинки и фото работ", "Send submission images and photos to the cloud model")}</b><small>${checkingText("Обезличить картинки нельзя: на фото тетради или скриншоте могут быть ФИО и лица. По умолчанию выключено — облако получает только текст, а задания, которые видны только на картинке, модель просит посмотреть вас. Включайте, только если уверены, что на картинках нет персональных данных.", "Images cannot be anonymized. Photos or screenshots can contain names, signatures, faces or other personal data.")}</small></span></label>
     <div class="section-actions" style="margin-top:12px"><button class="btn sm ghost" id="anonTry">${checkingText("Посмотреть, что уйдёт в облако", "Preview what will be sent")}</button></div>
@@ -4548,7 +4557,7 @@ function provCard(p, act) {
     <span class="p-sub">${esc(p.model || checkingText("модель не выбрана", "no model selected"))}</span>
     <span class="p-local">${isPrivate(p) ? checkingText("локально", "local") : checkingText("с маскировкой", "with masking")} • ${esc(KIND_LABEL()[p.kind] || p.kind)}</span>
     ${ctxLine(p, det)}
-    <button class="p-del" data-del="${esc(p.id)}" title="${checkingText("Удалить «", "Remove “")}${esc(p.name)}»" aria-label="${checkingText("Удалить", "Delete")}">${ICON.trash}</button>
+    <button class="p-del" data-professional-only data-del="${esc(p.id)}" title="${checkingText("Удалить «", "Remove “")}${esc(p.name)}»" aria-label="${checkingText("Удалить", "Delete")}">${ICON.trash}</button>
   </div>`;
 }
 
@@ -4558,14 +4567,14 @@ function lmInfo(p, det) {
   return list.find((m) => m.id === p.model) || null;
 }
 function ctxLine(p, det) {
-  if (!isLocal(p)) return `<span class="ctx-line">${checkingText("контекст:", "context:")} <b>${fmtN(p.num_ctx)}</b> ${checkingText("ток.", "tokens")}</span>`;
+  if (!isLocal(p)) return `<span class="ctx-line" data-professional-only>${checkingText("контекст:", "context:")} <b>${fmtN(p.num_ctx)}</b> ${checkingText("ток.", "tokens")}</span>`;
   const m = lmInfo(p, det);
   if (p.kind === "lmstudio" && m) {
     return m.loaded_ctx
-      ? `<span class="ctx-line">${checkingText("контекст:", "context:")} <b>${fmtN(m.loaded_ctx)}</b>${m.max_ctx ? ` ${checkingText("из", "of")} ${fmtN(m.max_ctx)}` : ""} ${checkingText("ток.", "tokens")}</span>`
-      : `<span class="ctx-line">${checkingText("модель не загружена", "model not loaded")}${m.max_ctx ? ` ${checkingText("• макс.", "• max.")} ${fmtN(m.max_ctx)}` : ""}</span>`;
+      ? `<span class="ctx-line" data-professional-only>${checkingText("контекст:", "context:")} <b>${fmtN(m.loaded_ctx)}</b>${m.max_ctx ? ` ${checkingText("из", "of")} ${fmtN(m.max_ctx)}` : ""} ${checkingText("ток.", "tokens")}</span>`
+      : `<span class="ctx-line" data-professional-only>${checkingText("модель не загружена", "model not loaded")}${m.max_ctx ? ` ${checkingText("• макс.", "• max.")} ${fmtN(m.max_ctx)}` : ""}</span>`;
   }
-  return `<span class="ctx-line">${checkingText("контекст:", "context:")} <b>${fmtN(p.num_ctx)}</b> ${checkingText("ток.", "tokens")}${p.kind === "ollama" ? checkingText(" (задаётся приложением)", " (set by the app)") : ""}</span>`;
+  return `<span class="ctx-line" data-professional-only>${checkingText("контекст:", "context:")} <b>${fmtN(p.num_ctx)}</b> ${checkingText("ток.", "tokens")}${p.kind === "ollama" ? checkingText(" (задаётся приложением)", " (set by the app)") : ""}</span>`;
 }
 
 async function deleteProvider(id) {
@@ -4656,6 +4665,7 @@ function openCheckerOpts(i, list, save) {
 }
 
 function renderDoubleCheck() {
+  if (basicInterface()) return;
   const box = $("#dcBox");
   if (!box) return;
   const dc = settings().double_check || {};
@@ -4813,6 +4823,7 @@ function editProvider(id) {
       <div class="section-actions"><button class="btn" id="loadModels">${ICON.refresh}${checkingText("Найти модели", "Find models")}</button><button class="btn primary" id="testProv">${checkingText("Проверить связь", "Test connection")}</button></div>
     </div>
     ${models.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px">${models.slice(0, 14).map((m) => `<button class="chip" data-pickm="${esc(m)}" style="border:0;cursor:pointer">${esc(m)}</button>`).join("")}</div>` : ""}
+    <div data-professional-only>
     <div class="ctx-box" id="ctxBox"></div>
     <div class="prov-limits">
       <label class="field"><span>${checkingText("Контекст модели, токенов", "Context window (tokens)")}</span><input class="input" type="number" step="1024" min="1024" data-f="num_ctx" value="${p.num_ctx ?? (local ? 8192 : 100000)}" title="${checkingText("Сколько токенов модель принимает за раз. Приложение подгоняет запрос под это число", "The number of tokens the model accepts per request. The app adjusts the request to fit.")}"></label>
@@ -4825,8 +4836,9 @@ function editProvider(id) {
     <label class="switch" style="margin-top:14px"><input type="checkbox" data-f="structured" ${p.structured !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Строгий JSON-ответ", "Strict JSON output")}</b><small>${checkingText("Просить у сервера структурированный вывод по схеме. Отключите, если модель или сервер выдают ошибку.", "Request structured JSON matching a schema. Disable if the model or server returns an error.")}</small></span></label>
     ${modelAdvHtml(p, p.kind)}
     ${local ? `<p class="small muted" style="margin:12px 0 0">${p.kind === "lmstudio" ? checkingText("LM Studio: загрузите модель (при загрузке поставьте Context Length 16 000 и больше, если хватает памяти), во вкладке Developer нажмите Start Server.", "LM Studio: load a model, set Context Length to 16000 or higher if memory permits, then choose Start Server on the Developer tab.") : p.kind === "basalt" ? checkingText("Basalt: запустите собственный сервер на этом компьютере, укажите его числовой локальный адрес /v1 и нажмите «Найти модели». Не используйте здесь прокси облачных моделей.", "Basalt: start your own server on this computer, enter its numeric loopback /v1 address and choose Find models. Do not use cloud model proxies here.") : p.kind === "ollama" ? checkingText("Ollama: ollama pull qwen3.5:4b (или другую модель), сервер стартует сам; контекст задаётся полем выше.", "Ollama: run ollama pull qwen3.5:4b (or another model). The server starts automatically.") : checkingText("llama.cpp: llama-server -m модель.gguf -c 16384 --port 8080", "llama.cpp: llama-server -m model.gguf -c 16384 --port 8080")}</p>` : ""}
+    </div>
     <div id="testRes" style="margin-top:10px"></div>
-    <button class="btn ghost danger sm" id="delProv" style="margin-top:10px">${ICON.trash}${checkingText("Удалить эту нейросеть", "Remove this provider")}</button>
+    <button class="btn ghost danger sm" data-professional-only id="delProv" style="margin-top:10px">${ICON.trash}${checkingText("Удалить эту нейросеть", "Remove this provider")}</button>
   </div>`);
   const form = $("#provEdit .card");
   if (!form) return;
@@ -4844,6 +4856,8 @@ function editProvider(id) {
       if (x.id !== id) return x;
       const n = { ...x };
       $$("[data-f]", form).forEach((el) => {
+        // Не пересохраняем невидимые ограничения из значений по умолчанию формы.
+        if (basicInterface() && el.closest("[data-professional-only]")) return;
         if (el.dataset.f !== "api_key" || trimText(el.value)) n[el.dataset.f] = fieldVal(el);
       });
       return n;
@@ -4940,7 +4954,7 @@ function editProvider(id) {
 async function renderCtxBox(id) {
   const box = $("#ctxBox");
   const p = (settings().providers || []).find((x) => x.id === id);
-  if (!box || !p) return;
+  if (!box || !p || basicInterface()) return;
   if (!isLocal(p)) { box.style.display = "none"; return; }
   PVI18n.renderHTML(box, () => `<div class="thinking"><div class="spinner"></div><span>${checkingText("Узнаю контекст модели…", "Checking context window…")}</span></div>`);
   let info = { models: [], current_ctx: null };
@@ -5055,16 +5069,19 @@ const checkingMcpDescriptions = {
   get_results: "Get grades, violations and explanations for all submissions."
 };
 async function loadMcp() {
+  const box = $("#mcpBox");
+  if (!box || basicInterface()) return;
   try {
     const m = await api("mcp_info");
-    PVI18n.renderHTML($("#mcpBox"), () => `
+    if (!box.isConnected || basicInterface()) return;
+    PVI18n.renderHTML(box, () => `
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px"><span class="chip ok">${ICON.check} ${esc(m.server.title || m.server.name)} ${esc(m.server.version)}</span><span class="chip">${checkingText("протокол", "protocol")} ${esc(m.protocol)}</span><span class="chip">${m.tools.length} ${checkingText("инструментов", "tools")}</span></div>
       <p class="small" style="margin:0 0 12px;max-width:80ch">${checkingText("Проверка внутри приложения идёт через этот сервер: каждая работа запрашивается инструментами MCP, оценка сдаётся инструментом submit_grade. Тот же сервер можно подключить к LM Studio, Claude Desktop или Cursor — вставьте в их mcp.json:", "Grading uses this server to request assignment and submission data. The MCP log shows each exchange.")}</p>
       <div style="position:relative"><pre class="code" id="mcpCfg">${esc(m.config)}</pre><button class="btn sm" id="copyCfg" style="position:absolute;right:8px;top:8px">${ICON.copy}${checkingText("Копировать", "Copy")}</button></div>
       <h3 class="sec" style="font-size:16px">${checkingText("Инструменты", "Tools")}</h3>
       <div class="tool-list">${m.tools.map((t) => `<div class="tool"><code>${esc(t.name)}</code> — ${esc(Object.hasOwn(checkingMcpDescriptions,t.name) ? checkingText(t.description,checkingMcpDescriptions[t.name]) : t.description)}</div>`).join("")}</div>`);
     $("#copyCfg").onclick = async () => { if (await copyText(m.config)) toast(checkingText("Скопировано", "Copied")); };
-  } catch (e) { PVI18n.renderHTML($("#mcpBox"), () => `<span class="chip bad">${esc(e)}</span>`); }
+  } catch (e) { if (box.isConnected && !basicInterface()) PVI18n.renderHTML(box, () => `<span class="chip bad">${esc(e)}</span>`); }
 }
 
 // ---------------------------------------------------------------- 4. Проверка
@@ -5080,7 +5097,7 @@ VIEWS.check = (v) => {
     <div class="page-head"><div>
       <h1 class="page-title">${checkingText("Проверка", "Grading")}</h1>
       <p class="page-lead">${checkingText("Нейросеть проверяет работы по заданию и эталону. В режиме «Без задания» она оценивает содержание без эталона и ловушек. Правила ниже применяются поверх её решения.", "The model grades submissions against the assignment and answer key. With no assignment, it grades the content only, without an answer key or traps. The rules below are applied afterward.")}</p>
-    </div><button class="btn" id="chatPrepareBtn">${checkingText("Обсудить с моделью", "Discuss with model")}</button></div>
+    </div><button class="btn" data-professional-only id="chatPrepareBtn">${checkingText("Обсудить с моделью", "Discuss with model")}</button></div>
     ${BlindReview.controls()}
     <div class="run-area">
       <div id="runBtnWrap"></div>
@@ -5088,14 +5105,15 @@ VIEWS.check = (v) => {
         <div class="pen-line" role="progressbar" aria-label="${checkingText("Обработано работ", "Submissions processed")}" aria-valuemin="0"><i id="penLine"></i></div>
         <div class="progress-meta"><span id="progText">${ws.length ? `${checkingText("Работ:", "Submissions:")} ${ws.length}${checkingText(", проверено:", ", graded:")} ${done}` : checkingText("Сначала загрузите работы", "Add submissions first")}</span><span id="progEta"></span></div>
         <div id="progNow" class="q-current" role="status" hidden></div>
-        <div class="progress-meta tok-line"><span id="tokText"></span></div>
+        <div class="progress-meta tok-line" data-professional-only><span id="tokText"></span></div>
       </div>
     </div>
     ${pendingAi().length ? `<div class="ai-ask" style="margin-bottom:18px"><b>${checkingText("Признаки ИИ ждут вашего решения:", "AI flags awaiting your decision:")} ${pendingAi().length}</b> <button class="btn sm primary lock-ok" id="aiOpenAll" style="margin-left:10px">${checkingText("Открыть окно решений", "Review flagged submissions")}</button></div>` : ""}
-    ${!p?.model ? `<div class="ev" style="margin-bottom:18px"><span class="w medium"></span><div>${checkingText("Не выбрана модель.", "No model selected.")} <a href="#" id="toModel">${checkingText("Откройте раздел «Нейросеть и MCP»", "Open AI and MCP")}</a> ${checkingText("и выберите её.", "and choose one.")}</div></div>` : ""}
+    ${!p?.model ? `<div class="ev" style="margin-bottom:18px"><span class="w medium"></span><div>${checkingText("Не выбрана модель.", "No model selected.")} <a href="#" id="toModel">${checkingText("Откройте настройки подключения", "Open connection settings")}</a> ${checkingText("и выберите её.", "and choose one.")}</div></div>` : ""}
     <div class="check-grid">
       <div>
-        <div class="penalty ${pen.enabled ? "on" : ""}" id="penBox">
+        <p class="small muted" data-basic-only>${checkingText("Проверка использует сохранённые правила. Оценку и спорные совпадения подтверждает преподаватель.", "Grading uses your saved rules. The teacher decides the final grade and reviews disputed matches.")}</p>
+        <div class="penalty ${pen.enabled ? "on" : ""}" id="penBox" data-professional-only>
           <div class="mark2" aria-hidden="true">2</div>
           <label class="switch big-switch"><input type="checkbox" id="penOn" ${pen.enabled ? "checked" : ""}><span class="track"></span>
             <span class="lbl"><b>${checkingText("Ручная проверка совпадений и маркеров","Review matching text and markers")}</b><small>${checkingText("Совпадения и наблюдения не устанавливают авторство. Маркеры передаются преподавателю для решения; оценка автоматически не снижается.", "Matching fragments and observations do not establish authorship. The instructor reviews markers; no automatic penalty is applied.")}</small></span></label>
@@ -5112,19 +5130,19 @@ VIEWS.check = (v) => {
           </div>
         </div>
 
-        ${checkingViews.gradeLimits({checkingText, ICON, gradeSel, st, capRow, R})}
+        <div data-professional-only>${checkingViews.gradeLimits({checkingText, ICON, gradeSel, st, capRow, R})}</div>
 
         <h3 class="sec">${checkingText("Ссылки в работах студентов", "Links in student submissions")} <span class="count">${ws.filter((w) => w.links?.length).length ? `${checkingText("работ со ссылками:", "submissions with links:")} ${ws.filter((w) => w.links?.length).length}` : ""}</span></h3>
         <div class="card pad">
           <label class="switch"><input type="checkbox" id="linksOn" ${st.links?.enabled ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Открывать ссылки из работ", "Open links from submissions")}</b><small>${checkingText("Если студент сдал работу ссылкой или вставил ссылки в документ, приложение откроет их и передаст нейросети содержимое: Google Документы, Таблицы и Презентации, файлы на Google Диске и Яндекс Диске, репозитории GitHub, сайты. Доступ должен быть открыт «всем, у кого есть ссылка». Приложение читает доступный текст без запуска JavaScript и входа в аккаунт. Если сайт не отдаёт текст или просит пройти проверку, откройте ссылку вручную из карточки. Одинаковые ссылки у разных студентов скачиваются один раз. Адреса в локальной сети не открываются.", "When enabled, the app reads publicly shared documents, files, repositories and webpages linked in submissions and sends the content to the grading model. It does not sign in, run JavaScript or open local-network addresses. Open unreadable links manually. Identical links are fetched once.")}</small></span></label>
-          <div class="rule-row" style="margin:8px 0 0 54px"><span class="muted small">${checkingText("не больше ссылок на работу", "maximum links per submission")}</span><select class="select input" id="linksMax">${[3, 5, 10, 15, 20, 30, 50, 100].map((n) => `<option ${+(st.links?.max ?? 15) === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+          <div class="rule-row" data-professional-only style="margin:8px 0 0 54px"><span class="muted small">${checkingText("не больше ссылок на работу", "maximum links per submission")}</span><select class="select input" id="linksMax">${[3, 5, 10, 15, 20, 30, 50, 100].map((n) => `<option ${+(st.links?.max ?? 15) === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
         </div>
 
         <h3 class="sec">${checkingText("Картинки, диаграммы и схемы в документах", "Images, charts and diagrams")}</h3>
         <div class="card pad">
           <p class="small" style="margin:0 0 10px;max-width:80ch">${checkingText("Из Word, PowerPoint и Excel нейросеть всегда получает диаграммы (тип, заголовок, данные рядов), схемы SmartArt, надписи и фигуры, WordArt, формулы, таблицы, примечания, заметки к слайдам, переходы и анимации.", "From Word, PowerPoint and Excel, the model receives chart types, titles and series data, SmartArt, shapes and text boxes, WordArt, formulas, tables, comments, slide notes, transitions and animations.")}</p>
           <label class="switch"><input type="checkbox" id="mediaOn" ${st.media?.images !== false ? "checked" : ""}><span class="track"></span><span class="lbl"><b>${checkingText("Смотреть картинки внутри документов", "Read embedded images")}</b><small>${checkingText("Скриншоты, фото, рисунки-схемы описывает модель с поддержкой изображений (vision), описание добавляется к тексту работы. Одинаковые картинки у разных студентов описываются один раз. Если модель изображения не читает, работа проверяется по тексту.", "A vision model describes screenshots, photos and diagrams. Descriptions are added to the submission text. Duplicate images are described once. If vision is unavailable, grading uses text only.")}</small></span></label>
-          <div class="rule-row" style="margin:8px 0 0 54px"><span class="muted small">${checkingText("не больше картинок на работу", "maximum images per submission")}</span><select class="select input" id="mediaMax">${[5, 10, 20, 40, 60].map((n) => `<option ${+(st.media?.max_images ?? 20) === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
+          <div class="rule-row" data-professional-only style="margin:8px 0 0 54px"><span class="muted small">${checkingText("не больше картинок на работу", "maximum images per submission")}</span><select class="select input" id="mediaMax">${[5, 10, 20, 40, 60].map((n) => `<option ${+(st.media?.max_images ?? 20) === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
           <div class="rule-row" style="margin:12px 0 0 0" title="${checkingText("Фото с телефона (4000×3000) некоторые модели превращают в тысячи токенов. Уменьшенная копия распознаётся в разы быстрее, а почерк читается так же. Касается и фото рукописей, и картинок в документах, и заданий и списков с фото.", "Large phone photos can consume thousands of tokens. A resized copy is typically faster to process.")}"><span class="muted small">${checkingText("Большие фото перед отправкой нейросети уменьшать до", "Resize large photos before sending to the model")}</span><select class="select input" id="mediaSide">${[[0, checkingText("не уменьшать", "Keep original size")], [1024, checkingText("1024 px — быстрее всего", "1024 px (fastest)")], [1280, "1280 px"], [1600, checkingText("1600 px — рекомендуется", "1600 px (recommended)")], [2048, checkingText("2048 px — мелкий почерк", "2048 px (fine handwriting)")]].map(([v, t]) => `<option value="${v}" ${+(st.media?.max_side ?? 1600) === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
         </div>
 
@@ -5141,7 +5159,7 @@ VIEWS.check = (v) => {
         <h3 class="sec" style="margin-top:0">${checkingText("Очередь", "Queue")} <span class="count" id="qCount"></span></h3>
         <div class="q-filters" id="qFilters"></div>
         <div class="queue" id="queue"></div>
-        <div class="speed-card" id="speedCard"></div>
+        <div class="speed-card" id="speedCard" data-professional-only></div>
       </div>
     </div>`);
   BlindReview.bind(v);
@@ -5150,7 +5168,7 @@ VIEWS.check = (v) => {
   renderQueue();
   renderTokens();
   renderSpeed();
-  if (!S.perf) loadPerf();
+  if (!basicInterface() && !S.perf) loadPerf();
   $("#toModel")?.addEventListener("click", (e) => { e.preventDefault(); go("model"); });
   $("#aiOpenAll")?.addEventListener("click", () => openAiDecide());
   const penPatch = () => ({
@@ -5337,7 +5355,7 @@ function renderRunBtn() {
       <button class="run-btn" id="runBtn" ${ws.length ? "" : "disabled"}><span class="pen">${ICON.pen}</span>${left && left < ws.length ? `${checkingText("Проверить оставшиеся (", "Grade remaining (")}${left})` : `${checkingText("Проверить", "Grade")} ${what}`}</button>
       ${left && left < ws.length ? `<button class="btn" id="runAll">${checkingText("Перепроверить", "Regrade")} ${what}</button>` : ""}
       <button class="btn" id="runPick" ${ws.length ? "" : "disabled"}>${checkingText("Выбрать работы…", "Choose submissions…")}</button>
-      ${settings().cache_results !== false && ws.some((x) => x.outcome.status === "done") ? `<button class="btn ghost sm" id="runFresh" title="${checkingText("Работы без изменений обычно не проверяются заново — берётся прошлый результат. Эта кнопка заставит нейросеть проверить всё ещё раз", "Unchanged submissions normally reuse their previous results.")}">${checkingText("Проверить заново без кэша", "Regrade without cache")}</button>` : ""}</div>`);
+      ${settings().cache_results !== false && ws.some((x) => x.outcome.status === "done") ? `<button class="btn ghost sm" data-professional-only id="runFresh" title="${checkingText("Работы без изменений обычно не проверяются заново — берётся прошлый результат. Эта кнопка заставит нейросеть проверить всё ещё раз", "Unchanged submissions normally reuse their previous results.")}">${checkingText("Проверить заново без кэша", "Regrade without cache")}</button>` : ""}</div>`);
     if (ws.length) CheckSafety.show(w, "start_check", { ids: left && left < ws.length ? leftIds : ws.map(x=>x.id) });
     renderReadiness(w, left ? ws.filter((x) => x.outcome.status !== "done") : ws);
     $("#runGroup")?.addEventListener("change", changeCheckGroup);
@@ -6075,7 +6093,7 @@ VIEWS.report = async (v) => {
       `<button class="btn primary" id="reportGrades" data-exp="xlsx">${ICON.down}${checkingText("Выгрузить оценки в Excel", "Export grades to Excel")}</button>
       <button class="btn" data-exp="docx">${ICON.down}Word</button>`}
       <button class="btn" data-exp="csv">${ICON.down}CSV</button>
-      <button class="btn" id="chatReviewBtn">${checkingText("Обсудить с моделью", "Discuss with model")}</button>
+      <button class="btn" data-professional-only id="chatReviewBtn">${checkingText("Обсудить с моделью", "Discuss with model")}</button>
       <button class="btn" id="fbAll">${ICON.down}${checkingText("Отзывы всем", "Feedback for all")}</button>
       <button class="btn" id="fbPdf" disabled title="${checkingText("По одному PDF на студента · выбранные или видимые работы", "One PDF per student for selected or visible submissions")}">${checkingText("Персональные PDF…", "Individual PDFs…")}</button>
       <!-- @edition full -->
@@ -7416,24 +7434,24 @@ function renderJournal() {
       <button class="btn sm" id="jRoster">${JText("Список и варианты", "Roster and variants")}${g.roster.length ? ` (${g.roster.length})` : ""}</button>
       ${g.roster.length ? `<button class="btn sm" id="jVariants" title="${JText("Раздать варианты всей группе (по алфавиту, по порядку, случайно…) и выгрузить список с вариантами", "Assign variants across the group in roster order, alphabetically or at random, and export the list.")}">${JText("Варианты…", "Variants…")}</button>` : ""}
       <button class="btn sm" id="jPractice" title="${JText("Сдано, не сдано и требует внимания по каждой ПР", "Submitted, missing and flagged practical assignments.")}">${JText("График по практическим", "Practical assignments")}</button>
-      <button class="btn sm" id="jFgos">${JText("Компетенции ФГОС", "Federal standard competencies")}</button>
-      <button class="btn sm" id="jSubjectMap" title="${JText("Привязать столбцы без предмета к выбранной дисциплине", "Assign a subject to columns without one.")}">${JText("Назначить предмет…", "Assign subject…")}</button>
-      <button class="btn sm" id="jSemesterMap" title="${JText("Распределить столбцы и уже выставленные оценки по семестрам", "Assign columns and their existing grades to semesters.")}">${JText("По семестрам…", "Assign semesters…")}</button>
+      <button class="btn sm" data-professional-only id="jFgos">${JText("Компетенции ФГОС", "Federal standard competencies")}</button>
+      <button class="btn sm" data-professional-only id="jSubjectMap" title="${JText("Привязать столбцы без предмета к выбранной дисциплине", "Assign a subject to columns without one.")}">${JText("Назначить предмет…", "Assign subject…")}</button>
+      <button class="btn sm" data-professional-only id="jSemesterMap" title="${JText("Распределить столбцы и уже выставленные оценки по семестрам", "Assign columns and their existing grades to semesters.")}">${JText("По семестрам…", "Assign semesters…")}</button>
       <button class="btn sm" id="jTopics" title="${JText("Вид тем (работа, тест, свой столбец), предмет, семестр, свои средние", "Set topic type, subject, semester and custom averages.")}">${JText("Темы и средние", "Topics and averages")}</button>
       <button class="btn sm" id="jCols" title="${JText("Показать или скрыть столбцы журнала", "Show or hide gradebook columns.")}">${JText("Столбцы…", "Columns…")}</button>
       <button class="btn sm" id="jNewCol" title="${JText("Столбец не для оценок: пропуски, посещения… В средний балл и долги не входит", "Numeric column for values such as classes missed. Excluded from grade averages and outstanding work.")}">${ICON.plus}${JText("Свой столбец", "Custom column")}</button>
-      <button class="btn sm" id="jCalc" title="${JText("Столбец, который приложение считает само: средний по работам и тестам вместе, взвешенный, итоговая оценка, сумма, процент сданных… Можно написать свою формулу", "Create your own formula or use a preset for averages, weighted grades, totals or submission rates.")}">${ICON.plus}${JText("Расчётный столбец", "Calculated column")}</button>
-      <button class="btn sm" id="jFill" title="${JText("Поставить «2» всем, у кого нет оценки по выданным работам и тестам", "Give a 2 for every issued assignment or test with no grade.")}">${JText("«2» несдавшим", "Grade missing work 2")}</button>
+      <button class="btn sm" data-professional-only id="jCalc" title="${JText("Столбец, который приложение считает само: средний по работам и тестам вместе, взвешенный, итоговая оценка, сумма, процент сданных… Можно написать свою формулу", "Create your own formula or use a preset for averages, weighted grades, totals or submission rates.")}">${ICON.plus}${JText("Расчётный столбец", "Calculated column")}</button>
+      <button class="btn sm" data-professional-only id="jFill" title="${JText("Поставить «2» всем, у кого нет оценки по выданным работам и тестам", "Give a 2 for every issued assignment or test with no grade.")}">${JText("«2» несдавшим", "Grade missing work 2")}</button>
       <button class="btn sm" id="jDebt" title="${JText("Кто что должен — список для куратора (Word или Excel)", "List outstanding work by student for the group adviser (Word or Excel).")}">${JText("Должники…", "Outstanding work…")}</button>
       <span class="j-sp"></span>
-      <button class="btn ghost sm danger" id="jClear">${ICON.trash}${JText("Очистить оценки", "Clear grades")}</button>
-      ${(g.topics || []).length ? `<button class="btn ghost sm danger" id="jDelTopics" title="${JText("Убрать все темы (столбцы) и их оценки. Группа, список студентов, варианты и пары остаются", "Delete all topics and their grades. The group, roster, variants and pairs will be kept.")}">${ICON.trash}${JText("Удалить все темы", "Delete all topics")}</button>` : ""}
-      <button class="btn ghost sm danger" id="jDelGroup">${ICON.trash}${JText("Удалить группу", "Delete group")}</button>
+      <button class="btn ghost sm danger" data-professional-only id="jClear">${ICON.trash}${JText("Очистить оценки", "Clear grades")}</button>
+      ${(g.topics || []).length ? `<button class="btn ghost sm danger" data-professional-only id="jDelTopics" title="${JText("Убрать все темы (столбцы) и их оценки. Группа, список студентов, варианты и пары остаются", "Delete all topics and their grades. The group, roster, variants and pairs will be kept.")}">${ICON.trash}${JText("Удалить все темы", "Delete all topics")}</button>` : ""}
+      <button class="btn ghost sm danger" data-professional-only id="jDelGroup">${ICON.trash}${JText("Удалить группу", "Delete group")}</button>
     </div>
     ${g.students.length ? `<div class="journal-wrap"><table class="jt">
       <thead><tr><th class="num">№</th><th class="name">${JText("Студент", "Student")}</th>${g.roster.length ? `<th class="jvar" title="${JText("Вариант студента. Щёлкните по клетке, чтобы поставить одному, или «Варианты…» — раздать всем", "Click a cell to assign one variant or select “Variants…” to assign them to the entire group.")}">${JText("Вар.", "Var.")}</th>` : ""}${gradeColumns.head(head)}
         ${hid.avg ? "" : `<th class="sum">${JText("Средний", "Average")}</th>`}${hid[resultKey] ? "" : `<th class="sum" data-j-total="${resultKey}" title="${JText("Нажмите на итог, чтобы увидеть расчёт", "Click the result to see its calculation.")}">${g.students[0]?.attestations?.length ? JText("По среднему", "Based on average") : JText("Итог", "Result")}${filt.semester ? JText(" за семестр", " for semester") : JText(" по выборке", " for selection")}</th>`}${showW ? `<th class="sum">${JText("По работам", "Assignments")}</th>` : ""}${showT ? `<th class="sum">${JText("По тестам", "Tests")}</th>` : ""}${hid.own ? "" : own.map((a) => `<th class="sum own" title="${esc(a.codes.map(journalCode).join(", "))}">${esc(a.name)}</th>`).join("")}
-        ${calcs.map((c, k) => `<th class="sum calc ${c.error ? "bad" : ""}" data-calc="${k}" title="${esc(c.error ? `${JText("Ошибка в формуле:", "Formula error:")} ${c.error}` : `= ${c.expr}`)}${JText(". Щёлкните, чтобы изменить", ". Click to edit")}">${esc(c.name)}</th>`).join("")}
+        ${calcs.map((c, k) => `<th class="sum calc ${c.error ? "bad" : ""}" data-calc="${k}" title="${esc(c.error ? `${JText("Ошибка в формуле:", "Formula error:")} ${c.error}` : `= ${c.expr}`)}${basicInterface() ? "" : JText(". Щёлкните, чтобы изменить", ". Click to edit")}">${esc(c.name)}</th>`).join("")}
         ${hid.violations ? "" : `<th class="sum">${JText("Нарушения", "Violations")}</th>`}${hid.missing ? "" : `<th class="sum">${JText("Долги", "Outstanding work")}</th>`}</tr></thead>
       <tbody>${sortStudents(g.students, g).map((s, i) => `<tr style="animation:fadeIn .4s ${Math.min(i, 30) * 18}ms both">
         <td class="num">${i + 1}</td>
@@ -7503,7 +7521,7 @@ function renderJournal() {
   $("#jNewCol").onclick = () => editTopic(S.jGroup, "", "custom");
   $("#jCalc").onclick = () => openCalcs(S.jGroup, -1);
   $("#jCols").onclick = () => openJournalCols();
-  $$("th[data-calc]").forEach((th) => (th.onclick = () => openCalcs(S.jGroup, +th.dataset.calc)));
+  $$("th[data-calc]").forEach((th) => (th.onclick = () => { if (!basicInterface()) openCalcs(S.jGroup, +th.dataset.calc); }));
   $("#jDebt").onclick = () => exportDebtors(S.jGroup);
   $("#jFill").onclick = async () => {
     const eligible = (g.topics || []).filter(t => t.due && canFillMissing(t));
@@ -12609,12 +12627,13 @@ function openSettings(options) {
   return withPendingAction("settings", PVI18n.t("Открываю настройки…","Opening settings…"), () => loadSettings(options));
 }
 async function loadSettings({ installSubject = false } = {}) {
-  const st = settings();
-  const tray = st.tray || {};
   const desk = !!TAURI;
   let auto = { supported: false, enabled: false, minimized: true };
   let info = {};
   try { [auto, info] = await Promise.all([api("autostart", { action: "get" }), appInfoRequest()]); } catch (e) { /* не страшно */ }
+  // Пока подготавливалась панель, могла завершиться предыдущая запись.
+  const st = settings();
+  const tray = st.tray || {};
   const sw = (id, on, title, small, dis = false) => `<label class="switch ${dis ? "dis" : ""}"><input type="checkbox" id="${id}" ${on ? "checked" : ""} ${dis ? "disabled" : ""}><span class="track"></span><span class="lbl"><b>${title}</b>${small ? `<small>${small}</small>` : ""}</span></label>`;
   openDrawer(() => `
     <h2>${PVI18n.t("Настройки","Settings")}</h2>
@@ -12628,11 +12647,15 @@ async function loadSettings({ installSubject = false } = {}) {
     </div>`:""}
     ${AppModules.section()}
     <!-- @edition checking -->
-    ${AppModules.checking() ? `<div class="set-sec" id="sPerf">${perfHtml2()}</div>
-    <div class="set-sec" id="sSubjects"><h3>${PVI18n.t("Предметные модули","Subject modules")}</h3></div>
+    ${AppModules.checking() ? `<div class="set-sec" data-basic-only><h3>${PVI18n.t("Нейросеть","AI model")}</h3>
+      <button class="btn sm" id="basicModelSetup">${PVI18n.t("Подключить или сменить модель","Connect or change model")}</button></div>` : ""}
+    <!-- @end -->
+    <!-- @edition checking -->
+    ${AppModules.checking() ? `<div class="set-sec" data-professional-only id="sPerf">${perfHtml2()}</div>
+    <div class="set-sec" ${installSubject ? "" : "data-professional-only"} id="sSubjects"><h3>${PVI18n.t("Предметные модули","Subject modules")}</h3></div>
     <div class="set-sec" id="sChat"><h3>${PVI18n.t("ИИ-ассистент","AI assistant")}</h3><label class="field"><span>${PVI18n.t("Где открывать «Написать ИИ»","Where to open Ask AI")}</span><select class="select" id="sChatLayout"><option value="docked">${PVI18n.t("В основном окне","In the main window")}</option><option value="window" ${settings().chat_layout==="window"?"selected":""}>${PVI18n.t("В отдельном окне","In a separate window")}</option></select></label><p class="small muted">${PVI18n.t("Для следующего открытия. Уже открытый диалог можно перенести кнопкой в его заголовке.","Applies next time you open a chat. To move an open chat, use the button in its header.")}</p><p class="small muted">${PVI18n.t("Срок хранения, удаление и экспорт диалогов; микрофон и выбранный сервис распознавания.","Conversation retention, deletion and export; microphone and speech recognition service.")}</p><div class="section-actions"><button class="btn sm" id="sChatHistory">${PVI18n.t("История и хранение…","History and storage…")}</button><button class="btn sm" id="sChatVoice">${PVI18n.t("Настройки диктовки…","Dictation settings…")}</button></div></div>` : ""}
     <!-- @end -->
-    <div class="set-sec" id="sCurriculum"><h3>${PVI18n.t("Настройки дисциплины","Subject settings")}</h3>
+    <div class="set-sec" data-professional-only id="sCurriculum"><h3>${PVI18n.t("Настройки дисциплины","Subject settings")}</h3>
       <label class="field"><span>${PVI18n.t("Предмет","Subject")}</span><input id="catalogSubject" class="input" list="catalogSubjects" placeholder="${PVI18n.t("Например, Информатика","For example, Computer Science")}"></label>
       <datalist id="catalogSubjects">${(st.subjects||[]).map(s=>labOption(s,s)).join("")}</datalist>
       <button class="btn sm" id="catalogOpen">${PVI18n.t("Загрузить компетенции / результаты из файла РПД","Load competencies and outcomes from a syllabus file")}</button>
@@ -12649,13 +12672,13 @@ async function loadSettings({ installSubject = false } = {}) {
     <div class="set-sec"><h3>${PVI18n.t("Звук","Sound")}</h3>
       ${sw("sSnd", SND.enabled(), PVI18n.t("Звуки","Enable sound"), AppModules.checking() ? PVI18n.t("Громкость всех сигналов, включая свои файлы и звуки ИИ.","Volume for all sounds, including custom files and AI sounds.") : PVI18n.t("Громкость сигналов интерфейса.","Volume of interface sounds."))}
       <div class="set-vol"><span class="small muted">${PVI18n.t("Громкость","Volume")}</span><input type="range" class="snd-vol" id="sVol" min="0" max="1" step="0.05" value="${SND.volume()}" ${SND.enabled() ? "" : "disabled"}><button class="btn sm ghost" id="sTest">${PVI18n.t("Проверить","Check")}</button></div>
-      <div class="set-sub"><span class="small muted">${PVI18n.t("Когда звучать","Play sounds for")}</span><div class="snd-ev">${[["ui", AppModules.checking() ? PVI18n.t("щелчки, переключатели и отправка в чат","clicks, switches and sending chat messages") : PVI18n.t("щелчки и переключатели","clicks and switches")], ["files", PVI18n.t("добавление и удаление","adding and removing items")], ["check", PVI18n.t("каждая проверенная работа","each reviewed submission")], ["finish", PVI18n.t("конец проверки / ответа ИИ","end of review or AI response")], ["warning", PVI18n.t("признаки нарушений","possible violations")], ["errors", PVI18n.t("ошибки","errors")], ["notify", PVI18n.t("уведомления","notifications")]].filter(([k]) => AppModules.checking() || ["ui", "errors", "notify"].includes(k)).map(([k, t]) => `<label class="idea"><input type="checkbox" class="cbx" data-sev="${k}" ${(settings().sound_events || {})[k] === false ? "" : "checked"}><span>${t}</span></label>`).join("")}</div></div>
-      <div class="set-vol"><span class="small muted">${PVI18n.t("Звуки интерфейса","Interface sounds")}</span><select class="select input" id="sPack" style="min-width:0">${[["", PVI18n.t("Тетрадь — колокольчики и шелест","Notebook: bells and rustling")], ["soft", PVI18n.t("Мягкий — тихие колокольчики","Soft: quiet bells")], ["crystal", PVI18n.t("Стекло — хрустальный звон","Glass: crystal chimes")], ["retro", PVI18n.t("8 бит — как в старых играх","8-bit: retro games")], ["typewriter", PVI18n.t("Печатная машинка","Typewriter")], ["kalimba", PVI18n.t("Калимба — звонкие щипки","Kalimba: bright plucks")], ["piano", PVI18n.t("Пианино — аккорды","Piano: chords")], ["drops", PVI18n.t("Капли — вода и пузырьки","Drops: water and bubbles")], ["space", PVI18n.t("Космос — синтезатор и эхо","Space: synth and echo")]].map(([v, t]) => `<option value="${v}" ${(settings().sound_pack || "") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
+      <div class="set-sub" data-professional-only><span class="small muted">${PVI18n.t("Когда звучать","Play sounds for")}</span><div class="snd-ev">${[["ui", AppModules.checking() ? PVI18n.t("щелчки, переключатели и отправка в чат","clicks, switches and sending chat messages") : PVI18n.t("щелчки и переключатели","clicks and switches")], ["files", PVI18n.t("добавление и удаление","adding and removing items")], ["check", PVI18n.t("каждая проверенная работа","each reviewed submission")], ["finish", PVI18n.t("конец проверки / ответа ИИ","end of review or AI response")], ["warning", PVI18n.t("признаки нарушений","possible violations")], ["errors", PVI18n.t("ошибки","errors")], ["notify", PVI18n.t("уведомления","notifications")]].filter(([k]) => AppModules.checking() || ["ui", "errors", "notify"].includes(k)).map(([k, t]) => `<label class="idea"><input type="checkbox" class="cbx" data-sev="${k}" ${(settings().sound_events || {})[k] === false ? "" : "checked"}><span>${t}</span></label>`).join("")}</div></div>
+      <div class="set-vol" data-professional-only><span class="small muted">${PVI18n.t("Звуки интерфейса","Interface sounds")}</span><select class="select input" id="sPack" style="min-width:0">${[["", PVI18n.t("Тетрадь — колокольчики и шелест","Notebook: bells and rustling")], ["soft", PVI18n.t("Мягкий — тихие колокольчики","Soft: quiet bells")], ["crystal", PVI18n.t("Стекло — хрустальный звон","Glass: crystal chimes")], ["retro", PVI18n.t("8 бит — как в старых играх","8-bit: retro games")], ["typewriter", PVI18n.t("Печатная машинка","Typewriter")], ["kalimba", PVI18n.t("Калимба — звонкие щипки","Kalimba: bright plucks")], ["piano", PVI18n.t("Пианино — аккорды","Piano: chords")], ["drops", PVI18n.t("Капли — вода и пузырьки","Drops: water and bubbles")], ["space", PVI18n.t("Космос — синтезатор и эхо","Space: synth and echo")]].map(([v, t]) => `<option value="${v}" ${(settings().sound_pack || "") === v ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       <!-- @edition checking -->
-      <div id="soundStudio"></div>
+      <div data-professional-only id="soundStudio"></div>
       <!-- @end -->
     </div>
-    <div class="set-sec"><h3>${PVI18n.t("Окно и трей","Window and system tray")}</h3>
+    <div class="set-sec" data-professional-only><h3>${PVI18n.t("Окно и трей","Window and system tray")}</h3>
       ${!desk ? `<p class="small muted">${PVI18n.t("Эти настройки доступны в настольном приложении.","These options require the desktop application.")}</p>` : ""}
       ${sw("sCloseTray", tray.close_to_tray, PVI18n.t("Закрытие окна — в трей","Close to system tray"), PVI18n.t("Крестик не закрывает приложение, а прячет его к часам.","Closing the window keeps the application running in the system tray."), !desk)}
       ${sw("sMinTray", tray.minimize_to_tray, PVI18n.t("Сворачивание — в трей","Minimise to system tray"), PVI18n.t("Кнопка «Свернуть» тоже убирает окно с панели задач в трей.","Minimising the window also hides it in the tray."), !desk)}
@@ -12672,7 +12695,7 @@ async function loadSettings({ installSubject = false } = {}) {
       ${AppModules.checking() ? sw("sPerfWarn", st.perf?.warn !== false, PVI18n.t("Предупреждать о падении скорости модели","Warn when the model slows down"), PVI18n.t("Подсказка в окне приложения, если модель вдруг стала отвечать в разы медленнее обычного (обычно — не поместилась в видеопамять или LM Studio сменил движок).","Show a hint if responses suddenly become much slower, for example when the model no longer fits in video memory or LM Studio changes engines."), false) : ""}
       <!-- @end -->
       ${sw("sNtfBg", (st.notify || {}).only_background !== false, PVI18n.t("Только когда окно свёрнуто или в фоне","Only when minimised or in the background"), PVI18n.t("Если вы смотрите на приложение, оно не отвлекает уведомлениями.","No notifications while you are looking at the app."), !desk)}
-      <div class="snd-ev" id="sNtfKinds">${NOTIFY_KINDS().filter(([k]) => k === "deadline" ? AppModules.journal() : k === "update" || AppModules.checking()).map(([k, t]) => `<label class="idea"><input type="checkbox" class="cbx" data-ntf="${k}" ${((st.notify || {}).kinds || {})[k] === false ? "" : "checked"} ${desk ? "" : "disabled"}><span>${t}</span></label>`).join("")}</div>
+      <div class="snd-ev" data-professional-only id="sNtfKinds">${NOTIFY_KINDS().filter(([k]) => k === "deadline" ? AppModules.journal() : k === "update" || AppModules.checking()).map(([k, t]) => `<label class="idea"><input type="checkbox" class="cbx" data-ntf="${k}" ${((st.notify || {}).kinds || {})[k] === false ? "" : "checked"} ${desk ? "" : "disabled"}><span>${t}</span></label>`).join("")}</div>
       ${desk ? `<button class="btn sm ghost" id="sNtfTest" style="justify-self:start">${PVI18n.t("Показать пример","Show example")}</button>` : `<p class="small muted" style="margin:0">${PVI18n.t("Уведомления доступны в настольном приложении.","Notifications require the desktop application.")}</p>`}
       <!-- @edition journal -->
       ${AppModules.journal() ? `<label class="field"><span>${PVI18n.t("Напоминать о сроках сдачи из календаря журнала","Remind me of deadlines from the gradebook calendar")}</span><select class="select input" id="sRemDays" style="width:auto">${[[0, PVI18n.t("не напоминать","no reminders")], [1, PVI18n.t("за 1 день","1 day before")], [2, PVI18n.t("за 2 дня","2 days before")], [3, PVI18n.t("за 3 дня","3 days before")], [7, PVI18n.t("за неделю","1 week before")]].map(([v, t]) => `<option value="${v}" ${((st.reminders || {}).enabled === false ? 0 : (st.reminders || {}).days ?? 2) === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>` : ""}
@@ -12680,7 +12703,7 @@ async function loadSettings({ installSubject = false } = {}) {
       <!-- @end -->
     </div>
     <!-- @edition checking -->
-    <div class="set-sec" id="sMws">${mwsSettingsHtml()}</div>
+    <div class="set-sec" data-professional-only id="sMws">${mwsSettingsHtml()}</div>
     <!-- @end -->
     <div class="set-sec"><h3>${PVI18n.t("Обновления","Updates")}</h3>
       <label class="field"><span>${PVI18n.t("Проверять новую версию","Check for new versions")}</span><select class="select input" id="sUpd" style="width:auto">${[["start", PVI18n.t("при каждом запуске","on every start")], ["weekly", PVI18n.t("раз в неделю","weekly")], ["manual", PVI18n.t("только вручную","manually only")]].map(([v, t]) => `<option value="${v}" ${((st.updates || {}).mode || "start") === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
@@ -12690,7 +12713,7 @@ async function loadSettings({ installSubject = false } = {}) {
     <div class="set-sec"><h3>${PVI18n.t("Перенос: экспорт и импорт","Transfer: export and import")}</h3>
       <p class="small muted" style="margin:0">${PVI18n.t("Перенесите данные и настройки приложения одним файлом на другой компьютер. Можно выбрать, что сохранить и что загрузить.","Move selected data and settings to another computer in a single file.")}</p>
       <div class="section-actions"><button class="btn sm" id="sExp">${ICON.down}${PVI18n.t("Экспорт…","Export…")}</button><button class="btn sm" id="sImp">${PVI18n.t("Импорт…","Import…")}</button></div>
-      <div id="sPortable"></div>
+      <div data-professional-only id="sPortable"></div>
     </div>
     <div class="set-sec"><h3>${PVI18n.t("Резервные копии","Backups")}</h3>
       <p class="small muted" style="margin:0">${PVI18n.t("Раз в день приложение сохраняет сессию, журнал и настройки без самих файлов работ. Хранятся последние 10 дней. После удаления работ, студентов или оценок внизу появляется «Отменить».","The app saves a daily snapshot of the session, gradebook and settings without the original submission files. It keeps the last 10 days. Removing submissions, students or grades offers Undo.")}</p>
@@ -12702,8 +12725,8 @@ async function loadSettings({ installSubject = false } = {}) {
       <div id="batchHistory" class="bk-list"><div class="spinner"></div></div>
       <!-- @edition journal -->
       ${AppModules.journal() ? `<div class="section-actions"><button class="btn sm" id="bkVersions">${PVI18n.t("История версий журнала…","Gradebook version history…")}</button></div>`:""}
-      ${AppModules.journal() ? `<details class="field"><summary>${PVI18n.t("Проверить совместимость журнала с SQLite","Check gradebook compatibility with SQLite")}</summary><p class="small">${PVI18n.t("Репетиция на локальной временной копии. Проверим запись, отмену транзакции и восстановление из копии. Рабочий журнал останется в прежнем формате.","Test writing, transaction rollback and backup restore using a temporary local copy. Your working gradebook keeps its current format.")}</p><button class="btn sm" id="bkSqlite" type="button">${PVI18n.t("Проверить копию журнала","Test gradebook copy")}</button><p class="small" role="status" id="bkSqliteResult"></p></details>` : ""}
-      ${AppModules.journal() ? `<details class="field" id="journalStorage"><summary>${PVI18n.t("Формат рабочего журнала","Gradebook storage format")}</summary>
+      ${AppModules.journal() ? `<details class="field" data-professional-only><summary>${PVI18n.t("Проверить совместимость журнала с SQLite","Check gradebook compatibility with SQLite")}</summary><p class="small">${PVI18n.t("Репетиция на локальной временной копии. Проверим запись, отмену транзакции и восстановление из копии. Рабочий журнал останется в прежнем формате.","Test writing, transaction rollback and backup restore using a temporary local copy. Your working gradebook keeps its current format.")}</p><button class="btn sm" id="bkSqlite" type="button">${PVI18n.t("Проверить копию журнала","Test gradebook copy")}</button><p class="small" role="status" id="bkSqliteResult"></p></details>` : ""}
+      ${AppModules.journal() ? `<details class="field" data-professional-only id="journalStorage"><summary>${PVI18n.t("Формат рабочего журнала","Gradebook storage format")}</summary>
         <p>${PVI18n.t("JSON остаётся по умолчанию. На локальном диске можно перенести незашифрованный журнал в SQLite. Программа сверит все записи и сохранит исходный JSON в резервных копиях. В защищённом профиле журнал остаётся в JSON. В редакции «Только проверка» доступен только состав групп; формат можно поменять в редакции с журналом.","JSON is the default. On a local drive you can migrate an unencrypted gradebook to SQLite. The app checks every record and backs up the source JSON. Encrypted profiles keep JSON. The review-only edition has access only to the roster; change the format in an edition with a gradebook.")}</p>
         <p class="small" role="status" id="journalStorageStatus">${PVI18n.t("Определяем формат…","Detecting format…")}</p>
         <button type="button" class="btn sm" id="journalToSql" disabled>${PVI18n.t("Перейти на SQLite","Switch to SQLite")}</button>
@@ -12728,12 +12751,12 @@ async function loadSettings({ installSubject = false } = {}) {
       <!-- @edition checking -->
       ${AppModules.checking() ? `<div class="small muted">${PVI18n.t("Оценки, отзывы и признаки ИИ предлагает нейросеть — она может ошибаться. Окончательное решение остаётся за преподавателем.","The model suggests grades and feedback and flags possible AI use. It can make mistakes. The teacher makes the final decision.")}</div>` : ""}
       <!-- @end -->
-      ${info.data_dir ? `<div class="small muted" style="margin-top:4px">${PVI18n.t("Настройки, сессия и журнал:","Settings, session and gradebook:")} ${esc(info.data_dir)}</div>` : ""}
+      ${info.data_dir ? `<div class="small muted" data-professional-only style="margin-top:4px">${PVI18n.t("Настройки, сессия и журнал:","Settings, session and gradebook:")} ${esc(info.data_dir)}</div>` : ""}
       <div class="section-actions" style="margin-top:10px">
-        <button type="button" class="btn sm" id="friendlyErrorsOpen">${PVI18n.t("Журнал ошибок…","Troubleshooting log…")}</button>
-        <button type="button" class="btn sm" id="diagnosticOpen">${PVI18n.t("Состояние системы…","System status…")}</button>
+        <button type="button" class="btn sm" data-professional-only id="friendlyErrorsOpen">${PVI18n.t("Журнал ошибок…","Troubleshooting log…")}</button>
+        <button type="button" class="btn sm" data-professional-only id="diagnosticOpen">${PVI18n.t("Состояние системы…","System status…")}</button>
         <button type="button" class="btn sm" id="docsBtn" title="${PVI18n.t("Открыть справочник проекта в браузере","Open the project guide in a browser")}">${PVI18n.t("Документация","Documentation")}</button>
-        ${info.data_dir ? `<button class="btn sm" id="sData">${PVI18n.t("Открыть папку данных","Open data folder")}</button><button class="btn sm" id="sDataMove" title="${PVI18n.t("Например, на другой диск или в папку облачного хранилища.","For example, another drive or a cloud-synced folder")}">${PVI18n.t("Сменить папку…","Change folder…")}</button><span id="sDataStd"></span>` : ""}
+        ${info.data_dir ? `<button class="btn sm" data-professional-only id="sData">${PVI18n.t("Открыть папку данных","Open data folder")}</button><button class="btn sm" data-professional-only id="sDataMove" title="${PVI18n.t("Например, на другой диск или в папку облачного хранилища.","For example, another drive or a cloud-synced folder")}">${PVI18n.t("Сменить папку…","Change folder…")}</button><span data-professional-only id="sDataStd"></span>` : ""}
         <!-- @edition checking -->
         ${AppModules.checking()?`<button class="btn sm" id="sManualQuick">${PVI18n.t("Просто проверить одну работу","Review one submission")}</button>`:""}
         <!-- @end -->
@@ -12752,13 +12775,16 @@ async function loadSettings({ installSubject = false } = {}) {
     caption.textContent = PVI18n.t("Перейти к разделу", "Jump to section");
     const selector = document.createElement("select");
     selector.id = "sSectionJump"; selector.className = "select input";
-    selector.add(new Option(PVI18n.t("Выберите раздел…", "Choose a section…"), ""));
-    sections.forEach((section, i)=>selector.add(new Option(headingOf(section).textContent.trim(), String(i))));
+
     selector.refreshLanguage = () => {
       caption.textContent=PVI18n.t("Перейти к разделу","Jump to section");
-      selector.options[0].textContent=PVI18n.t("Выберите раздел…","Choose a section…");
-      sections.forEach((section,i)=>{selector.options[i+1].textContent=headingOf(section)?.textContent.trim()||"";});
+      selector.replaceChildren(new Option(PVI18n.t("Выберите раздел…","Choose a section…"), ""));
+      sections.forEach((section, i)=>{
+        if (!section.hasAttribute(basicInterface() ? "data-professional-only" : "data-basic-only"))
+          selector.add(new Option(headingOf(section).textContent.trim(), String(i)));
+      });
     };
+    selector.refreshLanguage();
     selector.onchange = () => {
       if (selector.value === "") return;
       const section = sections[Number(selector.value)];
@@ -12780,7 +12806,23 @@ async function loadSettings({ installSubject = false } = {}) {
     if(!await askConfirm(PVI18n.t("Очистить локальные административные записи?","Clear local administrative records?")))return;
     try{await api("enterprise_audit_clear",{confirmed:true});toast(PVI18n.t("Административный журнал очищен","Admin log cleared"));}catch(e){toast(uiBackendText(e),"err");}
   });
-  interfaceLevel.bind($("#sInterfaceLevel"), settings, patch => saveSettings(patch, true, false));
+  interfaceLevel.bind($("#sInterfaceLevel"), settings, async patch => {
+    const changed = await saveSettings(patch, true, false);
+    if (changed) {
+      $("#sSectionJump")?.refreshLanguage?.();
+      /* @edition checking */
+      // При открытом экране модели меняем доступность панелей, не перестраивая
+      // карточку провайдера и не затирая введённый адрес или ключ.
+      if (S.view === "model" && !basicInterface()) {
+        setupQuick(); renderDoubleCheck(); renderLearnInfo(); loadMcp();
+        const active=activeProvider(); if (active) renderCtxBox(active.id);
+        const lab=$('[data-fold="validation"]');
+        if (lab?.open) lab.dispatchEvent(new Event("toggle"));
+      }
+      /* @end */
+    }
+    return changed;
+  });
   const picker=$("#sLanguage");
   picker.onchange=async()=>{
     if(picker.dataset.saving){picker.value=picker.dataset.saving;return;}
@@ -12793,6 +12835,7 @@ async function loadSettings({ installSubject = false } = {}) {
   if(systemTheme) systemTheme.onchange = () => setTheme(systemTheme.value);
   $("#sLook").onclick = () => { closeDrawer(); openLook(); };
   /* @edition checking */
+  $("#basicModelSetup")?.addEventListener("click",()=>{closeDrawer();go("model");});
   $("#sChatLayout")?.addEventListener("change",async e=>{const el=e.currentTarget;if(!await saveSettings({chat_layout:el.value}))el.value=settings().chat_layout==="window"?"window":"docked";});
   $("#sChatHistory")?.addEventListener("click",()=>openChat("global",[],"history"));
   $("#sChatVoice")?.addEventListener("click",()=>openChat("global",[],"stt"));

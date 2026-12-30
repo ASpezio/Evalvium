@@ -14,7 +14,7 @@ const model=http.createServer(async(req,res)=>{
   model.listen(0,"127.0.0.1");await once(model,"listening");
   const {base,api}=await pool.server(path.join(temp,"profile"));
   const url="http://127.0.0.1:"+model.address().port+"/v1";
-  await api("set_settings",{settings:{onboarded:true,ui_language:"en",updates:{mode:"manual"},sound:false,animations:false,providers:[],active_provider:""}});
+  await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,ui_language:"en",updates:{mode:"manual"},sound:false,animations:false,providers:[],active_provider:""}});
   const task=path.join(temp,"ПР1.txt");fs.writeFileSync(task,"Вариант 1\nDefine calibration.");
   await api("add_paths",{kind:"tasks",scope:"QA group",semester:"1",paths:[task]});
   browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});

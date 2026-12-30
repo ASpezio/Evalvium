@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "devserver"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "evalvium-engine",
 ]
@@ -968,9 +968,10 @@ dependencies = [
 
 [[package]]
 name = "evalvium"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "evalvium-engine",
+ "evalvium-local-asr",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
@@ -984,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "evalvium-engine"
-version = "3.1.0"
+version = "3.1.1"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -998,6 +999,16 @@ dependencies = [
  "tiff",
  "ts-rs",
  "zeroize",
+]
+
+[[package]]
+name = "evalvium-local-asr"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "sha2",
+ "tempfile",
+ "tinyasr",
 ]
 
 [[package]]
@@ -4158,6 +4169,10 @@ checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
 dependencies = [
  "crunchy",
 ]
+
+[[package]]
+name = "tinyasr"
+version = "0.1.0"
 
 [[package]]
 name = "tinystr"

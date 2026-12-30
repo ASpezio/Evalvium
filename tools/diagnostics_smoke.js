@@ -13,7 +13,7 @@ const servers = require("./audit_smoke_server")();
   let browser;
   try {
     const {base,api} = await servers.server(dir);
-    await api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"},sound:false,animations:false}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"},sound:false,animations:false}});
     await assert.rejects(api("doc_view",{path:sample})); // No consent, no marker.
     assert.deepEqual(await api("diagnostic_status"),{enabled:false,pending:false});
     browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});

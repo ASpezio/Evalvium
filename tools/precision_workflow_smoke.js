@@ -20,7 +20,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-workflow-"));
       process.env.PV_UI_DIR=ui;
       const program=process.env["PV_"+edition.toUpperCase()+"_SERVER"];
       const {base,api,stop}=await pool.server(path.join(tmp,edition+"-profile"),program);
-      await api("set_settings",{settings:{onboarded:true,look_style:style,theme,updates:{mode:"manual"},sound:false,animations:false,ui_language:"ru"}});
+      await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,look_style:style,theme,updates:{mode:"manual"},sound:false,animations:false,ui_language:"ru"}});
       let id;
       if(edition!=="journal"){
         const st=await api("add_paths",{kind:"tasks",paths:[task],scope:"Учебная группа"});

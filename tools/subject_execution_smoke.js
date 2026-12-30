@@ -11,7 +11,7 @@ const servers = require("./audit_smoke_server")();
   let browser;
   try {
     const { api, base } = await servers.server(temp);
-    await api("set_settings", { settings: { onboarded: true } });
+    await api("set_settings", { settings: { ui:{detail_level:"professional"},onboarded: true } });
     const status = await api("subject_status");
     assert.equal(status.student_supported, false);
     await assert.rejects(api("subject_execution_policy", { enabled: true }));

@@ -38,7 +38,7 @@ const {chromium}=require("playwright"),assert=require("node:assert/strict"),http
   // A scripted click does not arm a grant, even during a session with a saved preference.
   await probe.evaluate(button=>button.click());assert.equal(await page.evaluate(()=>audit.arms),0);
 
-  await page.evaluate(()=>audit.deny=true);await probe.click();await page.waitForFunction(()=>document.querySelector("#modalBody [role=status]").textContent.includes("Windows"));assert.equal(await page.evaluate(()=>audit.acks),0);
+  await page.evaluate(()=>audit.deny=true);await probe.click();await page.waitForFunction(()=>document.querySelector("#dictationDeviceStatus").textContent.includes("Windows"));assert.equal(await page.evaluate(()=>audit.acks),0);
   await page.evaluate(()=>audit.deny=false);await probe.click();await page.waitForFunction(()=>audit.acks===1&&audit.stopped===1);
   assert.deepEqual(await page.evaluate(()=>audit.controls),["device-list","device-list"]);
   await check.uncheck();await save.click();await page.waitForFunction(()=>!audit.remember);await settings.click();assert.equal(await check.isChecked(),false);

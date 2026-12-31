@@ -35,7 +35,7 @@ jobs:
       candidate: ${{ steps.plan.outputs.candidate }}
       tree: ${{ steps.plan.outputs.tree }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Контракт комплекта и отказ при несовпадении источника (legacy console)
         env:
@@ -53,7 +53,7 @@ jobs:
     timeout-minutes: 18
     permissions: { contents: read }
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Pinned official PEP 740/Sigstore verifier and all native inputs
         shell: bash
@@ -97,7 +97,7 @@ jobs:
         if: needs.native-pdfium.result != 'success'
         shell: bash
         run: exit 1
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -335,7 +335,7 @@ jobs:
         if: needs.native-pdfium.result != 'success'
         shell: bash
         run: exit 1
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Office Protected View adapter contract (no Office launch)
         if: runner.os == 'Windows'
         shell: powershell
@@ -422,7 +422,7 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: 'none'
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
       - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
@@ -443,7 +443,7 @@ jobs:
       CARGO_PROFILE_TEST_DEBUG: 0
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with: { toolchain: stable }
 
@@ -488,7 +488,7 @@ jobs:
         if: needs.plan.result != 'success' || needs.native-pdfium.result != 'success' || needs.plan.outputs.candidate == '' || needs.plan.outputs.reuse == ''
         shell: bash
         run: exit 1
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -732,7 +732,7 @@ jobs:
       cancel-in-progress: false
     permissions: { contents: write, actions: read, attestations: read, pull-requests: read }
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Получить только проверенные комплекты из согласованного дерева
         env:

@@ -28,7 +28,7 @@ const {once}=require("node:events"),{chromium}=require("playwright"),testServers
     system=await testServersGroup.server(dir);
     await system.api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"},active_provider:"saved",providers:[{id:"saved",name:"Прежняя",kind:"ollama",base_url:"http://127.0.0.1:10191",model:"old"}],animations:false,sound:false,cache_results:false,concurrency:1,double_check:{enabled:false},mode:"direct"}});
     browser=await chromium.launch({executablePath:process.env.CHROMIUM ||process.env.PV_CHROMIUM ||undefined});
-    const page=await browser.newPage({viewport:{width:1366,height:1260},deviceScaleFactor:1.5,reducedMotion:"reduce"});page.setDefaultTimeout(15000);await page.goto(system.base);await page.locator('[data-view="model"]').click();await page.locator("#modelSetup").click();
+    const page=await browser.newPage({viewport:{width:1366,height:1260},deviceScaleFactor:1.5,reducedMotion:"reduce"});page.setDefaultTimeout(15000);await page.goto(system.base);await page.locator("#modelPill").click();await page.locator("#modelSetup").click();
     for(const [k,host] of [["openai","https://api.openai.com/v1"],["anthropic","https://api.anthropic.com"]]){
       await page.locator('[data-profile="'+k+'"]').click();assert.equal(await page.locator("#msUrl").inputValue(),host);assert.equal(await page.locator("#msKey").getAttribute("type"),"password");await page.locator("#msBack").click();
     }

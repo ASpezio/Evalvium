@@ -11,7 +11,7 @@ async function checkingLocales(browser, base) {
     await page.route("**/*",route=>new URL(route.request().url()).origin===local.origin ? route.continue():route.abort());
     await page.route("**/api/state",async route=>{
       const response=await route.fetch(), data=await response.json();
-      data.settings={...data.settings,onboarded:true,ui_language:lang,platform_capabilities:{...data.settings.platform_capabilities,os:"linux",automatic_local_install:false}};
+      data.settings={...data.settings,ui:{...data.settings.ui,detail_level:"professional"},onboarded:true,ui_language:lang,platform_capabilities:{...data.settings.platform_capabilities,os:"linux",automatic_local_install:false}};
       return route.fulfill({response,json:data});
     });
     await page.route("**/api/set_settings",async route=>{
@@ -31,7 +31,7 @@ async function checkingLocales(browser, base) {
     await page.locator("#drawer.on").waitFor({state:"detached"});
     const nav=async(view,title)=>{
       await page.locator('[data-view="'+view+'"]').first().click();
-      await page.waitForFunction(expected=>document.querySelector("#view .page-title")?.textContent===expected,title);
+      await page.waitForFunction(expected=>document.querySelector("#view .page-title")?.innerText===expected,title);
     };
     await nav("tasks","Assignments and answer keys");
     const checkingLabel=page.locator("#view").getByText("Assignment from photo…",{exact:true});

@@ -14,7 +14,17 @@ const { chromium } = require("playwright");
     browser=await chromium.launch({executablePath:process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined});
     const page=await browser.newPage({viewport:{width:1250,height:880},reducedMotion:"reduce"}), errors=[];
     page.on("pageerror", e=>errors.push(String(e)));
-    await page.goto(base);await page.locator("#setBtn").click();await page.getByText("Формат рабочего журнала",{exact:true}).click();
+    await page.goto(base);await page.locator("#setBtn").click();
+    const picker=page.locator("#drawer.on:not([inert]) #sInterfaceLevel");
+    await picker.waitFor();
+    // Новый профиль начинается в базовом виде: настройка хранения намеренно скрыта.
+    assert.equal(await picker.inputValue(),"basic");
+    assert.equal(await page.locator("#journalStorage").isVisible(),false);
+    await picker.selectOption("professional");
+    await page.locator('html[data-interface-level="professional"]').waitFor({state:"attached"});
+    await page.locator("#drawer.on:not([inert]) #sInterfaceLevel:not([aria-busy])").waitFor();
+    assert.equal((await api("state")).settings.ui.detail_level,"professional");
+    await page.getByText("Формат рабочего журнала",{exact:true}).click();
     const storage=page.locator("#journalStorage"), status=storage.locator("#journalStorageStatus");
     const toSql=storage.getByRole("button",{name:"Перейти на SQLite",exact:true});
     const dialog=(name)=>page.getByRole("alertdialog",{name,exact:true});

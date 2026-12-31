@@ -12,6 +12,8 @@ use std::{
 };
 use tauri::{webview::WebviewBuilder, window::WindowBuilder, AppHandle, Emitter, Manager, PhysicalPosition, State, Webview, WebviewUrl};
 use tauri_plugin_dialog::DialogExt;
+#[path = "chat_tinyasr.rs"]
+mod tinyasr_host;
 
 #[cfg_attr(not(windows), allow(dead_code))]
 #[path = "chat_mic_permission.rs"]
@@ -125,6 +127,7 @@ pub struct Shell {
     // One readiness token per WebView. A delayed callback from an old window cannot arm a new one.
     mic_ready: Mutex<Arc<AtomicU8>>,
     stt_busy: Mutex<bool>,
+    local_speech: tinyasr_host::LocalSpeech,
     import_path: Mutex<Option<String>>,
     review_voice: Mutex<Option<(String,bool)>>,
 }
@@ -394,6 +397,7 @@ pub async fn chat_bridge(
         return Err("Слишком большой запрос чата".into());
     }
     let p = json::parse(&payload)?;
+    if method.starts_with("tinyasr_") {return tinyasr_host::control(&method,&p,&window,core.inner(),shell.inner(),session).await;}
     if method=="review_voice_begin" || method=="review_voice_cancel" || method=="review_voice_return" {
         let ticket=p.get("ticket").str_or("");
         let _placement=shell.placement.lock().unwrap();current(&shell,session)?;access(&core)?;
@@ -593,7 +597,8 @@ pub async fn chat_bridge(
             return Err("Окно потеряло фокус: нажмите микрофон ещё раз".into());
         }
         let id = gate.arm(choice, Instant::now());
-        return Ok(Json::obj().with("ticket", i64::from(id)).with("capture_epoch",shell.capture_epoch.load(Ordering::Acquire) as i64).to_string());
+        let job=shell.local_speech.job.fetch_add(1,Ordering::AcqRel)+1;
+        return Ok(Json::obj().with("asr_job",job as i64).with("ticket", i64::from(id)).with("capture_epoch",shell.capture_epoch.load(Ordering::Acquire) as i64).to_string());
     }
     let core = core.inner().clone();
     let worker=shell.inner().clone();
@@ -748,6 +753,11 @@ pub async fn chat_transcribe(
     };
     let settings = core.settings();
     let stt = settings.get("chat_stt");
+    if get("x-stt-mode") == "tinyasr" {
+        if stt.get("mode").as_str()!=Some("tinyasr") || !get("x-review-ticket").is_empty() || get("x-stt-mime")!="audio/pcm;rate=16000" {return Err("ASR_INPUT".into());}
+        let lang=get("x-stt-language"); let job=get("x-asr-job").parse().map_err(|_|"ASR_INPUT")?;
+        return tinyasr_host::transcribe(window,core.inner().clone(),shell.inner().clone(),tinyasr_host::Request{body,lang,session,epoch,job}).await;
+    }
     let endpoint = stt.get("url").str_or("");
     let model = stt.get("model").str_or("");
     let key = stt.get("api_key").str_or("");

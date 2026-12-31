@@ -14,7 +14,7 @@ const { chromium } = require("playwright");
     const data = path.join(temp,"profile");
     const {base, api} = await server(data);
     const group="ТЕСТ", student="Пробников Макар", code="ПР 1";
-    await api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"},sound:false,animations:false}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"},sound:false,animations:false}});
     const params={group,names:[student]};
     const plan=await api("operation_preview",{target:"journal_roster",params});
     await api("operation_apply",{target:"journal_roster",params,revision:plan.revision});

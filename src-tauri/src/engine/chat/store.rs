@@ -1598,7 +1598,7 @@ pub(super) fn handle(core: &Arc<Core>, method: &str, p: &Json) -> Result<Json, S
             let mode = val(p, "mode");
             let url = val(p, "url").trim().to_owned();
             let model = val(p, "model").trim().to_owned();
-            if !matches!(mode.as_str(), "api" | "web" | "windows")
+            if !matches!(mode.as_str(), "api" | "web" | "windows" | "tinyasr")
                 || url.len() > 2048
                 || model.len() > 256
                 || model.contains(['\r', '\n', '\0'])

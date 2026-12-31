@@ -8,7 +8,7 @@ const servers=require("./audit_smoke_server")(), tmp=fs.mkdtempSync(path.join(os
   let browser;
   try {
     const {api,base}=await servers.server(tmp);
-    await api("set_settings",{settings:{onboarded:true,animations:false,updates:{mode:"manual"}}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,animations:false,updates:{mode:"manual"}}});
     browser=await chromium.launch({executablePath:process.env.PV_CHROMIUM || undefined});
     const page=await browser.newPage({viewport:{width:1280,height:840},reducedMotion:"reduce"}),errors=[];
     page.setDefaultTimeout(7500); page.on("pageerror",err=>errors.push(err.message));

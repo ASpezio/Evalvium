@@ -17,7 +17,15 @@ const CheckSafety = (() => {
     return uiTextCheckSafety("На этом компьютере", "On this computer");
   }
   function hint(p) {
-    return [title(p), p.routes.map(r=>r.model).join(" → "), p.files.length + uiTextCheckSafety(" раб.", " subm."), p.masked ? (p.routes.every(r => r.masked) ? uiTextCheckSafety("маскировка текста", "text masking") : uiTextCheckSafety("маскировка только для части моделей", "text masked for some models only")) : uiTextCheckSafety("текст без маскировки", "unmasked text"),
+    // Это действующий план ядра, а не значения скрытых элементов формы.
+    const models=p.routes.map(r=>r.model).join(" → ");
+    const chain=p.routes.length>1 ? uiTextCheckSafety("Моделей по плану: ","Models in plan: ")+p.routes.length+" ("+models+")" : models;
+    const external=p.routes.some(r=>r.place==="external"||r.cloud_hint);
+    return [title(p), chain, p.economy && uiTextCheckSafety("черновая и итоговая модели","draft and final models"),
+      p.ab && uiTextCheckSafety("сравнение A/B","A/B comparison"),
+      !p.economy&&!p.ab&&p.routes.length>1&&p.only_disputed && uiTextCheckSafety("повторная проверка только спорных работ","second review for disputed work only"),
+      p.agent && uiTextCheckSafety("агентный режим: возможны дополнительные запросы","agent mode: may make additional requests"),
+      external && uiTextCheckSafety("провайдер может брать плату за запросы","provider charges may apply"), p.files.length + uiTextCheckSafety(" раб.", " subm."), p.masked ? (p.routes.every(r => r.masked) ? uiTextCheckSafety("маскировка текста", "text masking") : uiTextCheckSafety("маскировка только для части моделей", "text masked for some models only")) : uiTextCheckSafety("текст без маскировки", "unmasked text"),
       p.images && imageLabel(p), p.links && uiTextCheckSafety("открытие ссылок", "opening links"), p.plugin && uiTextCheckSafety("MCP-плагин", "MCP plugin")].filter(Boolean).join(" · ");
   }
   function routeLabel(p,r,i) {

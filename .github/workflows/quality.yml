@@ -39,6 +39,9 @@ jobs:
         run: |
           python3 -m unittest discover -s tools/quality -p test_vendor_diff.py -v
           python3 tools/quality/vendor_diff.py --emit-dir "$RUNNER_TEMP/vendor-diffs"
+          python3 tools/quality/tinyasr_source.py
+      - name: Validate local speech pack integrity and cancellation
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml -p evalvium-local-asr
       - name: Keep workspace and headless dependency boundary explicit
         run: python3 tools/quality/workspace_contract.py
       - name: RustSec (shared workspace and isolated fuzz target)

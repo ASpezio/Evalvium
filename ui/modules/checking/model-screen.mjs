@@ -7,18 +7,18 @@
 export function model({checkingText, ICON, quick, esc, fold, trialDefault, st}) {
   return `
     <div class="page-head model-page-head"><div>
-      <h1 class="page-title">${checkingText("Нейросеть и MCP", "AI and MCP")}</h1>
+      <h1 class="page-title"><span data-basic-only>${checkingText("Подключение нейросети","Connect a model")}</span><span data-professional-only>${checkingText("Нейросеть и MCP", "AI and MCP")}</span></h1>
       <p class="page-lead">${checkingText("Выберите, кто будет проверять. Локальные модели работают без интернета: запустите LM Studio, Ollama или llama-server и нажмите «Найти модели». Облачные подключаются по ключу API.", "Choose a grading model. To work offline, start LM Studio, Ollama or llama-server, then choose Find models. Cloud providers require an API key.")}</p>
-    </div><div class="head-actions"><button class="btn" id="caOpen">${checkingText("Помощник проверки", "Grading assistant")}</button><button class="btn" id="modelSetup">${checkingText("Мастер подключения", "Connection wizard")}</button><button class="btn" id="detectBtn">${ICON.refresh}${checkingText("Найти локальные", "Find local models")}</button></div></div>
-    <div class="quick-bar" id="quickBar" role="toolbar" aria-label="${checkingText("Подключение в один клик", "Quick connection")}">
+    </div><div class="head-actions"><button class="btn" data-professional-only id="caOpen">${checkingText("Помощник проверки", "Grading assistant")}</button><button class="btn" id="modelSetup">${checkingText("Мастер подключения", "Connection wizard")}</button><button class="btn" id="detectBtn">${ICON.refresh}${checkingText("Найти локальные", "Find local models")}</button></div></div>
+    <div class="quick-bar" data-professional-only id="quickBar" role="toolbar" aria-label="${checkingText("Подключение в один клик", "Quick connection")}">
       <span class="qb-label">${checkingText("В один клик:", "Quick connect:")}</span>
       ${quick.map((q) => `<button class="qb" data-q="${q.id}" aria-expanded="false"><span class="qb-dot" data-qdot="${q.id}"></span>${esc(q.label)}</button>`).join("")}
     </div>
-    <div id="quickPanel" class="quick-panel"></div>
+    <div data-professional-only id="quickPanel" class="quick-panel"></div>
     <div class="providers" id="provs"></div>
     <div id="provEdit"></div>
     ${fold("dc", checkingText("Проверка несколькими моделями", "Multiple-model grading"), checkingText("Каждая модель проходит всю свою очередь, затем управление переходит к следующей", "Each model processes its entire queue before the next model starts."), `<div class="card pad" id="dcBox"></div>`)}
-    ${fold("ctxz", checkingText("Длинные работы и приватность", "Long submissions and privacy"), checkingText("Как сжимать работы, не влезающие в контекст; обезличивание для облака (всегда) и картинки", "Choose how to shorten submissions that exceed the context window and how to handle cloud masking and images."), `<div class="card pad" id="ctxzBox"></div>`)}
+    ${fold("ctxz", checkingText("Приватность и отправка работ", "Privacy and sharing"), checkingText("Маскировка текста, изображения и предпросмотр отправки", "Text masking, images and a preview before sending"), `<div class="card pad" id="ctxzBox"></div>`)}
     ${fold("mode", checkingText("Как модель работает с MCP", "How the model uses MCP"), checkingText("Прямой или агентный режим, сколько работ одновременно", "Direct or agent mode and the number of concurrent submissions"), `<div class="card pad">
       <div class="mode-tabs" id="modeTabs"><span class="knob"></span>
         <button data-mode="direct">${checkingText("Прямой режим", "Direct mode")}</button><button data-mode="agent">${checkingText("Агентный режим", "Agent mode")}</button></div>

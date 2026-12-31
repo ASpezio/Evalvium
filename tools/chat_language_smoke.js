@@ -17,7 +17,7 @@ const assert=require("node:assert/strict"), http=require("node:http"), fs=requir
     page.setDefaultTimeout(6000);page.on("pageerror",e=>errors.push(String(e)));
     await page.route("**/*",route=>new URL(route.request().url()).hostname==="127.0.0.1"?route.continue():(outside.push(route.request().url()),route.abort()));
     await page.addInitScript(()=>{
-      window.fixture={lang:"en",writes:[]};
+      window.fixture={lang:"en",writes:[],statusReads:0};
       const thread={id:"qa",mode:"global",title:"Отзыв",messages:[{body:"Источник",role:"user"},{body:"Русский ответ: Журнал [[S1|Источник]]",role:"assistant",status:"done",external_safe:false,
         citations:[{source:"S1",source_label:"Файл",quote:"Источник",match:"exact",hallucinated:false,locations:[{start:0,end:8}]}]}],
         refs:[{kind:"student",id:"42",label:"Студент"}],attachments:[]};
@@ -28,6 +28,7 @@ const assert=require("node:assert/strict"), http=require("node:http"), fs=requir
           case "chat_history_list":value={threads:[thread]};break;
           case "chat_history_get":value=thread;break;
           case "chat_stt_get":value={mode:"windows",url:"",model:""};break;
+          case "tinyasr_status":window.fixture.statusReads++;value={ready:false,busy:false,downloaded:0,total:35337796};break;
           case "shell":value={layout:"docked",mic_state:1,mic_can_remember:false,platform:"linux",ui_language:window.fixture.lang,contexts:[],theme:{}};break;
           default:window.fixture.writes.push(p.method);throw Error("unexpected operation: "+p.method);
         }return JSON.stringify(value);
@@ -51,6 +52,8 @@ const assert=require("node:assert/strict"), http=require("node:http"), fs=requir
     assert.equal(await page.locator("#modalTitle").innerText(),"Dictation and microphone");
     assert.equal(await page.locator("#dictationMode option[value=windows]").count(),0);
     assert.equal(await page.locator("#rememberMicPermission").count(),0);
+    await page.locator("#tinyasrStatus").getByText("Model not installed.",{exact:true}).waitFor();
+    assert.equal(await page.evaluate(()=>fixture.statusReads),1);
     await page.getByRole("button",{name:"Cancel",exact:true}).last().click();
     const draft="Не переводить: Отмена <пример> 😀";await page.locator("#composer").fill(draft);
     await page.evaluate(()=>{const e=document.querySelector("#composer");e.setSelectionRange(3,8);fixture.lang="ru";});

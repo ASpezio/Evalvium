@@ -24,8 +24,8 @@ export function report({checkingText, ICON, esc, s, max, integrityCounts, f, row
     </div>
     ${integrityToolbar}
     <div data-rv-filters></div>
-    <div class="section-actions"><button class="btn sm" id="filterReport">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn sm" id="repTeacherExports" ${rows.length ? "" : "disabled"}>${checkingText("Экспорт и анализ","Exports and analysis")}</button><button class="btn sm" id="repFgos" ${rows.length ? "" : "disabled"}>${checkingText("Матрица компетенций ФГОС", "Competency matrix (FGOS)")}</button></div>
-    <div class="section-actions research-actions">
+    <div class="section-actions"><button class="btn sm" data-professional-only id="filterReport">${checkingText("Удалить работы по фильтру…", "Delete filtered submissions…")}</button><button class="btn sm" id="repTeacherExports" ${rows.length ? "" : "disabled"}>${checkingText("Экспорт и анализ","Exports and analysis")}</button><button class="btn sm" data-professional-only id="repFgos" ${rows.length ? "" : "disabled"}>${checkingText("Матрица компетенций ФГОС", "Competency matrix (FGOS)")}</button></div>
+    <div class="section-actions research-actions" data-professional-only>
       <b class="small">${checkingText("Обезличенные данные", "Anonymized data")}</b>
       ${["json", "csv"].map((fmt) => `<button class="btn sm" data-research="${fmt}" ${rows.length ? "" : "disabled"}>${ICON.down}${fmt.toUpperCase()}</button>`).join("")}
       <span class="muted small">${checkingText("Только завершённые проверки из видимых строк. Без ФИО, имён файлов и текста работ.", "Only completed reviews from visible rows. Excludes names and submissions themselves.")}</span>

@@ -13,7 +13,7 @@ function pdf(){
  const prof=path.join(temp,"profile"),{base,api}=await pool.server(prof),task=path.join(temp,"ПР1.txt"),file=path.join(temp,"reference.pdf");
  fs.writeFileSync(task,"Вариант 1\nSynthetic chromatography calibration.");fs.writeFileSync(file,pdf());
  const state=await api("add_paths",{kind:"tasks",scope:"QA group",semester:"1",paths:[task]}),scope=state.sets[0].id;
- await api("set_settings",{settings:{onboarded:true,ui_language:"ru",updates:{mode:"manual"},sound:false,animations:false}});
+ await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,ui_language:"ru",updates:{mode:"manual"},sound:false,animations:false}});
  browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,args:["--no-sandbox","--disable-dev-shm-usage"]});
  const page=await browser.newPage({viewport:{width:1250,height:850}});
  await page.route("**/*",route=>route.request().url().startsWith(base+"/")?route.continue():route.abort());

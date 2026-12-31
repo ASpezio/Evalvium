@@ -2,3 +2,6 @@
 src-tauri/vendor/tauri/notification/** -text
 src-tauri/vendor/tauri/single-instance/** -text
 tools/quality/vendor-patches/*.diff -text whitespace=-trailing-space,-space-before-tab
+
+# Unchanged third-party source snapshot: preserve its original bytes.
+/third_party/tinyasr/** -text whitespace=-blank-at-eof

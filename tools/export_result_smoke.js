@@ -8,7 +8,7 @@ const { chromium }=require("playwright"), servers=require("./audit_smoke_server"
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM || process.env.PV_CHROMIUM || undefined});
   try {
     const {api,base}=await servers.server(path.join(temp,"profile"));
-    await api("set_settings",{settings:{onboarded:true,sound:false,animations:false,updates:{mode:"manual"}}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,sound:false,animations:false,updates:{mode:"manual"}}});
     const group="Учебная группа",student="Учебный Студент",code="ПР1";
     await api("journal_topic",{group,code,topic:{subject:"Предмет",kind:"work"}});
     await api("journal_set",{group,code,student,grade:4});

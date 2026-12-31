@@ -7,7 +7,7 @@ const {chromium}=require("playwright");
   try {
     const {api,base}=await servers.server(tmp);
     const group="Тестовая группа",student="Журнал",subject="Средний",code="Долги";
-    await api("set_settings",{settings:{onboarded:true,animations:false,updates:{mode:"manual"}}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,animations:false,updates:{mode:"manual"}}});
     const params={group,names:[student]};const plan=await api("operation_preview",{target:"journal_roster",params});
     await api("operation_apply",{target:"journal_roster",params,revision:plan.revision});
     await api("journal_topic",{group,code,topic:{subject,kind:"work",semester:"1 семестр 2026/27",issued:"2026-09-10"}});

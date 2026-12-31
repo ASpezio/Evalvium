@@ -35,7 +35,7 @@ const path = require("node:path");
     const group="ТЕСТ-3", student="Пробников Макар", code="ПР 1";
     const file=path.join(temp,student+".txt");
     fs.writeFileSync(file,"Сумма двух чисел: 10 + 3 = 13.");
-    const settings={updates:{mode:"manual"},sound:false,animations:false,journal_manual:true,journal_auto:true,
+    const settings={ui:{detail_level:"professional"},updates:{mode:"manual"},sound:false,animations:false,journal_manual:true,journal_auto:true,
       providers:[{id:"test",kind:"openai",name:"Тест",model:"primary",base_url:"http://127.0.0.1:"+fake.address().port+"/v1",retries:0}],
       active_provider:"test",cache_results:false,concurrency:1};
     const legacy = path.join(temp,"legacy");

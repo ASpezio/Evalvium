@@ -20,7 +20,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"evalvium-ui-brand-"));
    const ui=edition==="full"?path.resolve("ui"):path.join(tmp,edition+"-ui");if(edition!=="full")prepare(edition,ui);
    process.env.PV_UI_DIR=ui;
    const {base,api,stop}=await pool.server(path.join(tmp,edition+"-profile"),process.env["PV_"+edition.toUpperCase()+"_SERVER"]);
-   await api("set_settings",{settings:{onboarded:true,look_style:"precision",theme:"precision-light",font_size:14.5,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"}}});
+   await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,look_style:"precision",theme:"precision-light",font_size:14.5,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"}}});
    const info=await api("app_info");
    assert.equal(info.version,version);
    const page=await browser.newPage({viewport:{width:1360,height:850},reducedMotion:"reduce"});

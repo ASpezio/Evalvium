@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
   const srv = require("./audit_smoke_server")(); let browser;
   try {
     const { api, base } = await srv.server(dir);
-    await api("set_settings", { settings: { onboarded: true, updates: { mode: "manual" } } });
+    await api("set_settings", { settings: { ui: { detail_level: "professional" }, onboarded: true, updates: { mode: "manual" } } });
     const group = "Учебная группа";
     const params = { group, names: ["Студент 01"] };
     const plan = await api("operation_preview", { target: "journal_roster", params });

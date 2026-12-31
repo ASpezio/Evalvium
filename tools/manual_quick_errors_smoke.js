@@ -14,7 +14,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-quick-"));
    const page=await ctx.newPage();page.setDefaultTimeout(15000);const pageErrors=[],requests=[];
    page.on("pageerror",x=>pageErrors.push(String(x)));page.on("request",r=>requests.push(r.url()));
    try {
-    await server.api("set_settings",{settings:{onboarded:false,sound:false,ui_language:"en",updates:{mode:"manual"}}});
+    await server.api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:false,sound:false,ui_language:"en",updates:{mode:"manual"}}});
     const before=await server.api("state");
     await page.goto(server.base+"/?firstrun=1");
     await page.locator("#frLanguage").waitFor();

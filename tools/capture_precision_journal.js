@@ -23,7 +23,7 @@ const manifest={fixture:{group,subject,semester,students,grades,competencyPoints
  try {
   fs.mkdirSync(out,{recursive:true});
   let server=await pool.server(profile);
-  await server.api("set_settings",{settings:{onboarded:true,look_style:"precision",theme:"precision-light",font_ui:"Golos Text",font_head:"Golos Text",font_size:14,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"}}});
+  await server.api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,look_style:"precision",theme:"precision-light",font_ui:"Golos Text",font_head:"Golos Text",font_size:14,ui_language:"ru",sound:false,animations:false,updates:{mode:"manual"}}});
   await server.api("group_save",{name:group,program:"СПО-9"});
   await server.api("journal_roster",{group,names:students});
   await server.api("journal_semester_periods",{periods:[{name:semester,start:"2026-09-01",end:"2027-01-31",groups:[group]}]});

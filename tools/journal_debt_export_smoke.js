@@ -6,7 +6,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), os = requ
   let browser;
   try {
     const {api,base} = await servers.server(dir), group = "Группа", student = "Пример А";
-    await api("set_settings",{settings:{onboarded:true,animations:false,updates:{mode:"manual"}}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,animations:false,updates:{mode:"manual"}}});
     const params = {group,names:[student]};
     const plan = await api("operation_preview",{target:"journal_roster",params});
     await api("operation_apply",{target:"journal_roster",params,revision:plan.revision});

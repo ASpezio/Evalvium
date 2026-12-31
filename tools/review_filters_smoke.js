@@ -48,6 +48,8 @@ module.exports = async function reviewFilters(browser) {
     });
     await page.route("**/api/list_models", r => r.fulfill({json:{models:[]}}));
     await page.goto("http://127.0.0.1:" + port);
+    await page.locator("#view .page-head").waitFor();
+    await page.evaluate(()=>saveSettings({ui:{detail_level:"professional"}})); // Массовое удаление по фильтру.
     await view("works");
     await page.selectOption("#addGroup", "__folder");
     await page.selectOption("#addAssignment", "__free");

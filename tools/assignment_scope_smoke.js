@@ -20,7 +20,7 @@ const { chromium } = require("playwright");
       return dest;
     };
     const previous = "Проба-А", current = "Проба-Б";
-    await api("set_settings", { settings:{onboarded:true,updates:{mode:"manual"},sound:false,animations:false} });
+    await api("set_settings", { settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"},sound:false,animations:false} });
     for (const name of [previous, current]) await api("group_save", {name, program:""});
     const taskDoc = path.join(temp, "ПР1.docx");
     await api("schedule_template", {format:"docx",path:taskDoc});

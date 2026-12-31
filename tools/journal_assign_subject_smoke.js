@@ -10,7 +10,7 @@ const { chromium }=require("playwright");
     // Use one calendar day for fixture API calls and the UI, even around midnight.
     const api=(method,params={})=>call(method,{...params,tz:0});
     const apply=async(method,params)=>{const p=await api("operation_preview",{target:method,params});return api("operation_apply",{target:method,params,revision:p.revision});};
-    await api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"},animations:false}});
+    await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"},animations:false}});
     for(const g of [group,second])await apply("journal_roster",{group:g,names:[student]});
     const add=async(g,label,subject,semester,grade,kind="work")=>{
       const view=await api("journal_topic",{group:g,code:label,action:"set",create_only:true,topic:{kind,subject,semester}});

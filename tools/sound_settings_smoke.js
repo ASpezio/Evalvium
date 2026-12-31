@@ -14,7 +14,7 @@ async function until(page,fn,arg){for(let n=0;n<100;n++){if(await page.evaluate(
       const prior=process.env.PV_UI_DIR;process.env.PV_UI_DIR=dist;
       const {api,base}=await servers.server(path.join(tmp,"data-"+edition),process.env["PV_"+edition.toUpperCase()+"_SERVER"]||exe);
       if(prior===undefined)delete process.env.PV_UI_DIR;else process.env.PV_UI_DIR=prior;
-      await api("set_settings",{settings:{onboarded:true,sound:true,sound_scheme:"minimal",sound_volume:.5}});
+      await api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,sound:true,sound_scheme:"minimal",sound_volume:.5}});
       const page=await browser.newPage({viewport:{width:1250,height:850}}),errors=[];page.on("pageerror",e=>errors.push(String(e)));
       await page.addInitScript(()=>{
         window.audioNotes=[];const param=()=>({value:0,setValueAtTime(){},linearRampToValueAtTime(){},exponentialRampToValueAtTime(){}});

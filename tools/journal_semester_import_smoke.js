@@ -29,7 +29,7 @@ with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
 `,file]);
  const {api,base}=await servers.server(dir);let group='Тест',subject='ИТ',student='Иванова Анна',first='1 семестр 2026/27',second='2 семестр 2026/27';
  const mut=async(target,params)=>{const p=await api("operation_preview",{target,params});return api("operation_apply",{target,params,revision:p.revision})};
- await api('set_settings',{settings:{onboarded:true,updates:{mode:"manual"}, animations:false}});
+ await api('set_settings',{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"}, animations:false}});
  await mut('journal_roster',{group,names:[student]});
  await api('journal_topic',{group,code:'Готовая работа',topic:{kind:"work",subject,semester:first}});
  await api('set_settings',{settings:{attestation_rules:{[subject]:{kind:"credit",academic_year:"2026/2027",semesters:[{semester:first},{semester:second}]}}}});
@@ -86,7 +86,7 @@ with zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED) as z:
    const preview=await target.api("operation_preview",{target:method,params});
    return target.api("operation_apply",{target:method,params,revision:preview.revision});
  };
- await target.api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"}}});
+ await target.api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"}}});
  await op("journal_roster",{group,names:[student]});
  const tab=await browser.newPage({viewport:{width:1350,height:910},reducedMotion:"reduce"});tab.setDefaultTimeout(7500);
  await tab.goto(target.base);await tab.locator('[data-view="journal"]').click();tab.once("dialog",d=>d.accept(out));await tab.locator("#jImp").click();
@@ -153,7 +153,7 @@ a,b=map(comparison,sys.argv[1:]); assert a==b,(a,b); assert ("5","FFFF00") in a 
  const persisted=await tab.evaluate(()=>localStorage.getItem("jexpCols"));
  assert.equal(JSON.parse(persisted).__sem,"template");
  const empty=await servers.server(path.join(dir,"empty"));
- await empty.api("set_settings",{settings:{onboarded:true,updates:{mode:"manual"}}});
+ await empty.api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:true,updates:{mode:"manual"}}});
  await tab.goto(empty.base);
  await tab.evaluate(value=>localStorage.setItem("jexpCols",value),persisted);
  await tab.locator('[data-view="journal"]').click();

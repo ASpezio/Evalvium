@@ -9,7 +9,7 @@ module.exports=async function liveLocale(page,edition){
   await page.locator('.step[data-view="'+route+'"]').click();
   const heading=page.locator("#view .page-title").first();
   const title={en:model?"AI and MCP":"Group gradebook",ru:model?"Нейросеть и MCP":"Журнал группы"};
-  await page.waitForFunction(t=>document.querySelector("#view .page-title")?.textContent===t,title.en);
+  await page.waitForFunction(t=>document.querySelector("#view .page-title")?.innerText===t,title.en);
   await page.locator(model?"#copyCfg":"#jBody").waitFor({state:"attached"});
   await page.locator("#setBtn").click();await page.locator("#sLanguage").waitFor();
   await page.fill("#catalogSubject","Настройки <b>English</b>");
@@ -27,7 +27,7 @@ module.exports=async function liveLocale(page,edition){
     for(const lang of ["ru","en"]){
       const from=calls.length;
       await page.locator("#sLanguage").selectOption(lang);
-      await page.waitForFunction(t=>document.querySelector("#view .page-title")?.textContent===t,title[lang]);
+      await page.waitForFunction(t=>document.querySelector("#view .page-title")?.innerText===t,title[lang]);
       assert.equal(await page.locator("#drawer h2").first().innerText(),lang==="en"?"Settings":"Настройки");
       assert.equal(await heading.innerText(),title[lang]);
       assert.equal(await page.locator(".step.active").getAttribute("data-view"),route);

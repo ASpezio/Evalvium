@@ -18,7 +18,7 @@ const tmp=fs.mkdtempSync(path.join(os.tmpdir(),"pv-language-")),original=process
       process.env.PV_UI_DIR=bundle;
       let server=await pool.server(data);
       try{
-        await server.api("set_settings",{settings:{onboarded:false,sound:false,look_style:"archive",updates:{mode:"manual"}}});
+        await server.api("set_settings",{settings:{ui:{detail_level:"professional"},onboarded:false,sound:false,look_style:"archive",updates:{mode:"manual"}}});
         // Existing custom text must not be interpreted as a label or markup.
         if(edition!=="checking"){
           const params={group:"Настройки",names:["Проверить <b>работу</b>"]},target="journal_roster";
